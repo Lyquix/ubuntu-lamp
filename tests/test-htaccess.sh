@@ -58,7 +58,7 @@ assert_eq "$expected" "$order" "deploy concatenation order"
 # All three entry points (first install, per-site setup, secrets rotation) must render the base fragment into
 # the private setup directory at 0600; the shared installer later moves it into place. Missing it in any one
 # path would leave that path with no deny rules.
-for script in scripts/sbin/site-setup.sh lamp-ubuntu24.sh scripts/sbin/secrets-update.sh; do
+for script in scripts/sbin/site-setup.sh lamp-ubuntu.sh scripts/sbin/secrets-update.sh; do
   assert_contains "$(<"$script")" '.htaccess'
   assert_contains "$(<"$script")" 'htaccess.base.tpl" "$SETUP_DIR/.htaccess" 0600'
 done
@@ -70,7 +70,7 @@ assert_contains "$(<scripts/lib/common.sh)" 'dests+=("$site_dir/public_html/$nam
 assert_contains "$(<scripts/lib/common.sh)" 'dests+=("$site_dir/.htpasswd"); modes+=(0640)'
 # The three callers must delegate to that single implementation. Failing when a script grows its own installer
 # function prevents the copies from drifting and installing different modes or file sets.
-for script in scripts/sbin/site-setup.sh lamp-ubuntu24.sh scripts/sbin/secrets-update.sh; do
+for script in scripts/sbin/site-setup.sh lamp-ubuntu.sh scripts/sbin/secrets-update.sh; do
   assert_contains "$(<"$script")" 'install_site_files "$SETUP_DIR" '
   if grep -nE '^(install_generated_files?|install_site_files)\(\)' "$script"; then fail "$script defines its own site file installer"; fi
 done
@@ -79,7 +79,7 @@ done
 # The denies are deliberately centralized in the site's .htaccess so they ship with the files and apply only to
 # the intended paths. A `Require all denied` in the vhost would apply to the whole document root and lock the
 # site out, so none of the installers may emit one.
-for script in lamp-ubuntu24.sh scripts/sbin/site-setup.sh scripts/sbin/secrets-update.sh; do
+for script in lamp-ubuntu.sh scripts/sbin/site-setup.sh scripts/sbin/secrets-update.sh; do
   assert_not_contains "$(<"$script")" 'Require all denied'
 done
 

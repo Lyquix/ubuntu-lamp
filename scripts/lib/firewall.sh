@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 # Firewall module: complete iptables/ip6tables rule sets, tested then applied atomically and persisted.
-# Sourced by lamp-ubuntu24.sh after scripts/lib/common.sh and scripts/lib/tailnet.sh; entry point is firewall_setup.
+# Sourced by lamp-ubuntu.sh after scripts/lib/common.sh and scripts/lib/tailnet.sh; entry point is firewall_setup.
 # FIREWALL_MODE=tailnet (default): SSH (22) is reachable only from the tailnet CIDR arriving on tailscale0.
 # FIREWALL_MODE=public: SSH (22) is accepted from anywhere and no tailnet CIDR or interface is needed.
 # In both modes 80/443 are public and everything else is dropped.
@@ -11,7 +11,7 @@
 #
 # This file is sourced, never executed. It is installed as
 # /usr/local/lib/lyquix/firewall.sh (root:root 0644) and sourced by
-# lamp-ubuntu24.sh after scripts/lib/common.sh and scripts/lib/tailnet.sh. It
+# lamp-ubuntu.sh after scripts/lib/common.sh and scripts/lib/tailnet.sh. It
 # uses common.sh for logging, prompts and validate_cidr, and reads the tailnet
 # CIDRs that tailnet_write_env stored; it never sources that env file.
 #
@@ -78,9 +78,9 @@ firewall_render_rules() {
   tmp=$(umask 077; mktemp "$file.XXXXXX") || return 1
   {
     if [[ "$FIREWALL_MODE" == public ]]; then
-      printf '# Managed by lamp-ubuntu24.sh (IPv%s). SSH open to the public.\n' "$family"
+      printf '# Managed by lamp-ubuntu.sh (IPv%s). SSH open to the public.\n' "$family"
     else
-      printf '# Managed by lamp-ubuntu24.sh (IPv%s). SSH only from the tailnet.\n' "$family"
+      printf '# Managed by lamp-ubuntu.sh (IPv%s). SSH only from the tailnet.\n' "$family"
     fi
     printf '*filter\n'
     printf ':INPUT DROP [0:0]\n:FORWARD DROP [0:0]\n:OUTPUT ACCEPT [0:0]\n'
@@ -317,7 +317,7 @@ firewall_prompt() {
 # confirmed tailnet access; public mode needs neither. Returns 1 when the live rules were left as they were; 2 when the rules are live but not saved;
 # 3 when an apply failed and could not be rolled back.
 # firewall_setup
-# Entry point, called by lamp-ubuntu24.sh. Order matters: in tailnet mode nothing
+# Entry point, called by lamp-ubuntu.sh. Order matters: in tailnet mode nothing
 # installs packages or touches live rules until the tailnet CIDRs are known,
 # tailscale0 exists and the operator has confirmed tailnet and provider-console
 # access. Public mode skips those gates (SSH stays open) but keeps the rest.

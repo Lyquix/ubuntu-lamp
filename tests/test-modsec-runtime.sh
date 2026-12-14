@@ -82,8 +82,8 @@ retarget() {
     -e "s#/etc/apache2/sites-available#$srv/sites#g" -e "s#/var/log/apache2#$srv/logs#g" \
     -e "s#/var/cache/modsecurity#$srv/data#g" -e "s#/srv/www#$www#g" -e "s#\*:80#127.0.0.1:$port#g"
 }
-sed -n '/^echo "Configuring ModSecurity..."/,/^# Set up Bad Bots Blocker/p' lamp-ubuntu24.sh | sed '$d' | retarget >"$tmp/modsec.sh"
-sed -n '/^# ModSecurity mode for staging and development only/,/^echo -e "\$VIRTUALHOST" >\/etc\/apache2\/sites-available\/\$dev_domain.conf/p' lamp-ubuntu24.sh \
+sed -n '/^echo "Configuring ModSecurity..."/,/^# Set up Bad Bots Blocker/p' lamp-ubuntu.sh | sed '$d' | retarget >"$tmp/modsec.sh"
+sed -n '/^# ModSecurity mode for staging and development only/,/^echo -e "\$VIRTUALHOST" >\/etc\/apache2\/sites-available\/\$dev_domain.conf/p' lamp-ubuntu.sh \
   | retarget >"$tmp/vhosts.sh"
 grep -q 'lyquix-nonprod.conf' "$tmp/vhosts.sh" || fail "could not extract the installer's virtual host steps"
 

@@ -1,7 +1,7 @@
 # =============================================================================
 # Root crontab jobs for the Lyquix LAMP server
 # =============================================================================
-# Rendered by lamp-ubuntu24.sh into a root-only temporary file, then installed
+# Rendered by lamp-ubuntu.sh into a root-only temporary file, then installed
 # as one marked block by crontab_install_block. The installer replaces the
 # block on every run, so edit this template rather than the root crontab.
 #

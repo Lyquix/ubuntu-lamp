@@ -2,11 +2,11 @@
 
 Bash scripts to automatically setup LAMP server following best practices.
 
-Current version: `lamp-ubuntu24.sh`
+Current version: `lamp-ubuntu.sh`
 
 ## Prerequisites
 
-  * A fresh Ubuntu 24.04 server and root access (provider console available: Linode Lish or AWS Serial Console)
+  * A fresh Ubuntu 24.04 or 26.04 server and root access (provider console available: Linode Lish or AWS Serial Console)
   * Optional: a Headscale pre-auth key, if the server should join the tailnet (the default; see Install choices)
   * Tailnet mode: the public SSH keys (`ssh-ed25519 AAAA... name`) of everyone who must log in. They are copy-pasted at the
     prompt (at least one is required); they replace any existing `authorized_keys` of the shared user and are never
@@ -19,13 +19,29 @@ Current version: `lamp-ubuntu24.sh`
 Download and run the latest script as root. Users never choose a release tag:
 
 ```
-wget https://raw.githubusercontent.com/Lyquix/ubuntu-lamp/refs/heads/master/lamp-ubuntu24.sh
-sudo bash lamp-ubuntu24.sh
+wget https://raw.githubusercontent.com/Lyquix/ubuntu-lamp/refs/heads/master/lamp-ubuntu.sh
+sudo bash lamp-ubuntu.sh
 ```
 
 The script installs itself: it downloads the latest `master` archive of this repository for `scripts/lib/`,
 `scripts/sbin/` and `templates/`; there is no release tag, pinned ref, or embedded checksum to update. A checkout
 of this repository is only needed for development and for running the test suite, not for a production install.
+
+### Supported releases
+
+One script detects the Ubuntu release and rejects anything else before the welcome prompt or asset download. The
+release differences live in one profile block:
+
+| | Ubuntu 24.04 | Ubuntu 26.04 |
+| --- | --- | --- |
+| PHP | 8.3 | 8.5 |
+| MySQL | 8.0 | 8.4 |
+| ImageMagick policy | `/etc/ImageMagick-6/policy.xml` | `/etc/ImageMagick-7/policy.xml` |
+| Tailscale apt suite | `noble` | `resolute` |
+| Post-quantum TLS | not available (OpenSSL 3.0) | `X25519MLKEM768` enabled (OpenSSL 3.5) |
+
+Everything else is version-independent: `/etc/sysctl.d/99-lyquix.conf`, a FPM-only OPcache file, MySQL
+`innodb_redo_log_capacity`, default `caching_sha2_password` authentication and `LimitNOFILE=65535`.
 
 ### Install choices
 
@@ -105,7 +121,7 @@ EC2 Serial Console, logging in as root with the root password set during setup. 
 
 ### Repository layout
 
-  * `lamp-ubuntu24.sh` — installer entry point. It is the only script in the repository root.
+  * `lamp-ubuntu.sh` — installer entry point. It is the only script in the repository root.
   * `scripts/sbin/` — command entry points installed to `/usr/local/sbin` (`site-setup.sh`, `secrets-update.sh`,
     `file-permissions.sh`, `daily-backup.sh`, `certbot-renew.sh`, `apache-bad-bot-blocker.sh`, `wp-cron.sh`).
   * `scripts/lib/` — sourced shell libraries (`common.sh`, `tailnet.sh`, `firewall.sh`) and the PHP helpers
@@ -177,28 +193,15 @@ contracts consumed by the monitoring plugin, but the commands still source `comm
     * apache2
     * apachetop
     * libapache2-mod-security2
-  * PHP 8.3 (`PHP_VERSION` can be overridden for a future series)
+  * PHP 8.3 on 24.04 or PHP 8.5 on 26.04
     * imagemagick
-    * php8.3-fpm
-    * php8.3-common
-    * php8.3-gd
-    * php8.3-mysql
-    * php8.3-mysqli
-    * php8.3-cli
-    * php8.3-zip
     * php-imagick
-    * php8.3-curl
-    * php8.3-mbstring
-    * php8.3-bcmath
-    * php8.3-xml
-    * php8.3-soap
-    * php8.3-opcache
-    * php8.3-intl
     * php-apcu
-    * php8.3-memcached
-    * php8.3-redis
     * composer
-  * MySQL server and client (local mode) or MySQL client only (external mode)
+    * php<version>-fpm, -common, -gd, -mysql, -mysqli, -cli, -zip, -curl, -mbstring, -bcmath, -xml, -soap, -intl,
+      -memcached, -redis
+    * OPcache is `php8.3-opcache` on 24.04 and bundled into PHP 8.5 on 26.04
+  * MySQL 8.0 on 24.04 or MySQL 8.4 on 26.04; server and client (local mode) or client only (external mode)
   * Certbot (snap), installed after Apache and PHP
 
 ## Security defaults
@@ -211,11 +214,14 @@ contracts consumed by the monitoring plugin, but the commands still source `comm
   * mod_security with OWASP CRS enforcing in production; `DetectionOnly` is available for staging/development only
   * Secrets are never on the command line or in logs; generated files and `/root/lamp-setup-*` are root-only
   * MySQL credentials (local root or the external admin) and the local/external connection facts are in `/root/.my.cnf` (`0600`); Apache and WP-CLI encryption material is in root-owned files
-  * TLS 1.2/1.3 only, HSTS, security headers; `wp-config.php` sets `DISALLOW_FILE_EDIT`, `FORCE_SSL_ADMIN`, `DISABLE_WP_CRON` (WordPress installs), and
-    shows debug output only in development (it is logged to a file elsewhere)
+  * TLS 1.2/1.3 only, HSTS, security headers; on 26.04 the TLS 1.3 group list prefers hybrid post-quantum
+    `X25519MLKEM768` with classical fallbacks. `wp-config.php` sets `DISALLOW_FILE_EDIT`, `FORCE_SSL_ADMIN`,
+    `DISABLE_WP_CRON` (WordPress installs), and shows debug output only in development (it is logged to a file
+    elsewhere)
   * PHP: `max_input_vars = 10000`, `expose_php Off`, strict session cookies
-  * ImageMagick: only the WordPress raster formats are allowed (GIF, JPEG, PNG, WebP, AVIF, HEIC/HEIF, ICO, BMP,
-    TIFF); PDF, PostScript, SVG and every delegate, filter and indirect-path coder are denied, with resource limits
+  * ImageMagick 6 (24.04) or 7 (26.04): only the WordPress raster formats are allowed (GIF, JPEG, PNG, WebP, AVIF,
+    HEIC/HEIF, ICO, BMP, TIFF); PDF, PostScript, SVG and every delegate, filter and indirect-path coder are denied,
+    with resource limits; ImageMagick 7 additionally denies its scripting, URL and video modules
   * Backups are `0600` in a `0700` root directory; the S3 copy runs when `/s3backup` exists (see Backups)
   * Standalone installs use the latest `master` assets; no release tag or checksum is embedded in the script
 
@@ -226,11 +232,15 @@ hostname (default `www`). The production vhost, `SetEnv WPCONFIG_CANONICAL_HOST`
 that name; the site directory, database names, and generated files stay on the bare main domain
 (`/srv/www/example.com`).
 
+  * All managed Apache settings are combined into one `0600` drop-in, `/etc/apache2/conf-available/lyquix.conf`,
+    enabled once with `a2enconf lyquix`. It carries the secrets, timeouts/TLS/request limits, MPM/compression/MIME
+    tuning and the `/srv/www` policy; `apache2.conf` and the stock `mods-available/*.conf` files are left untouched
   * Change the default timeout: `Timeout 60`, `KeepAliveTimeout 5`
   * TLS 1.2 and 1.3 only with AEAD/forward-secret ciphers, no session tickets, `TraceEnable off`, `ServerTokens Prod`
-    from `templates/apache2/apache2-security.conf.tpl`
+    from `templates/apache2/security.conf.tpl`; on 26.04 it also sets
+    `SSLOpenSSLConfCmd Groups X25519MLKEM768:X25519:prime256v1:secp384r1`
   * Request limits from the same security template: `RequestReadTimeout`, `LimitRequestBody` (64 MB), field/line limits
-  * Global settings for `/srv/www` come from `templates/apache2/apache2-srv-www.conf.tpl`: no indexes or includes,
+  * Global settings for `/srv/www` come from `templates/apache2/directory.conf.tpl`: no indexes or includes,
     security headers (HSTS, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, report-only CSP),
     `Access-Control-Allow-Origin` limited to the request host, the Apache bad-bot blocker include (`IncludeOptional`,
     so a missing file does not stop Apache), and `Last-Modified`/`ETag` removed
@@ -253,24 +263,25 @@ are installed as object-cache back ends the plugin can use.
 ## PHP Configuration
 
 `max_input_vars` is raised to `10000` (the PHP default of 1000 silently truncates large WordPress menu, Customizer and
-WooCommerce forms). Also set: `expose_php Off`, `cgi.fix_pathinfo 0`, strict session cookies. OPcache is enabled for PHP-FPM and disabled for the CLI, with timestamp validation every
-2 seconds, so deployed changes are picked up within about 2 seconds without a PHP-FPM restart.
+WooCommerce forms). The managed values live in `/etc/php/<version>/fpm/conf.d/99-lyquix.ini`; the distribution
+`php.ini` is left untouched. Also set: `expose_php Off`, `cgi.fix_pathinfo 0`, strict session cookies. PHP's own
+session ID generator is used; the deprecated `session.sid_length` and `session.sid_bits_per_character` settings are
+not set. OPcache is enabled for PHP-FPM and left at PHP's default off state for the CLI, with timestamp validation
+every 2 seconds, so deployed changes are picked up within about 2 seconds without a PHP-FPM restart.
 
 ```
 output_buffering = Off
 max_execution_time = 60
 max_input_vars = 10000
-memory_limit = 256M
-error_reporting = E_ALL & ~E_NOTICE & ~E_STRICT & ~E_DEPRECATED
+error_reporting = E_ALL & ~E_NOTICE & ~E_DEPRECATED
 post_max_size = 50M
 upload_max_filesize = 50M
 ```
 
-OPcache (`/etc/php/8.3/mods-available/opcache.ini`):
+OPcache (`/etc/php/<version>/fpm/conf.d/99-lyquix-opcache.ini`):
 
 ```
 opcache.enable = 1
-opcache.enable_cli = 0
 opcache.validate_timestamps = 1
 opcache.revalidate_freq = 2
 ```
@@ -283,13 +294,16 @@ not touch the remote configuration (see Install choices).
 Uses optimized MySQL configuration from [Fotis Evangelou](https://gist.github.com/fevangelou)
 [https://gist.github.com/fevangelou/0da9941e67a9c9bb2596](https://gist.github.com/fevangelou/0da9941e67a9c9bb2596)
 
-Memory sizing (`/etc/mysql/conf.d/lyquix.cnf`): MySQL gets 25% of RAM minus a 256 MB OS reserve; the InnoDB
-buffer pool is 70% of that, capped to 128 MB–8 GB (one buffer pool instance per GB); the redo log is a quarter of
-the buffer pool, capped to 64 MB–1 GB; `max_connections` is PHP-FPM `pm.max_children` + 20, capped to 50–200.
-Servers that need more than the caps must be tuned by hand.
+Memory sizing (`/etc/mysql/mysql.conf.d/zz-lyquix.cnf`): MySQL gets 25% of RAM minus a 256 MB OS reserve; the InnoDB
+buffer pool is 70% of that, capped to 128 MB–8 GB (one buffer pool instance per GB); `innodb_redo_log_capacity` is
+two redo logs of a quarter of the buffer pool each, capped to 64 MB–1 GB per log; `max_connections` is PHP-FPM
+`pm.max_children` + 20, capped to 50–200. The systemd unit raises `LimitNOFILE` to 65535 so `open_files_limit` is
+not clipped. Servers that need more than the caps must be tuned by hand.
 
 The installer does what `mysql_secure_installation` does without prompts: it removes anonymous users, root
-accounts for hosts other than `localhost`/`127.0.0.1`/`::1`, and the `test` database and its grants.
+accounts for hosts other than `localhost`/`127.0.0.1`/`::1`, and the `test` database and its grants. Root is switched
+from the package's `auth_socket` account to `caching_sha2_password`, which works on MySQL 8.0 and 8.4 and with PHP
+mysqlnd; the deprecated `mysql_native_password` plugin is not used.
 
 ## WordPress Cron
 

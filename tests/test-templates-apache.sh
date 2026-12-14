@@ -28,8 +28,9 @@ render_template templates/public_html/htaccess.production.tpl "$tmp/production" 
 render_template templates/public_html/htaccess.production.tpl "$tmp/production-bare" 644 PRODUCTION_CANONICAL=example.com
 render_template templates/public_html/htaccess.staging.tpl "$tmp/staging" 644 STAGING_DOMAIN=stg.example.com
 render_template templates/public_html/htaccess.development.tpl "$tmp/development" 644 DEVELOPMENT_DOMAIN=dev.example.com
-render_template templates/mysql/my.cnf.tpl "$tmp/my.cnf" 644 \
-  INNODB_BUFFER_POOL_SIZE_MB=2867 INNODB_BUFFER_POOL_INSTANCES=2 INNODB_LOG_FILE_SIZE_MB=716 MAX_CONNECTIONS=70
+render_template templates/mysql/zz-lyquix.cnf.tpl "$tmp/my.cnf" 644 \
+  INNODB_BUFFER_POOL_SIZE_MB=2867 INNODB_BUFFER_POOL_INSTANCES=2 \
+  INNODB_REDO_LOG_CAPACITY_BYTES=1501560832 MAX_CONNECTIONS=70
 
 # A leftover {{NAME}} means a template gained a placeholder that the installer does not supply. Shipping that
 # file would put the literal text into an Apache directive or a MySQL value.
@@ -91,7 +92,7 @@ done
 # max_connect_errors limits connection-flood brute forcing. tmpdir stays on the MySQL data volume, not /tmp.
 cnf=$(<"$tmp/my.cnf")
 for needle in 'innodb_buffer_pool_size         = 2867M' 'innodb_buffer_pool_instances    = 2' \
-  'innodb_log_file_size            = 716M' 'max_connections                 = 70' \
+  'innodb_redo_log_capacity        = 1501560832' 'max_connections                 = 70' \
   'mysqlx                          = 0' 'local_infile                    = 0' \
   'max_connect_errors              = 100' 'tmpdir                          = /var/lib/mysql/tmp' \
   'bind-address                    = 127.0.0.1' '[mysqld]' '[mysqldump]'; do

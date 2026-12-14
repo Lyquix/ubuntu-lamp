@@ -74,7 +74,7 @@
 #   scripts/lib/wp-cron-detect.php (static DISABLE_WP_CRON detection),
 #   scripts/lib/common.sh (write_site_auth and log helpers),
 #   templates/public_html/wp-config.php.tpl (defines DISABLE_WP_CRON),
-#   lamp-ubuntu24.sh (installs this script, the cron.d entry and logrotate),
+#   lamp-ubuntu.sh (installs this script, the cron.d entry and logrotate),
 #   tests/test-wp-cron.sh and tests/test-wp-cron-runtime.sh.
 # --- Shell options -----------------------------------------------------------
 # -u turns a misspelled variable into a hard error instead of an empty value
@@ -89,7 +89,7 @@ umask 077
 # write_site_auth. The structured one-line logger below stays local because its
 # key=value format is the contract consumed by the monitoring plugin.
 LIB_DIR=/usr/local/lib/lyquix
-[[ -r "$LIB_DIR/common.sh" ]] || { echo "Missing $LIB_DIR/common.sh, run lamp-ubuntu24.sh first" >&2; exit 1; }
+[[ -r "$LIB_DIR/common.sh" ]] || { echo "Missing $LIB_DIR/common.sh, run lamp-ubuntu.sh first" >&2; exit 1; }
 . "$LIB_DIR/common.sh"
 
 # --- Configuration defaults and CLI parsing ---------------------------------

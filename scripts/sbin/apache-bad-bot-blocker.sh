@@ -7,7 +7,7 @@
 #   Combine the upstream mitchellkrogza/apache-ultimate-bad-bot-blocker lists
 #   (latest master) with the operator-maintained lists in /etc/lyquix/bad-bot/
 #   into the single Apache include
-#   /etc/apache2/custom.d/apache-bad-bot-blocker.conf. lamp-ubuntu24.sh pulls
+#   /etc/apache2/custom.d/apache-bad-bot-blocker.conf. lamp-ubuntu.sh pulls
 #   that include into its <Directory /srv/www/> block; this generator only
 #   writes the include and reloads Apache.
 #
@@ -81,7 +81,7 @@
 #
 # RELATED FILES
 #   scripts/lib/common.sh (logging, die, require_root),
-#   lamp-ubuntu24.sh (installs this script, includes the generated file,
+#   lamp-ubuntu.sh (installs this script, includes the generated file,
 #   configures the 05:00 cron entry and logrotate),
 #   tests/test-bad-bot.sh (unit and real-Apache checks).
 
@@ -123,7 +123,7 @@ LOCK_FILE="${BAD_BOT_LOCK_FILE:-/var/run/apache-bad-bot-blocker.lock}"
 # common.sh supplies die(), require_root(), trap_err() and the log helpers. It is
 # installed by the same installer as this script, so a missing file means the
 # server is half installed: report the fix instead of continuing.
-[[ -r "$LIB_DIR/common.sh" ]] || { echo "Missing $LIB_DIR/common.sh, run lamp-ubuntu24.sh first" >&2; exit 1; }
+[[ -r "$LIB_DIR/common.sh" ]] || { echo "Missing $LIB_DIR/common.sh, run lamp-ubuntu.sh first" >&2; exit 1; }
 . "$LIB_DIR/common.sh"
 trap trap_err ERR
 # BAD_BOT_ALLOW_NONROOT exists only so the test suite can exercise validation

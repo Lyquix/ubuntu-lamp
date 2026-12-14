@@ -1,13 +1,13 @@
-<Directory /srv/www/>
-	# Managed by lamp-ubuntu24.sh. Options disable directory indexes and
+<Directory {{SRV_WWW_DIR}}>
+	# Managed by lamp-ubuntu.sh. Options disable directory indexes and
 	# server-side includes while allowing .htaccess. The bad-bot include is
 	# optional, so Apache starts before the generator has written the file. Until
 	# then the IfFile fallback grants access, because the stock configuration
 	# denies everything outside the configured directories.
 	Options +FollowSymLinks -Indexes -Includes
 	AllowOverride all
-	IncludeOptional /etc/apache2/custom.d/apache-bad-bot-blocker.conf
-	<IfFile !/etc/apache2/custom.d/apache-bad-bot-blocker.conf>
+	IncludeOptional {{BAD_BOT_INCLUDE}}
+	<IfFile !{{BAD_BOT_INCLUDE}}>
 		Require all granted
 	</IfFile>
 

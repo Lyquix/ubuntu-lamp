@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Static structure checks for lamp-ubuntu24.sh: the visible stage banners, the stage each
+# Static structure checks for lamp-ubuntu.sh: the visible stage banners, the stage each
 # feature prompt belongs to, the Apache package install location, and the absence of
 # environment-variable overrides in production code.
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
 
-script=$(<lamp-ubuntu24.sh)
+script=$(<lamp-ubuntu.sh)
 common=$(<scripts/lib/common.sh)
 
 starts=(
@@ -25,13 +25,13 @@ starts=(
   'STAGE 13 - WARNINGS AND FINAL STATUS'
 )
 
-line_of() { grep -nF -- "$1" lamp-ubuntu24.sh | head -1 | cut -d: -f1 || true; }
+line_of() { grep -nF -- "$1" lamp-ubuntu.sh | head -1 | cut -d: -f1 || true; }
 
 prev=0
 for stage in "${starts[@]}"; do
   start=$(line_of "#   $stage")
   [[ -n "$start" ]] || fail "missing stage start banner: $stage"
-  [[ $(grep -cF -- "#   $stage" lamp-ubuntu24.sh) -eq 1 ]] || fail "duplicate stage start banner: $stage"
+  [[ $(grep -cF -- "#   $stage" lamp-ubuntu.sh) -eq 1 ]] || fail "duplicate stage start banner: $stage"
   (( start > prev )) || fail "stage start is out of order: $stage"
   prev=$start
 done
@@ -69,7 +69,7 @@ sec_next=$(line_of '#   STAGE 11 - BACKUPS')
 (( tailnet_prompt > sec_start && tailnet_prompt < sec_next )) || fail "tailnet prompt is outside the security stage"
 
 # No environment-variable overrides in production code.
-for f in lamp-ubuntu24.sh scripts/lib/common.sh scripts/lib/firewall.sh scripts/lib/tailnet.sh \
+for f in lamp-ubuntu.sh scripts/lib/common.sh scripts/lib/firewall.sh scripts/lib/tailnet.sh \
   scripts/sbin/*.sh; do
   if grep -nE 'LYQUIX_[A-Z]' "$f"; then fail "environment-variable override remains in $f"; fi
 done

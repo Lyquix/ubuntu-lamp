@@ -17,7 +17,7 @@ cd "$(dirname "$0")/.."
 
 # Static checks first: these depend only on the installer source and catch a
 # reverted pin even when the behavioural section cannot run.
-script=$(<lamp-ubuntu24.sh)
+script=$(<lamp-ubuntu.sh)
 
 assert_contains "$script" 'https://github.com/Lyquix/ubuntu-lamp/archive/refs/heads/master.tar.gz'
 assert_not_contains "$script" 'Lyquix/ubuntu-lamp/releases'
@@ -45,7 +45,7 @@ assert_not_contains "$script" 'rm -rf /etc/modsecurity/rules"'
 # Only the trusted php-git-deploy script and the latest Lyquix asset archive
 # may be fetched from master. Every other /master/ URL would be an unpinned
 # moving dependency, so the allowlist is asserted across all network-using scripts.
-unexpected=$(grep -nE 'https?://[^ ]*/master/' lamp-ubuntu24.sh scripts/sbin/site-setup.sh scripts/sbin/secrets-update.sh \
+unexpected=$(grep -nE 'https?://[^ ]*/master/' lamp-ubuntu.sh scripts/sbin/site-setup.sh scripts/sbin/secrets-update.sh \
   | grep -vE 'Lyquix/php-git-deploy/master/deploy\.php|Lyquix/ubuntu-lamp/archive/refs/heads/master\.tar\.gz' || true)
 [[ -z "$unexpected" ]] || fail "unpinned master download: $unexpected"
 
@@ -55,7 +55,7 @@ unexpected=$(grep -nE 'https?://[^ ]*/master/' lamp-ubuntu24.sh scripts/sbin/sit
 # running the real code keeps backup/restore behaviour in sync with the installer.
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-sed -n '/^CRS_VERSION=/,/^echo "Configuring ModSecurity\.\.\."/p' lamp-ubuntu24.sh | sed '$d' \
+sed -n '/^CRS_VERSION=/,/^echo "Configuring ModSecurity\.\.\."/p' lamp-ubuntu.sh | sed '$d' \
   | sed "s#/etc/modsecurity#$work/etc#g" >"$work/crs.sh"
 
 # Release-shaped fixtures: the CRS tarball must contain the versioned top

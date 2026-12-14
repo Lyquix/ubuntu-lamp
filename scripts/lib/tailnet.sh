@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 # Tailnet module: Tailscale install/join (Headscale), shared SSH user, authorized keys, sshd hardening.
-# Sourced by lamp-ubuntu24.sh after scripts/lib/common.sh; entry point is tailnet_setup.
+# Sourced by lamp-ubuntu.sh after scripts/lib/common.sh; entry point is tailnet_setup.
 # Secrets (pre-auth key, passwords) are never logged, never put in argv, and never written to the repo.
 
 # =============================================================================
@@ -9,7 +9,7 @@
 #
 # This file is sourced, never executed. It is installed as
 # /usr/local/lib/lyquix/tailnet.sh (root:root 0644) and sourced by
-# lamp-ubuntu24.sh after scripts/lib/common.sh. It relies on common.sh for
+# lamp-ubuntu.sh after scripts/lib/common.sh. It relies on common.sh for
 # logging/die, prompts, validate_cidr and validate_tailnet_hostname.
 #
 # Entry point: tailnet_setup. It joins the tailnet with a pre-auth key, creates
@@ -31,8 +31,9 @@
 
 # --- Paths ---
 
-# Tailscale package signing key for Ubuntu noble (key 2596A99EAAB33821893C0A79458CA832957F5868), pinned by SHA-256
-TAILNET_KEYRING_URL="https://pkgs.tailscale.com/stable/ubuntu/noble.noarmor.gpg"
+# Tailscale package signing key (key 2596A99EAAB33821893C0A79458CA832957F5868), pinned by SHA-256. The key is
+# identical for every Ubuntu suite; the installer sets the suite (noble on 24.04, resolute on 26.04).
+TAILNET_UBUNTU_SUITE="${TAILNET_UBUNTU_SUITE:-noble}"
 TAILNET_KEYRING_SHA256="3e03dacf222698c60b8e2f990b809ca1b3e104de127767864284e6c228f1fb39"
 TAILNET_KEYRING="${TAILNET_KEYRING:-/usr/share/keyrings/tailscale-archive-keyring.gpg}"
 TAILNET_APT_LIST="${TAILNET_APT_LIST:-/etc/apt/sources.list.d/tailscale.list}"
@@ -206,9 +207,10 @@ tailnet_read_keys() {
 # tailscaled. Any failure is fatal via die; no unsigned installer script is
 # downloaded or executed.
 tailnet_install_package() {
+  local keyring_url="https://pkgs.tailscale.com/stable/ubuntu/${TAILNET_UBUNTU_SUITE}.noarmor.gpg"
   install -d -m 755 -o root -g root "$(dirname "$TAILNET_KEYRING")" "$(dirname "$TAILNET_APT_LIST")"
-  download_verified "$TAILNET_KEYRING_URL" "$TAILNET_KEYRING" "$TAILNET_KEYRING_SHA256"
-  printf 'deb [signed-by=%s] https://pkgs.tailscale.com/stable/ubuntu noble main\n' "$TAILNET_KEYRING" >"$TAILNET_APT_LIST.new" \
+  download_verified "$keyring_url" "$TAILNET_KEYRING" "$TAILNET_KEYRING_SHA256"
+  printf 'deb [signed-by=%s] https://pkgs.tailscale.com/stable/ubuntu %s main\n' "$TAILNET_KEYRING" "$TAILNET_UBUNTU_SUITE" >"$TAILNET_APT_LIST.new" \
     && mv "$TAILNET_APT_LIST.new" "$TAILNET_APT_LIST" || die "cannot write $TAILNET_APT_LIST"
   apt-get -y -q update || die "apt-get update failed"
   apt-get -y -q --no-install-recommends install tailscale || die "tailscale install failed"
@@ -334,7 +336,7 @@ tailnet_write_authorized_keys() {
     runuser -u "$TAILNET_USER" -- mkdir -m 700 -- "$ssh_dir" || die "cannot create $ssh_dir"
   fi
   {
-    printf '# Keys only work over the tailnet (%s, %s); no forwarding. Managed by lamp-ubuntu24.sh.\n' "$TAILNET_CIDR4" "$TAILNET_CIDR6"
+    printf '# Keys only work over the tailnet (%s, %s); no forwarding. Managed by lamp-ubuntu.sh.\n' "$TAILNET_CIDR4" "$TAILNET_CIDR6"
     for key in "${TAILNET_KEYS[@]}"; do
       printf 'no-agent-forwarding,no-port-forwarding,no-X11-forwarding,no-user-rc,from="%s,%s" %s\n' \
         "$TAILNET_CIDR4" "$TAILNET_CIDR6" "$key"
@@ -387,7 +389,7 @@ tailnet_sshd() {
   fi
 
   cat >"$f1.new" <<EOF
-# Managed by lamp-ubuntu24.sh. Read before 50-cloud-init.conf so these values win (sshd uses the first value found).
+# Managed by lamp-ubuntu.sh. Read before 50-cloud-init.conf so these values win (sshd uses the first value found).
 PermitRootLogin prohibit-password
 PasswordAuthentication no
 KbdInteractiveAuthentication no
@@ -399,7 +401,7 @@ ClientAliveCountMax 2
 AllowUsers $allow
 EOF
   cat >"$f2.new" <<EOF
-# Managed by lamp-ubuntu24.sh. The shared user logs in with a key only; the password is for sudo.
+# Managed by lamp-ubuntu.sh. The shared user logs in with a key only; the password is for sudo.
 Match User $TAILNET_USER
     PasswordAuthentication no
     KbdInteractiveAuthentication no
@@ -518,7 +520,7 @@ tailnet_sshd_verify() {
 tailnet_write_env() {
   install -d -m 755 "$(dirname "$TAILNET_ENV_FILE")" || die "cannot create $(dirname "$TAILNET_ENV_FILE")"
   {
-    printf '# Managed by lamp-ubuntu24.sh\n'
+    printf '# Managed by lamp-ubuntu.sh\n'
     printf 'TAILNET_CIDR4="%s"\nTAILNET_CIDR6="%s"\nTAILNET_USER="%s"\n' "$TAILNET_CIDR4" "$TAILNET_CIDR6" "$TAILNET_USER"
   } >"$TAILNET_ENV_FILE.new" && chmod 644 "$TAILNET_ENV_FILE.new" && mv -f "$TAILNET_ENV_FILE.new" "$TAILNET_ENV_FILE" \
     || die "cannot write $TAILNET_ENV_FILE"
@@ -526,7 +528,7 @@ tailnet_write_env() {
 
 # Passwords are set only after key-only sshd is verified and reloaded, so a failed hardening changes none of them
 # tailnet_setup
-# Entry point, called by lamp-ubuntu24.sh. The order is security-relevant:
+# Entry point, called by lamp-ubuntu.sh. The order is security-relevant:
 #   prompt/validate everything -> install the package -> join the tailnet ->
 #   create the shared user -> install authorized_keys -> harden and verify sshd ->
 #   set passwords -> write the non-secret env file.

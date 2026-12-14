@@ -5,17 +5,17 @@
 # Purpose:
 #   Creates the Apache virtual hosts, directory tree, MySQL databases/users and the generated
 #   WordPress and release files for one domain plus its staging and development environments.
-#   /etc/lyquix/features.env (written by lamp-ubuntu24.sh) records whether WordPress was selected;
+#   /etc/lyquix/features.env (written by lamp-ubuntu.sh) records whether WordPress was selected;
 #   without WordPress no salts are fetched, no wp-config.php/wp-secrets.php is generated and the
 #   sites get the generic .htaccess, while the databases, deploy files and Basic auth are unchanged.
 #   A missing file means WordPress (servers installed before the file existed).
-#   It is the post-install companion of lamp-ubuntu24.sh: the base server, PHP, Apache modules,
+#   It is the post-install companion of lamp-ubuntu.sh: the base server, PHP, Apache modules,
 #   firewall and Certbot must already be provisioned. The new vhosts start on HTTP; obtain their
 #   certificates with the normal issuance step (for example `certbot --apache`) afterwards. The
 #   twice-daily certbot-renew.sh only renews lineages that already exist.
 #
 # Who runs it:
-#   root, interactively, from a console or root shell. lamp-ubuntu24.sh installs this file as
+#   root, interactively, from a console or root shell. lamp-ubuntu.sh installs this file as
 #   /usr/local/sbin/site-setup.sh (root:root, mode 0750) and it is normally started from there.
 #   It takes no command-line options and asks for every value it needs.
 #
@@ -55,7 +55,7 @@
 #   where a compromised site can write.
 #
 # Related files:
-#   scripts/lib/common.sh, templates/*.tpl, lamp-ubuntu24.sh, scripts/sbin/secrets-update.sh,
+#   scripts/lib/common.sh, templates/*.tpl, lamp-ubuntu.sh, scripts/sbin/secrets-update.sh,
 #   scripts/sbin/file-permissions.sh, scripts/sbin/wp-cron.sh.
 
 # Fail fast: -e stops on an unchecked command, -u rejects unset variables, -o pipefail keeps the
@@ -63,11 +63,11 @@
 set -Eeuo pipefail
 
 # --- Bootstrap: shared library, error trap and required privileges --------------------------
-# The library and templates are installed by lamp-ubuntu24.sh in a fixed root-owned location.
+# The library and templates are installed by lamp-ubuntu.sh in a fixed root-owned location.
 # Sourcing common.sh provides logging, prompts, validation, encryption, template rendering and
 # install_site_files(), so this script never redefines those helpers itself.
 LIB_DIR=/usr/local/lib/lyquix
-[[ -r "$LIB_DIR/common.sh" ]] || { echo "Missing $LIB_DIR/common.sh, run lamp-ubuntu24.sh first" >&2; exit 1; }
+[[ -r "$LIB_DIR/common.sh" ]] || { echo "Missing $LIB_DIR/common.sh, run lamp-ubuntu.sh first" >&2; exit 1; }
 . "$LIB_DIR/common.sh"
 trap trap_err ERR
 
@@ -79,8 +79,8 @@ SITE_AUTH_DIR=/etc/lyquix/site-auth
 MYSQL_CNF=/root/.my.cnf
 # Derive the connection facts from the option file the installer already wrote. Local servers use
 # localhost users; an external server uses the recorded host/port and application users from any host.
-MYSQL_HOST=$(mysql_cnf_host "$MYSQL_CNF") || die "cannot read $MYSQL_CNF; run lamp-ubuntu24.sh first"
-MYSQL_PORT=$(mysql_cnf_port "$MYSQL_CNF") || die "cannot read $MYSQL_CNF; run lamp-ubuntu24.sh first"
+MYSQL_HOST=$(mysql_cnf_host "$MYSQL_CNF") || die "cannot read $MYSQL_CNF; run lamp-ubuntu.sh first"
+MYSQL_PORT=$(mysql_cnf_port "$MYSQL_CNF") || die "cannot read $MYSQL_CNF; run lamp-ubuntu.sh first"
 if mysql_host_is_local "$MYSQL_HOST"; then
 	MYSQL_MODE=local
 	MYSQL_HOST=localhost
@@ -170,7 +170,7 @@ refuse_live_wordpress() {
 	for env in "${environments[@]}"; do
 		site="$SITE_ROOT/${domains[$env]}"
 		if [[ -e "$site/public_html/wp-config.php" || -L "$site/public_html/wp-config.php" ]]; then
-			die "WordPress is disabled on this server (${FEATURES_ENV_FILE}) but $site is a WordPress site (public_html/wp-config.php exists); nothing was changed. Remove WordPress from the site first, or rerun lamp-ubuntu24.sh with WordPress enabled"
+			die "WordPress is disabled on this server (${FEATURES_ENV_FILE}) but $site is a WordPress site (public_html/wp-config.php exists); nothing was changed. Remove WordPress from the site first, or rerun lamp-ubuntu.sh with WordPress enabled"
 		fi
 	done
 }
@@ -253,8 +253,8 @@ printf '%b' "$DIVIDER"
 echo "MYSQL"
 echo "Setup databases and users"
 # /root/.my.cnf is the only place the MySQL root password is stored. Verify it is a regular 0600
-# root-owned file before the first statement; it is written by lamp-ubuntu24.sh on a fresh server.
-secure_mysql_cnf "$MYSQL_CNF" || die "$MYSQL_CNF is missing or cannot be secured (0600 root:root), it is created by lamp-ubuntu24.sh"
+# root-owned file before the first statement; it is written by lamp-ubuntu.sh on a fresh server.
+secure_mysql_cnf "$MYSQL_CNF" || die "$MYSQL_CNF is missing or cannot be secured (0600 root:root), it is created by lamp-ubuntu.sh"
 
 declare -A dbnames dbusers dbpasss
 for env in "${environments[@]}"; do

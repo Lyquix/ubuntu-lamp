@@ -1,4 +1,4 @@
-# Managed by lamp-ubuntu24.sh (IPv4). SSH only from the tailnet.
+# Managed by lamp-ubuntu.sh (IPv4). SSH only from the tailnet.
 *filter
 :INPUT DROP [0:0]
 :FORWARD DROP [0:0]

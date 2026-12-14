@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Whole-script run of lamp-ubuntu24.sh in a sandbox: every absolute system path is moved under a fake root and the
-# system commands are stubs that behave like a fresh Ubuntu 24.04 (no root crontab, MySQL root on socket auth that
-# gets a password, a conf that does not exist, a git clone without an authorized deploy key...). The ERR trap is the
-# real one, so any expected non-zero command that is not handled aborts the run. The script runs twice: a fresh
-# install, then a second run that also sets up the deploy script.
+# Whole-script run of lamp-ubuntu.sh in a sandbox: every absolute system path is moved under a fake root and the
+# system commands are stubs that behave like a fresh Ubuntu 24.04 or 26.04 (no root crontab, MySQL root on socket
+# auth that gets a password, a conf that does not exist, a git clone without an authorized deploy key...). The ERR
+# trap is the real one, so any expected non-zero command that is not handled aborts the run. The script runs twice
+# on the 24.04 matrix: a fresh install, then a second run that also sets up the deploy script.
 #
 # Needs: bash, php (encryption and template rendering), perl (path retargeting) and tar; it skips when php or perl
 # is missing. No root and no network: system commands are stubs and every absolute path points into a temp root.
@@ -12,8 +12,18 @@ cd "$(dirname "$0")/.."
 repo=$PWD
 . tests/lib.sh
 
+# The wrapper test-lamp-flow-26.sh sets these; the default is the full 24.04 matrix. The smoke mode still runs the
+# complete installer once (WordPress + local MySQL + tailnet) and then stops before the remaining feature matrix.
+UBUNTU_VERSION=${UBUNTU_VERSION:-24.04}
+FLOW_MATRIX=${FLOW_MATRIX:-full}
+case "$UBUNTU_VERSION" in
+24.04) test_php=8.3; test_imagemagick=ImageMagick-6; test_policy=policy-6.xml.tpl; test_codename=noble ;;
+26.04) test_php=8.5; test_imagemagick=ImageMagick-7; test_policy=policy-7.xml.tpl; test_codename=resolute ;;
+*) fail "unsupported test fixture version: $UBUNTU_VERSION" ;;
+esac
+
 # --- Static stage order: each stage banner appears once, in the documented sequence --------------------------
-order() { grep -nF "$1" lamp-ubuntu24.sh | head -1 | cut -d: -f1 || true; }
+order() { grep -nF "$1" lamp-ubuntu.sh | head -1 | cut -d: -f1 || true; }
 starts=(
   '#   STAGE 1 - BOOTSTRAP AND SHARED ASSETS'
   '#   STAGE 2 - ENCRYPTION KEY'
@@ -34,7 +44,7 @@ for marker in "${starts[@]}"; do
   line=$(order "$marker")
   [[ -n "$line" ]] || fail "missing stage marker: $marker"
   (( line > last )) || fail "stage out of order: $marker"
-  [[ $(grep -cF "$marker" lamp-ubuntu24.sh) -eq 1 ]] || fail "stage marker is not unique: $marker"
+  [[ $(grep -cF "$marker" lamp-ubuntu.sh) -eq 1 ]] || fail "stage marker is not unique: $marker"
   last=$line
 done
 
@@ -43,7 +53,7 @@ done
 in_order() { # in_order DESCRIPTION PATTERN... : the first match of each pattern follows the previous one
   local desc=$1 prev=0 pattern n; shift
   for pattern in "$@"; do
-    n=$(grep -nF -- "$pattern" lamp-ubuntu24.sh | head -1 | cut -d: -f1 || true)
+    n=$(grep -nF -- "$pattern" lamp-ubuntu.sh | head -1 | cut -d: -f1 || true)
     [[ -n "$n" ]] || fail "$desc: missing '$pattern'"
     (( n > prev )) || fail "$desc: '$pattern' is out of order"
     prev=$n
@@ -86,8 +96,8 @@ cp scripts/lib/wp-cli-bootstrap.php scripts/lib/wp-cron-detect.php "$A/scripts/l
 cp scripts/sbin/site-setup.sh scripts/sbin/secrets-update.sh scripts/sbin/file-permissions.sh scripts/sbin/daily-backup.sh   scripts/sbin/certbot-renew.sh scripts/sbin/wp-cron.sh "$A/scripts/sbin/"
 # Replace only the root guard so the test can run unprivileged; the grep proves the substitution matched, because
 # a silently unchanged guard would make the whole run abort for the wrong reason.
-retarget lamp-ubuntu24.sh | sed 's/^if \[\[ \$EUID -ne 0 \]\]; then$/if false; then/' >"$A/lamp-ubuntu24.sh"
-grep -q '^if false; then$' "$A/lamp-ubuntu24.sh" || fail "could not neutralise the root check"
+retarget lamp-ubuntu.sh | sed 's/^if \[\[ \$EUID -ne 0 \]\]; then$/if false; then/' >"$A/lamp-ubuntu.sh"
+grep -q '^if false; then$' "$A/lamp-ubuntu.sh" || fail "could not neutralise the root check"
 {
   retarget scripts/lib/common.sh
   # Downloads are replaced by local archives with the expected layout (checksums are tested in test-supply-chain.sh)
@@ -117,15 +127,17 @@ for p in config before; do echo "# wp $p" >"$W/dl/src/wordpress-rule-exclusions-
 tar -czf "$W/dl/coreruleset-4.31.0-minimal.tar.gz" -C "$W/dl/src" coreruleset-4.31.0
 tar -czf "$W/dl/v1.2.0.tar.gz" -C "$W/dl/src" wordpress-rule-exclusions-plugin-1.2.0
 
-# --- Fake root seeded like a fresh Ubuntu 24.04 ------------------------------------------------------------------
-# The installer edits distro files in place (sshd_config, apache2.conf, php.ini, pool.d/www.conf, ...), so the fake
+# --- Fake root seeded like a fresh Ubuntu 24.04 or 26.04 ---------------------------------------------------------
+# The installer still edits some distro files in place (sshd_config, pool.d/www.conf, ...), so the fake
 # root needs a plausible stock version of each: a missing file would take a different branch and the assertions
 # would cover the wrong code path. The contents are minimal, but include every directive the installer greps for.
 mkdir -p "$R/etc/ssh" "$R/etc/apache2/mods-available" "$R/etc/apache2/conf-available" "$R/etc/apache2/sites-available" \
-  "$R/etc/logrotate.d" "$R/etc/php/8.3/fpm/pool.d" "$R/etc/php/8.3/mods-available" "$R/etc/mysql/mysql.conf.d" \
-  "$R/etc/mysql/conf.d" "$R/etc/modsecurity" "$R/etc/fail2ban" "$R/etc/cron.d" "$R/etc/ImageMagick-6" \
-  "$R/usr/bin" "$R/usr/sbin" "$R/root" "$R/var/lib/mysql" "$R/var/www" "$R/usr/local/sbin"
-printf 'vm.swappiness = 60\n' >"$R/etc/sysctl.conf"
+  "$R/etc/logrotate.d" "$R/etc/php/$test_php/fpm/pool.d" "$R/etc/php/$test_php/fpm/conf.d" \
+  "$R/etc/php/$test_php/mods-available" "$R/etc/mysql/mysql.conf.d" \
+  "$R/etc/mysql/conf.d" "$R/etc/modsecurity" "$R/etc/fail2ban" "$R/etc/cron.d" "$R/etc/$test_imagemagick" \
+  "$R/etc/sysctl.d" "$R/usr/bin" "$R/usr/sbin" "$R/root" "$R/var/lib/mysql" "$R/var/www" "$R/usr/local/sbin"
+printf 'ID=ubuntu\nVERSION_ID="%s"\nVERSION_CODENAME=%s\nPRETTY_NAME="Ubuntu %s LTS"\n' \
+  "$UBUNTU_VERSION" "$test_codename" "$UBUNTU_VERSION" >"$R/etc/os-release"
 printf '127.0.0.1 localhost\n' >"$R/etc/hosts"
 printf '#X11Forwarding yes\n#AllowAgentForwarding yes\n' >"$R/etc/ssh/sshd_config"
 printf 'Timeout 300\nMaxKeepAliveRequests 100\nKeepAliveTimeout 5\n#<Directory /srv/>\n#</Directory>\n' >"$R/etc/apache2/apache2.conf"
@@ -135,12 +147,12 @@ printf 'DirectoryIndex index.html index.cgi index.pl index.php index.xhtml index
 printf '<IfModule mpm_event_module>\n\tStartServers 2\n\tMinSpareThreads 25\n\tMaxSpareThreads 75\n\tThreadLimit 64\n\tThreadsPerChild 25\n\tMaxRequestWorkers 150\n\tMaxConnectionsPerChild 0\n</IfModule>\n' >"$R/etc/apache2/mods-available/mpm_event.conf"
 printf '<IfModule security2_module>\n\tIncludeOptional /etc/modsecurity/*.conf\n</IfModule>\n' >"$R/etc/apache2/mods-available/security2.conf"
 printf '/var/log/apache2/*.log {\n\tdaily\n}\n' >"$R/etc/logrotate.d/apache2"
-printf 'output_buffering = 4096\nmax_execution_time = 30\n;max_input_vars = 1000\nexpose_php = On\n' >"$R/etc/php/8.3/fpm/php.ini"
-printf 'pm.max_children = 5\npm.start_servers = 2\npm.min_spare_servers = 1\npm.max_spare_servers = 3\n;pm.max_requests = 500\n' >"$R/etc/php/8.3/fpm/pool.d/www.conf"
-printf 'extension=opcache.so\n' >"$R/etc/php/8.3/mods-available/opcache.ini"
+printf 'output_buffering = 4096\nmax_execution_time = 30\n;max_input_vars = 1000\nexpose_php = On\n' >"$R/etc/php/$test_php/fpm/php.ini"
+printf 'pm.max_children = 5\npm.start_servers = 2\npm.min_spare_servers = 1\npm.max_spare_servers = 3\n;pm.max_requests = 500\n' >"$R/etc/php/$test_php/fpm/pool.d/www.conf"
+printf 'extension=opcache.so\n' >"$R/etc/php/$test_php/mods-available/opcache.ini"
 printf '[mysqld]\nuser = mysql\n' >"$R/etc/mysql/mysql.conf.d/mysqld.cnf"
 printf 'SecRuleEngine DetectionOnly\n' >"$R/etc/modsecurity/modsecurity.conf-recommended"
-printf '<policymap>\n  <policy domain="delegate" rights="none" pattern="URL"/>\n</policymap>\n' >"$R/etc/ImageMagick-6/policy.xml"
+printf '<policymap>\n  <policy domain="delegate" rights="none" pattern="URL"/>\n</policymap>\n' >"$R/etc/$test_imagemagick/policy.xml"
 
 # --- Stubs for the system commands ---------------------------------------------------------------------------------
 # Most stubs just record their arguments in $FAKE_LOG; the assertions then reconstruct order (for example that
@@ -252,7 +264,7 @@ run_lamp() { # run_lamp DEPLOY [args...] -> rc, out
   : >"$S/log"
   answers "$deploy" >"$S/answers"
   out=$(env PATH="$B:$PATH" FAKE_LOG="$S/log" FAKE_STATE="$S" FAKE_DL="$W/dl" FAKE_ASSET_ROOT="$A" \
-    bash "$A/lamp-ubuntu24.sh" "$@" <"$S/answers" 2>&1) && rc=0 || rc=$?
+    bash "$A/lamp-ubuntu.sh" "$@" <"$S/answers" 2>&1) && rc=0 || rc=$?
   printf "%s\n" "$out" >"$S/out"
 }
 # The setup directory of the run that just finished, as the installer reports it. Picking the newest
@@ -264,11 +276,41 @@ run_setup_dir() { sed -n 's/^Generated files and credentials are in \(.*\) (root
 # setup against the public-SSH firewall mode and the fail2ban ignore list) so each run proves its label, whichever
 # way the selections were entered. It reads the state of the run that just finished ($S/log, $S/crontab, $R).
 assert_combo() { # assert_combo LABEL WORDPRESS(1|0) MYSQL(local|external) TAILNET(1|0)
-  local label=$1 wp=$2 db=$3 ts=$4 lg cron_now jail site
+  local label=$1 wp=$2 db=$3 ts=$4 lg cron_now jail site apache_conf
   lg=$(<"$S/log"); cron_now=$(<"$S/crontab"); jail=$(<"$R/etc/fail2ban/jail.local")
   site="$R/srv/www/example.com/public_html"
+  apache_conf=$(<"$R/etc/apache2/conf-available/lyquix.conf")
   assert_eq "CONFIGURE_WORDPRESS=$wp" "$(<"$R/etc/lyquix/features.env")" "[$label] features.env"
   assert_file_mode "$R/etc/lyquix/features.env" 600
+  # Swappiness is a managed drop-in, not an edit to the distribution's /etc/sysctl.conf.
+  assert_contains "$lg" "sysctl -p $R/etc/sysctl.d/99-lyquix.conf"
+  assert_contains "$(<"$R/etc/sysctl.d/99-lyquix.conf")" 'vm.swappiness = 10'
+  # The Apache settings are one managed conf-available file; the stock apache2.conf and module files stay untouched.
+  assert_contains "$lg" 'a2enconf lyquix'
+  assert_not_contains "$lg" 'a2enconf lyquix-security'
+  assert_not_contains "$lg" 'a2enconf lyquix-srv-www'
+  assert_not_contains "$lg" 'a2enconf lyquix-tuning'
+  assert_contains "$(<"$R/etc/apache2/apache2.conf")" 'Timeout 300'
+  assert_not_contains "$(<"$R/etc/apache2/apache2.conf")" 'TraceEnable'
+  assert_not_contains "$(<"$R/etc/apache2/apache2.conf")" '<Directory /srv/www/>'
+  assert_contains "$apache_conf" 'SetEnv WPCONFIG_ENCKEY'
+  assert_contains "$apache_conf" 'MaxKeepAliveRequests 200'
+  assert_contains "$apache_conf" "<Directory $R/srv/www/>"
+  assert_contains "$apache_conf" 'DirectoryIndex disabled'
+  assert_contains "$apache_conf" 'DirectoryIndex index.php'
+  assert_contains "$apache_conf" 'AddOutputFilterByType DEFLATE image/svg+xml'
+  assert_contains "$(<"$R/etc/apache2/mods-available/mpm_event.conf")" 'StartServers 2'
+  assert_contains "$(<"$R/etc/apache2/mods-available/deflate.conf")" '<IfModule mod_deflate.c>'
+  assert_file_mode "$R/etc/apache2/conf-available/lyquix.conf" 600
+  for conf in lyquix-security.conf lyquix-srv-www.conf lyquix-tuning.conf; do
+    [[ ! -e "$R/etc/apache2/conf-available/$conf" ]] || fail "[$label] separate conf still written: $conf"
+  done
+  # Hybrid post-quantum key exchange is only rendered on 26.04, whose OpenSSL 3.5 understands the group name.
+  if [[ $UBUNTU_VERSION == 26.04 ]]; then
+    assert_contains "$apache_conf" 'SSLOpenSSLConfCmd Groups X25519MLKEM768:X25519:prime256v1:secp384r1'
+  else
+    assert_not_contains "$apache_conf" 'SSLOpenSSLConfCmd Groups'
+  fi
   # The forwarding edit is live in both modes: validated with sshd -t, then SSH is reloaded
   assert_contains "$(<"$R/etc/ssh/sshd_config")" 'AllowAgentForwarding no'
   assert_contains "$lg" "sshd -t -f $R/etc/ssh/sshd_config"
@@ -284,6 +326,9 @@ assert_combo() { # assert_combo LABEL WORDPRESS(1|0) MYSQL(local|external) TAILN
   if [[ $db == local ]]; then
     assert_contains "$lg" 'install mysql-server mysql-client'
     assert_contains "$cron_now" 'service mysql restart'
+    assert_contains "$(<"$R/etc/systemd/system/mysql.service.d/override.conf")" 'LimitNOFILE=65535'
+    [[ -f "$R/etc/mysql/mysql.conf.d/zz-lyquix.cnf" ]] || fail "[$label] local MySQL drop-in missing"
+    assert_not_contains "$(<"$R/etc/mysql/mysql.conf.d/mysqld.cnf")" 'innodb_redo_log_capacity'
     assert_contains "$(<"$R/root/.my.cnf")" 'host=localhost'
     assert_not_contains "$(<"$R/root/.my.cnf")" 'host=db.example.com'
   else
@@ -336,23 +381,23 @@ assert_contains "$(<"$S/log")" 'a2disconf security'
 assert_not_contains "$(<"$S/log")" 'apache2-conf'
 # Web tier order: Apache is configured before PHP is installed, and the php-fpm Apache conf is enabled only after
 # the PHP-FPM package exists. Bad-bot is optional, so no placeholder is written and Apache never needs it.
-installer=$(<"$A/lamp-ubuntu24.sh")
+installer=$(<"$A/lamp-ubuntu.sh")
 assert_not_contains "$installer" 'BAD_BOT_PLACEHOLDER'
-php_line=$(grep -n 'Installing PHP' "$A/lamp-ubuntu24.sh" | head -1 | cut -d: -f1)
-fpm_line=$(grep -n 'a2enconf php${PHP_VERSION}-fpm' "$A/lamp-ubuntu24.sh" | cut -d: -f1)
-apache_line=$(grep -n 'a2enmod headers' "$A/lamp-ubuntu24.sh" | head -1 | cut -d: -f1)
+php_line=$(grep -n 'Installing PHP' "$A/lamp-ubuntu.sh" | head -1 | cut -d: -f1)
+fpm_line=$(grep -n 'a2enconf php${PHP_VERSION}-fpm' "$A/lamp-ubuntu.sh" | cut -d: -f1)
+apache_line=$(grep -n 'a2enmod headers' "$A/lamp-ubuntu.sh" | head -1 | cut -d: -f1)
 (( php_line < fpm_line )) || fail "PHP must be installed before enabling FPM"
 (( apache_line < php_line )) || fail "Apache must be configured before PHP is installed"
-assert_eq 1 "$(grep -cF 'a2enconf php${PHP_VERSION}-fpm' "$A/lamp-ubuntu24.sh")" "FPM conf enabled once"
+assert_eq 1 "$(grep -cF 'a2enconf php${PHP_VERSION}-fpm' "$A/lamp-ubuntu.sh")" "FPM conf enabled once"
 log_first=$(<"$S/log")
-fpm_pkg=$(grep -n 'apt-get .*install php8.3-fpm' <<<"$log_first" | head -1 | cut -d: -f1)
-fpm_conf=$(grep -n '^a2enconf php8.3-fpm' <<<"$log_first" | head -1 | cut -d: -f1)
-[[ -n "$fpm_pkg" && -n "$fpm_conf" ]] || fail "expected php8.3-fpm install and a2enconf in the run log"
-(( fpm_pkg < fpm_conf )) || fail "a2enconf php8.3-fpm ran before the PHP-FPM package was installed"
+fpm_pkg=$(grep -n "apt-get .*install php${test_php}-fpm" <<<"$log_first" | head -1 | cut -d: -f1)
+fpm_conf=$(grep -n "^a2enconf php${test_php}-fpm" <<<"$log_first" | head -1 | cut -d: -f1)
+[[ -n "$fpm_pkg" && -n "$fpm_conf" ]] || fail "expected php${test_php}-fpm install and a2enconf in the run log"
+(( fpm_pkg < fpm_conf )) || fail "a2enconf php${test_php}-fpm ran before the PHP-FPM package was installed"
 # Certbot is installed after the whole web tier so the certificate client's snap does not interleave with the
 # Apache/PHP apt installs; first-time issuance stays manual, only the client and its renewal job are installed.
-apache_line=$(grep -n 'systemctl restart apache2' "$A/lamp-ubuntu24.sh" | tail -1 | cut -d: -f1)
-certbot_line=$(grep -n 'snap install --classic certbot' "$A/lamp-ubuntu24.sh" | cut -d: -f1)
+apache_line=$(grep -n 'systemctl restart apache2' "$A/lamp-ubuntu.sh" | tail -1 | cut -d: -f1)
+certbot_line=$(grep -n 'snap install --classic certbot' "$A/lamp-ubuntu.sh" | cut -d: -f1)
 (( apache_line < certbot_line )) || fail "Certbot must be installed after Apache/PHP"
 (( php_line < certbot_line )) || fail "Certbot must be installed after PHP"
 snap_line=$(grep -n '^snap install --classic certbot' <<<"$log_first" | head -1 | cut -d: -f1)
@@ -412,41 +457,58 @@ assert_file_mode "$R/srv/www/example.com/public_html/deploy-config.php" 440
 # PHP ini and OPcache: the values reach the files under the fake root, the stock values they replace are gone, and
 # the install left exactly one line per key. Counting lines (not just matching values) is what proves the
 # commented-out max_input_vars was replaced rather than joined by a second, conflicting line.
-php_ini=$(<"$R/etc/php/8.3/fpm/php.ini")
-assert_contains "$php_ini" 'output_buffering = Off'
-assert_contains "$php_ini" 'max_execution_time = 60'
-assert_contains "$php_ini" 'error_reporting = E_ALL & ~E_NOTICE & ~E_STRICT & ~E_DEPRECATED'
-assert_contains "$php_ini" 'post_max_size = 50M'
-assert_contains "$php_ini" 'upload_max_filesize = 50M'
-assert_contains "$php_ini" 'max_input_vars = 10000'
-assert_not_contains "$php_ini" 'output_buffering = 4096'
-assert_not_contains "$php_ini" 'max_execution_time = 30'
-assert_not_contains "$php_ini" ';max_input_vars = 1000'
+# PHP scalar settings live in a managed FPM conf.d file; the stock php.ini is left untouched and no .orig backup
+# is created for it.
+php_ini=$(<"$R/etc/php/$test_php/fpm/php.ini")
+assert_contains "$php_ini" 'output_buffering = 4096'
+assert_contains "$php_ini" 'max_execution_time = 30'
+assert_contains "$php_ini" ';max_input_vars = 1000'
+assert_contains "$php_ini" 'expose_php = On'
+[[ ! -e "$R/etc/php/$test_php/fpm/php.ini.orig" ]] || fail "installer created php.ini.orig for an unedited file"
+php_dropin=$(<"$R/etc/php/$test_php/fpm/conf.d/99-lyquix.ini")
+assert_contains "$php_dropin" 'output_buffering = Off'
+assert_contains "$php_dropin" 'max_execution_time = 60'
+assert_contains "$php_dropin" 'error_reporting = E_ALL & ~E_NOTICE & ~E_DEPRECATED'
+assert_not_contains "$php_dropin" 'E_STRICT'
+assert_contains "$php_dropin" 'post_max_size = 50M'
+assert_contains "$php_dropin" 'upload_max_filesize = 50M'
+assert_contains "$php_dropin" 'max_input_vars = 10000'
+assert_contains "$php_dropin" 'expose_php = Off'
+assert_contains "$php_dropin" 'short_open_tag = Off'
+assert_contains "$php_dropin" 'cgi.fix_pathinfo = 0'
+assert_contains "$php_dropin" 'session.use_strict_mode = 1'
+assert_contains "$php_dropin" 'session.cookie_samesite = Lax'
 for key in output_buffering max_execution_time error_reporting post_max_size upload_max_filesize max_input_vars; do
-  assert_eq 1 "$(grep -cE "^[[:space:]]*$key[[:space:]]*=" <<<"$php_ini")" "one $key line"
+  assert_eq 1 "$(grep -cE "^[[:space:]]*$key[[:space:]]*=" <<<"$php_dropin")" "one $key line"
 done
-assert_not_contains "$php_ini" 'log_errors_max_len'
+assert_not_contains "$php_dropin" 'log_errors_max_len'
+assert_file_mode "$R/etc/php/$test_php/fpm/conf.d/99-lyquix.ini" 644
 # ImageMagick: the stock policy is preserved once, and the managed policy denies every coder/delegate except the
 # web raster formats. PDF and SVG are intentionally absent from the allowlist.
-im_policy=$(<"$R/etc/ImageMagick-6/policy.xml")
-im_orig=$(<"$R/etc/ImageMagick-6/policy.xml.orig")
+im_policy=$(<"$R/etc/$test_imagemagick/policy.xml")
+im_orig=$(<"$R/etc/$test_imagemagick/policy.xml.orig")
 assert_contains "$im_orig" '<policy domain="delegate" rights="none" pattern="URL"/>'
 assert_contains "$im_policy" '<policy domain="coder" rights="none" pattern="*"/>'
 assert_contains "$im_policy" '<policy domain="delegate" rights="none" pattern="*"/>'
 assert_contains "$im_policy" 'pattern="{GIF,GIF87,JPEG,JPG,JPE,PNG,WEBP,AVIF,HEIC,HEIF,ICO,ICON,CUR,BMP,BMP2,BMP3,TIFF,TIFF64}"'
-assert_file_mode "$R/etc/ImageMagick-6/policy.xml" 644
-assert_file_mode "$R/etc/ImageMagick-6/policy.xml.orig" 644
-opcache_ini=$(<"$R/etc/php/8.3/mods-available/opcache.ini")
+if [[ $test_imagemagick == ImageMagick-7 ]]; then
+  assert_contains "$im_policy" '<policy domain="module" rights="none" pattern="{MSL,MVG,URL,VIDEO}"/>'
+else
+  assert_not_contains "$im_policy" '<policy domain="module"'
+fi
+assert_file_mode "$R/etc/$test_imagemagick/policy.xml" 644
+assert_file_mode "$R/etc/$test_imagemagick/policy.xml.orig" 644
+opcache_ini=$(<"$R/etc/php/$test_php/fpm/conf.d/99-lyquix-opcache.ini")
 assert_contains "$opcache_ini" 'opcache.enable = 1'
-assert_contains "$opcache_ini" 'opcache.enable_cli = 0'
 assert_contains "$opcache_ini" 'opcache.validate_timestamps = 1'
 assert_contains "$opcache_ini" 'opcache.revalidate_freq = 2'
-for key in enable enable_cli validate_timestamps revalidate_freq; do
+assert_not_contains "$opcache_ini" 'opcache.enable_cli'
+for key in enable validate_timestamps revalidate_freq; do
   assert_eq 1 "$(grep -cE "^[[:space:]]*opcache\.$key[[:space:]]*=" <<<"$opcache_ini")" "one opcache.$key line"
 done
 # The FPM pool uses the same set_php_ini helper: the commented stock pm.max_requests line is replaced, not
 # duplicated, and every sizing value ends up as exactly one active line.
-www_conf=$(<"$R/etc/php/8.3/fpm/pool.d/www.conf")
+www_conf=$(<"$R/etc/php/$test_php/fpm/pool.d/www.conf")
 for key in pm.max_children pm.start_servers pm.min_spare_servers pm.max_spare_servers pm.max_requests; do
   key_re=${key//./\\.}
   assert_eq 1 "$(grep -cE "^[[:space:]]*$key_re[[:space:]]*=" <<<"$www_conf")" "one $key line"
@@ -454,11 +516,18 @@ done
 assert_contains "$www_conf" 'pm.max_requests = 1000'
 assert_not_contains "$www_conf" ';pm.max_requests'
 
+# The 26.04 wrapper runs one complete smoke install; the remaining combinations exercise the same installer with
+# external MySQL, no WordPress and no tailnet, and are covered by the 24.04 matrix.
+if [[ "$FLOW_MATRIX" == smoke ]]; then
+  echo "PASS: lamp flow (Ubuntu $UBUNTU_VERSION smoke)"
+  exit 0
+fi
+
 # External MySQL on a clean host: the server is not touched and not installed, only the client is. The prompt
 # supplies the remote host/admin, /root/.my.cnf points at the remote server, the databases and users are still
 # created through it, and none of the local-server steps run. The local server state is removed first so this is
 # a fresh external install.
-rm -f "$S/root-has-password" "$S/objects" "$S/mysql.log" "$R/root/.my.cnf"    "$R/etc/systemd/system/mysql.service.d/override.conf" "$R/etc/mysql/conf.d/lyquix.cnf"
+rm -f "$S/root-has-password" "$S/objects" "$S/mysql.log" "$R/root/.my.cnf"    "$R/etc/systemd/system/mysql.service.d/override.conf" "$R/etc/mysql/mysql.conf.d/zz-lyquix.cnf"
 touch "$S/mysql.log"
 # Matrix 2/4: WordPress + external MySQL + no tailnet (public SSH firewall mode).
 MYSQL_MODE=external TAILNET=0 run_lamp N
@@ -480,7 +549,7 @@ assert_contains "$ext_cron" 'service apache2 restart'
 assert_eq 1 "$(grep -c 'daily-backup.sh' <<<"$ext_cron")" "daily backup scheduled with external MySQL"
 assert_eq 1 "$(grep -c 'wp-cron.sh' <<<"$ext_cron")" "WordPress cron scheduled with external MySQL"
 [[ ! -e "$R/etc/systemd/system/mysql.service.d/override.conf" ]] || fail "external run wrote the local mysql systemd override"
-[[ ! -e "$R/etc/mysql/conf.d/lyquix.cnf" ]] || fail "external run rendered the local mysql config"
+[[ ! -e "$R/etc/mysql/mysql.conf.d/zz-lyquix.cnf" ]] || fail "external run rendered the local mysql config"
 ext_cnf=$(<"$R/root/.my.cnf")
 assert_contains "$ext_cnf" 'host=db.example.com'
 assert_contains "$ext_cnf" 'port=3306'
@@ -557,7 +626,7 @@ assert_combo 'no WordPress+local+tailnet' 0 local 1
 # The local MySQL state is removed as well, so this is a clean host and no previous option file
 # exists to keep. sshd is configured key-only here, so public mode has nothing to warn about.
 rm -rf "$R/srv/www"
-rm -f "$S/root-has-password" "$S/objects" "$S/mysql.log" "$R/etc/systemd/system/mysql.service.d/override.conf" "$R/etc/mysql/conf.d/lyquix.cnf" \
+rm -f "$S/root-has-password" "$S/objects" "$S/mysql.log" "$R/etc/systemd/system/mysql.service.d/override.conf" "$R/etc/mysql/mysql.conf.d/zz-lyquix.cnf" \
   "$R/root/.my.cnf"
 touch "$S/mysql.log"
 export FAKE_SSHD_PASSWORD=no FAKE_SSHD_ROOT=prohibit-password

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Apache runtime hardening suite: applies the installer's own apache2.conf edit
-# block to an Ubuntu-style config, loads that generated config in a real Apache,
+# Apache runtime hardening suite: renders the installer's own conf-enabled drop-ins,
+# loads them in a real Apache,
 # and proves the policy at runtime: TLS 1.2/1.3 negotiate, a disallowed TLS 1.2
 # cipher and TLS 1.1 are refused, security headers are present, caching headers
 # are absent, and LimitRequestLine/FieldSize actually return 414/400.
@@ -16,12 +16,13 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
+. scripts/lib/common.sh
 
 # Probe every dependency up front; a partial environment would produce a
 # confusing mid-test failure instead of one clear skip.
 APACHE_BIN=${APACHE_BIN:-/usr/sbin/apache2}
 APACHE_MODS=${APACHE_MODS:-/usr/lib/apache2/modules}
-mods=(mpm_event authz_core authz_host access_compat setenvif headers reqtimeout mime dir rewrite ssl socache_shmcb)
+mods=(mpm_event authz_core authz_host access_compat setenvif env headers reqtimeout mime dir rewrite ssl socache_shmcb)
 ok=1
 for m in "${mods[@]}"; do [[ -f "$APACHE_MODS/mod_$m.so" ]] || ok=0; done
 for tool in curl openssl perl python3; do command -v "$tool" >/dev/null || ok=0; done
@@ -40,45 +41,35 @@ port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); pr
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=localhost" \
   -keyout "$srv/key.pem" -out "$srv/cert.pem" >/dev/null 2>&1
 echo "static file" >"$www/site/static.txt"
+echo "index-html" >"$www/site/index.html"
+echo "index-php" >"$www/site/index.php"
 
-# An Ubuntu-style apache2.conf, then the installer's own edit steps (extracted from lamp-ubuntu24.sh) applied to it.
-# The sed range runs from the MaxKeepAliveRequests edit to the mods-available
-# deflate guard; dropping the last line excludes the guard itself. Paths are
-# retargeted so the snippet edits the temp config, not /etc/apache2.
-conf="$srv/apache2.conf"
-cat >"$conf" <<CONF
-Timeout 300
-KeepAlive On
-MaxKeepAliveRequests 100
-KeepAliveTimeout 5
-#<Directory /srv/>
-#	Options Indexes FollowSymLinks
-#	AllowOverride None
-#	Require all granted
-#</Directory>
-CONF
-{
-  printf '. "%s/scripts/lib/common.sh"\n' "$PWD"
-  printf 'TEMPLATE_DIR="%s/templates"\n' "$PWD"
-  printf 'SETUP_DIR="%s"\n' "$srv"
-  sed -n '/^echo "Changing MaxKeepAliveRequests/,/^if \[ ! -f \/etc\/apache2\/mods-available\/deflate.conf.orig/p' lamp-ubuntu24.sh \
-    | sed '$d' | sed "s#/etc/apache2/apache2.conf#$conf#g; s#/srv/www/#$www/#g; s#/etc/apache2/custom.d#$srv/custom.d#g"
-} >"$srv/apply.sh"
-grep -q 'apache-bad-bot-blocker.conf' "$srv/apply.sh" || fail "could not extract the installer's apache2.conf edit steps"
-assert_exit_code 0 bash "$srv/apply.sh" >/dev/null
+# Render the installer's templates and combine them into the same single conf file the installer produces.
+confdir="$srv/conf"
+mkdir -p "$confdir" "$srv/custom.d"
+render_template templates/apache2/secrets.conf.tpl "$confdir/secrets.conf" 0600 \
+  ENC_KEY="$(printf 'ab%.0s' {1..32})" ENC_IV="$(printf 'cd%.0s' {1..16})"
+render_template templates/apache2/security.conf.tpl "$confdir/security.conf" 0600 \
+  PQ_TLS_GROUPS=
+render_template templates/apache2/directory.conf.tpl "$confdir/directory.conf" 0600 \
+  SRV_WWW_DIR="$www/" BAD_BOT_INCLUDE="$srv/custom.d/apache-bad-bot-blocker.conf"
+render_template templates/apache2/tuning.conf.tpl "$confdir/tuning.conf" 0600 \
+  STARTSERVERS=2 SERVERLIMIT=2 MINSPARETHREADS=21 MAXSPARETHREADS=64 \
+  THREADLIMIT=64 THREADSPERCHILD=32 MAXREQUESTWORKERS=64
+( umask 077; {
+  cat "$confdir/secrets.conf"; printf '\n'
+  cat "$confdir/security.conf"; printf '\n'
+  cat "$confdir/directory.conf"; printf '\n'
+  cat "$confdir/tuning.conf"
+} >"$confdir/lyquix.conf" )
+generated=$(<"$confdir/lyquix.conf")
+
 # The bad-bot include is optional: the installer must not seed the file, and apache2 -t below must still pass.
 [[ ! -e "$srv/custom.d/apache-bad-bot-blocker.conf" ]] || fail "installer must not seed the bad-bot include"
-assert_contains "$(<"$conf")" 'IncludeOptional '"$srv"'/custom.d/apache-bad-bot-blocker.conf'
-cp "$conf" "$srv/apache2.after-first"
-assert_exit_code 0 bash "$srv/apply.sh" >/dev/null
-if ! cmp -s "$srv/apache2.after-first" "$conf"; then
-  diff -u "$srv/apache2.after-first" "$conf" >&2 || true
-  fail "reapplying the installer's Apache edits was not idempotent"
-fi
-generated=$(<"$conf")
+assert_contains "$generated" 'IncludeOptional '"$srv"'/custom.d/apache-bad-bot-blocker.conf'
 
-# The generated file must contain the hardened values, and must not contain the
-# caching or obsolete directives the installer is supposed to remove.
+# The generated files must contain the hardened values, and must not contain the caching or obsolete directives
+# the installer is supposed to remove.
 assert_contains "$generated" 'MaxKeepAliveRequests 200'
 assert_contains "$generated" 'KeepAliveTimeout 5'
 assert_contains "$generated" 'Timeout 60'
@@ -87,10 +78,9 @@ assert_contains "$generated" 'LimitRequestLine 8190'
 assert_not_contains "$generated" 'X-XSS-Protection'
 assert_not_contains "$generated" 'Expires'
 
-# Wrapper config: load only the needed modules, then Include the generated
-# apache2.conf so the installer's edits are part of the running server. The
-# installer's retargeted <Directory $www> block grants access to the test file;
-# the global <Directory /> deny stays as a backstop.
+# Wrapper config: load only the needed modules, then Include the single managed conf file so the installer's policy
+# is part of the running server. The <Directory $www/> block grants access to the test file; the global
+# <Directory /> deny stays as a backstop.
 {
   for m in "${mods[@]}"; do echo "LoadModule ${m}_module $APACHE_MODS/mod_$m.so"; done
   cat <<CONF
@@ -107,7 +97,9 @@ SSLSessionCache shmcb:$srv/run/ssl_scache(512000)
 	AllowOverride None
 	Require all denied
 </Directory>
-Include "$conf"
+# Reproduce the stock dir.conf list; the tuning drop-in must replace it, not append to it.
+DirectoryIndex index.html index.cgi index.pl index.php index.xhtml index.htm
+Include "$confdir/lyquix.conf"
 <VirtualHost 127.0.0.1:$port>
 	ServerName localhost
 	DocumentRoot "$www/site"
@@ -148,6 +140,10 @@ for _ in $(seq 1 50); do [[ -f "$srv/run/apache.pid" ]] || break; sleep 0.1; don
 if ! start_apache "$srv/httpd.conf"; then
   cat "$srv/start.log" >&2; fail "apache2 failed to start with the installer-generated configuration"
 fi
+
+# DirectoryIndex is a list directive: a later file appends to the stock list unless it resets it first. The tuning
+# drop-in must make index.php win over index.html, which the stock list would otherwise serve first.
+assert_eq "index-php" "$(curl -sk --max-time 10 "https://127.0.0.1:$port/")" "DirectoryIndex precedence"
 
 connect() { echo | timeout 15 openssl s_client -connect "127.0.0.1:$port" -servername localhost "$@" 2>&1 || true; }
 

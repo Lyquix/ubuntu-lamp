@@ -12,7 +12,7 @@
  * WHO RUNS IT / INSTALLED PATH
  *   Installed as /usr/local/lib/lyquix/wp-cli-bootstrap.php (root:root
  *   0644). It must be readable by www-data because WP-CLI runs as that user;
- *   it is not an executable and is never called directly. lamp-ubuntu24.sh
+ *   it is not an executable and is never called directly. lamp-ubuntu.sh
  *   writes the config.yml "require:" entry that loads it for every invocation.
  *
  * INPUTS
@@ -38,7 +38,7 @@
  * RELATED FILES
  *   templates/public_html/wp-secrets.php.tpl (consumes WPCONFIG_ENCKEY/WPCONFIG_ENCIV),
  *   scripts/sbin/secrets-update.sh (rewrites the env file on key rotation),
- *   lamp-ubuntu24.sh (installs this file and writes the WP-CLI config.yml).
+ *   lamp-ubuntu.sh (installs this file and writes the WP-CLI config.yml).
  */
 
 // --- Locate and load the encryption environment ------------------------------

@@ -20,7 +20,7 @@ cd "$(dirname "$0")/.."
 
 # Read the modules for static checks, then syntax-check them before sourcing.
 module=$(<scripts/lib/firewall.sh)
-script=$(<lamp-ubuntu24.sh)
+script=$(<lamp-ubuntu.sh)
 assert_exit_code 0 bash -n scripts/lib/firewall.sh
 
 work=$(mktemp -d)

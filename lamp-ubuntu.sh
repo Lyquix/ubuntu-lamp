@@ -1,15 +1,16 @@
 #!/bin/bash
 #
-# Ubuntu 24.04 LAMP installer (Lyquix)
+# Ubuntu 24.04 / 26.04 LAMP installer (Lyquix)
 # https://github.com/Lyquix/ubuntu-lamp
 #
 # WHAT THIS SCRIPT DOES
-#   Turns a freshly provisioned Ubuntu 24.04 host into a LAMP server: Apache 2.4 with the event MPM and PHP-FPM,
-#   PHP 8.3 with a conservative php.ini and an FPM pool sized to the host's memory, MySQL sized to the same
-#   budget, Certbot, unattended upgrades, fail2ban, ModSecurity with the OWASP Core Rule Set, a bad-bot blocker,
-#   system cron for WordPress and daily backups, and production/staging/development virtual hosts under /srv/www.
-#   It also renders the WordPress configuration files, salts, database credentials, .htaccess variants, basic
-#   auth material and optional git-deploy configuration, then installs (or leaves for the operator) those files.
+#   Turns a freshly provisioned Ubuntu 24.04 or 26.04 host into a LAMP server: Apache 2.4 with the event MPM and
+#   PHP-FPM, PHP 8.3 (24.04) or 8.5 (26.04) with a conservative php.ini and an FPM pool sized to the host's memory,
+#   MySQL sized to the same budget, Certbot, unattended upgrades, fail2ban, ModSecurity with the OWASP Core Rule
+#   Set, a bad-bot blocker, system cron for WordPress and daily backups, and production/staging/development virtual
+#   hosts under /srv/www. It also renders the WordPress configuration files, salts, database credentials, .htaccess
+#   variants, basic auth material and optional git-deploy configuration, then installs (or leaves for the operator)
+#   those files.
 #
 # WHO RUNS IT
 #   root, directly or through sudo, because every stage writes to /etc, /srv, /usr/local, the root crontab and
@@ -19,9 +20,9 @@
 #   it on a host that already serves traffic.
 #
 # FRESH-SERVER ONLY
-#   This script installs one fresh Ubuntu 24.04 host. It is not a reconfiguration or repair tool: if a run fails,
-#   fix the cause or rebuild the host and run it again from a clean system. The prompts and file writes assume the
-#   distribution defaults; existing site files, MySQL credentials and encryption material are not reused.
+#   This script installs one fresh Ubuntu 24.04 or 26.04 host. It is not a reconfiguration or repair tool: if a
+#   run fails, fix the cause or rebuild the host and run it again from a clean system. The prompts and file writes
+#   assume the distribution defaults; existing site files, MySQL credentials and encryption material are not reused.
 #
 # ASSETS
 #   This script is standalone: it downloads the latest master archive of the Lyquix repository into a private
@@ -32,7 +33,8 @@
 #
 # WHAT IT WRITES
 #   System packages and services; /etc/apache2 (with .orig backups), /etc/php, /etc/mysql, /etc/modsecurity,
-#   /etc/ImageMagick-6, /etc/logrotate.d, /etc/fail2ban and /etc/cron.d; /etc/lyquix/features.env (the non-secret WordPress choice read
+#   the ImageMagick policy, /etc/sysctl.d, /etc/logrotate.d, /etc/fail2ban and /etc/cron.d;
+#   /etc/lyquix/features.env (the non-secret WordPress choice read
 #   by site-setup.sh and secrets-update.sh); site trees under /srv/www; a managed block in root's crontab;
 #   and a root-only setup directory (0700) holding the run log (0600), generated WordPress/deploy files (0600) and
 #   credentials.txt. Encryption material is never written to the log; the Apache secrets include and the WP-CLI
@@ -75,10 +77,44 @@ if [[ $EUID -ne 0 ]]; then
 	exit 1
 fi
 
+# Supported-release profile. The two LTS releases differ only in these values; everything else in the installer is
+# version-independent. Reject anything else before the welcome prompt, asset download or system change.
+if [[ ! -r /etc/os-release ]]; then
+	echo "cannot read /etc/os-release; Ubuntu 24.04 or 26.04 is required" >&2
+	exit 1
+fi
+. /etc/os-release
+case "${ID:-}:${VERSION_ID:-}" in
+ubuntu:24.04)
+	UBUNTU_RELEASE=24.04
+	UBUNTU_CODENAME=noble
+	PHP_VERSION=8.3
+	IMAGEMAGICK_POLICY=/etc/ImageMagick-6/policy.xml
+	IMAGEMAGICK_TEMPLATE=policy-6.xml.tpl
+	# Ubuntu 24.04 links Apache to OpenSSL 3.0, which rejects the hybrid post-quantum group name.
+	PQ_TLS_GROUPS=
+	;;
+ubuntu:26.04)
+	UBUNTU_RELEASE=26.04
+	UBUNTU_CODENAME=resolute
+	PHP_VERSION=8.5
+	IMAGEMAGICK_POLICY=/etc/ImageMagick-7/policy.xml
+	IMAGEMAGICK_TEMPLATE=policy-7.xml.tpl
+	# OpenSSL 3.5 supports X25519MLKEM768; keep classical groups as fallback for older clients.
+	PQ_TLS_GROUPS='SSLOpenSSLConfCmd Groups X25519MLKEM768:X25519:prime256v1:secp384r1'
+	;;
+*)
+	echo "Unsupported Ubuntu release: ${PRETTY_NAME:-unknown}. This installer supports Ubuntu 24.04 and 26.04." >&2
+	exit 1
+	;;
+esac
+# Tailscale publishes a suite per Ubuntu codename. The signing key and its SHA-256 are the same for both suites.
+TAILNET_UBUNTU_SUITE=$UBUNTU_CODENAME
+
 # Welcome and instructions. This is the first interactive check, immediately after the root check and before
 # anything is downloaded or changed.
 printf '\n\n********************************************************************************\n\n'
-printf 'Lyquix LAMP server setup on Ubuntu 24.04\n'
+printf 'Lyquix LAMP server setup on Ubuntu %s\n' "$UBUNTU_RELEASE"
 printf '\n\n********************************************************************************\n\n'
 answer=""
 while :; do
@@ -135,11 +171,6 @@ trap trap_err ERR
 
 # ---- Shared helpers and installed assets ----
 
-# PHP series used by packages, FPM paths, and Apache config. Override for a future upgrade.
-# Keeping the series in one variable means the apt package names, php.ini paths, FPM pool and the Apache
-# configuration module all move together on a future release.
-PHP_VERSION=8.3
-
 # Problems that do not stop the run are repeated at the end so they are not lost in the output.
 # warn_later logs the message immediately and records it for the final summary. It is used only for conditions
 # the run can survive; anything that would leave the server in an unsafe or inconsistent state calls die.
@@ -180,7 +211,7 @@ DIVIDER="\n\n*******************************************************************
 
 # The same key/IV must exist in two places: an Apache include used at request time, and a WP-CLI environment file
 # used by command-line jobs. Both are referenced by absolute path throughout this script.
-APACHE_SECRETS_CONF=/etc/apache2/conf-available/lyquix.conf
+APACHE_CONF=/etc/apache2/conf-available/lyquix.conf
 WPCLI_ENV_FILE=/etc/lyquix/wpcli.env
 
 # Read WPCONFIG_ENCKEY/WPCONFIG_ENCIV from the Apache conf ("SetEnv NAME value") or the WP-CLI env file ("NAME=value").
@@ -226,7 +257,7 @@ printf $DIVIDER
 # earlier runs cannot leak into this one and no other user can read it. LOG_FILE switches the shared
 # logger to this file for the rest of the run.
 SETUP_DIR=$(setup_dir_create)
-LOG_FILE="$SETUP_DIR/lamp-ubuntu24.log"
+LOG_FILE="$SETUP_DIR/lamp-ubuntu.log"
 ( umask 077; : >"$LOG_FILE" )
 chmod 600 "$LOG_FILE"
 log_msg "Created setup directory $SETUP_DIR (0700) and log file $LOG_FILE (0600)"
@@ -254,16 +285,18 @@ chmod 640 "$WPCLI_ENV_FILE"
 log_msg "Wrote $WPCLI_ENV_FILE (640 root:www-data)"
 
 # Change the swappiness to 10. Lower swap pressure keeps PHP/MySQL latency predictable on small servers.
-# The edit is idempotent: replace an existing active line (including leading whitespace) or append it once, then
-# apply the whole sysctl file. Comments or unrelated settings are left untouched.
+# Ubuntu 26.04 has no /etc/sysctl.conf, and sysctl.d is the supported drop-in location on both releases. The file
+# is managed as a whole so the setting is applied at boot and on this run without editing distribution defaults.
 printf $DIVIDER
 echo "Change swappiness to 10"
-if grep -q '^[[:space:]]*vm\.swappiness' /etc/sysctl.conf; then
-	sed -i 's/^[[:space:]]*vm\.swappiness.*/vm.swappiness = 10/' /etc/sysctl.conf
-else
-	echo "vm.swappiness = 10" >>/etc/sysctl.conf
-fi
-sysctl -p
+install -d -m 755 -o root -g root /etc/sysctl.d
+cat >/etc/sysctl.d/99-lyquix.conf <<'EOF'
+# Lyquix: lower swap pressure keeps PHP/MySQL latency predictable on small servers.
+vm.swappiness = 10
+EOF
+chown root:root /etc/sysctl.d/99-lyquix.conf
+chmod 644 /etc/sysctl.d/99-lyquix.conf
+sysctl -p /etc/sysctl.d/99-lyquix.conf
 
 # Set the hostname. A single lowercase label is required by the tailnet setup and by certificate/hostname
 # conventions, so validate before writing. /etc/hostname and the running hostname are changed together; the
@@ -402,115 +435,34 @@ a2disconf security
 # process never needs to read the file itself. The immediate read-back check proves that Apache will see exactly
 # the key/IV used for the generated files, and that the WP-CLI copy still matches, before any site is created.
 echo "Encryption key and IV for Apache (/etc/apache2/conf-available/lyquix.conf, 0600 root:root)..."
-render_template "$TEMPLATE_DIR/apache2/lyquix.conf.tpl" "$APACHE_SECRETS_CONF" 0600 \
+render_template "$TEMPLATE_DIR/apache2/secrets.conf.tpl" "$APACHE_CONF" 0600 \
 	ENC_KEY="$ENC_KEY" ENC_IV="$ENC_IV"
-chown root:root "$APACHE_SECRETS_CONF"
+chown root:root "$APACHE_CONF"
 a2enconf lyquix
 # The Apache include and the WP-CLI env file must carry the same key/IV used to encrypt the generated files
-[[ "$(read_enc_material "$APACHE_SECRETS_CONF" apache WPCONFIG_ENCKEY)" == "$ENC_KEY" \
-	&& "$(read_enc_material "$APACHE_SECRETS_CONF" apache WPCONFIG_ENCIV)" == "$ENC_IV" \
+[[ "$(read_enc_material "$APACHE_CONF" apache WPCONFIG_ENCKEY)" == "$ENC_KEY" \
+	&& "$(read_enc_material "$APACHE_CONF" apache WPCONFIG_ENCIV)" == "$ENC_IV" \
 	&& "$(read_enc_material "$WPCLI_ENV_FILE" env WPCONFIG_ENCKEY)" == "$ENC_KEY" \
 	&& "$(read_enc_material "$WPCLI_ENV_FILE" env WPCONFIG_ENCIV)" == "$ENC_IV" ]] \
-	|| die "encryption key/IV mismatch between $APACHE_SECRETS_CONF and $WPCLI_ENV_FILE"
+	|| die "encryption key/IV mismatch between $APACHE_CONF and $WPCLI_ENV_FILE"
 log_msg "Created /etc/apache2/conf-available/lyquix.conf (0600 root:root)"
 
-# Back up apache2.conf once, before the first in-place edit, so an operator can always compare against or restore
-# the distribution default. The .orig file is never overwritten.
-if [ ! -f /etc/apache2/apache2.conf.orig ]; then
-	echo "Backing up original configuration file to /etc/apache2/apache2.conf.orig"
-	cp /etc/apache2/apache2.conf /etc/apache2/apache2.conf.orig
-fi
-
-# The following edits use anchored, line-oriented substitutions so the managed values are replaced instead of
-# appending duplicates. Keep-alive is shortened to bound idle worker occupancy, and the request timeout bounds
-# slow clients.
-echo "Changing MaxKeepAliveRequests to 200..."
-replace_apache_setting /etc/apache2/apache2.conf '^\s*MaxKeepAliveRequests \s*\d*' 'MaxKeepAliveRequests 200'
-
-echo "Changing KeepAliveTimeout to 5..."
-replace_apache_setting /etc/apache2/apache2.conf '^\s*KeepAliveTimeout \s*\d*' 'KeepAliveTimeout 5'
-
-echo "Changing Timeout to 60..."
-replace_apache_setting /etc/apache2/apache2.conf '^\s*Timeout \s*\d*' 'Timeout 60'
-
-# Insert global hardening directives at the stock "#</Directory>" anchor: disable TRACE, restrict TLS to 1.2/1.3
-# with AEAD/forward-secret suites, bound slow requests and body/header sizes, and suppress version banners. These
-# are server-wide defaults; the /srv/www block below adds per-site headers. Inserting at the anchor (instead of
-# appending) keeps the directives inside the main server configuration and makes the edit repeatable.
+# Global security settings, the /srv/www block and the tuning overrides are rendered to private temp files, then
+# combined with the secrets include into one managed /etc/apache2/conf-available/lyquix.conf. Apache loads
+# conf-enabled after mods-enabled and apache2.conf, so the combined file overrides distribution defaults without
+# editing apache2.conf or any module conffile, and package upgrades do not prompt on them.
 echo "Adding security settings, TLS, and request limits..."
-# The settings are a template so the reviewed policy lives in one place. Render it into the root-only setup
-# directory, remove the previous managed copy, then insert it after the stock "#</Directory>" anchor. The
-# BEGIN/END markers keep the inserted block identifiable.
-render_template "$TEMPLATE_DIR/apache2/apache2-security.conf.tpl" "$SETUP_DIR/apache2-security.conf" 0600
-SECURITY_BLOCK=$(<"$SETUP_DIR/apache2-security.conf")
-SECURITY_BLOCK="$SECURITY_BLOCK" perl -0pi -e '
-    my $block = $ENV{SECURITY_BLOCK};
-    s{^# BEGIN lyquix security settings\n.*?^# END lyquix security settings\n}{}msg;
-    s{^#</Directory>\n}{"#</Directory>\n\n$block\n"}me;
-' /etc/apache2/apache2.conf
+render_template "$TEMPLATE_DIR/apache2/security.conf.tpl" "$SETUP_DIR/security.conf" 0600 \
+	PQ_TLS_GROUPS="$PQ_TLS_GROUPS"
 
 # The bad-bot blocker file carries the access rules for /srv/www and is written by the generator near the end of
 # the run. The Include below is optional, so Apache starts and serves traffic before (or without) that file; only
 # the directory that will hold it is created here.
 install -d -m 755 /etc/apache2/custom.d
 
-# Managed <Directory /srv/www/> block. Options disable directory indexes and server-side includes while allowing
-# .htaccess; the bad-bot include is optional. Headers cover CORS, MIME sniffing,
-# framing, HSTS, referrer policy and a report-only CSP; ETag/Last-Modified are removed so the WordPress caching
-# layer controls validators. The block is built once and then replaced in place.
 echo "Adding <Directory /srv/www/> configuration for /srv/www..."
-# The block is a template because it is security policy, not installer logic. Render it, then replace any
-# previous /srv/www block and insert the current one after the stock anchor. Keeping exactly one block matters
-# because Apache merges overlapping Directory sections and a stale "Require all granted" would override the
-# bad-bot deny rules.
-render_template "$TEMPLATE_DIR/apache2/apache2-srv-www.conf.tpl" "$SETUP_DIR/apache2-srv-www.conf" 0600 \
+render_template "$TEMPLATE_DIR/apache2/directory.conf.tpl" "$SETUP_DIR/directory.conf" 0600 \
 	SRV_WWW_DIR=/srv/www/ BAD_BOT_INCLUDE=/etc/apache2/custom.d/apache-bad-bot-blocker.conf
-SRV_WWW_BLOCK=$(<"$SETUP_DIR/apache2-srv-www.conf")
-SRV_WWW_BLOCK="$SRV_WWW_BLOCK" perl -0pi -e '
-    my $block = $ENV{SRV_WWW_BLOCK};
-    s{^<Directory /srv/www/>\n.*?^</Directory>\n\n?}{}msg;
-    unless (s{^(\#</Directory>\n)}{$1\n$block\n}m) { $_ .= "\n$block\n" }
-    s{\n+\z}{\n};
-' /etc/apache2/apache2.conf
-
-# The module configuration files below are edited in place. Each gets a one-time .orig backup first, exactly like
-# apache2.conf, so the distribution defaults remain available for comparison or restore.
-if [ ! -f /etc/apache2/mods-available/deflate.conf.orig ]; then
-	echo "Backing up original compression configuration file to /etc/apache2/mods-available/deflate.conf.orig"
-	cp /etc/apache2/mods-available/deflate.conf /etc/apache2/mods-available/deflate.conf.orig
-fi
-
-# Extend the stock deflate list with SVG and web-font types, which WordPress themes commonly serve uncompressed.
-# The substitution targets the first closing IfModule in the module file and leaves the rest of the file intact.
-echo "Adding compression for SVG and fonts..."
-replace_apache_setting /etc/apache2/mods-available/deflate.conf '<\/IfModule>' \
-  '\t# Add SVG images\n\t\tAddOutputFilterByType DEFLATE image\/svg+xml\n\t\t# Add font files\n\t\tAddOutputFilterByType DEFLATE application\/x-font-woff\n\t\tAddOutputFilterByType DEFLATE application\/x-font-woff2\n\t\tAddOutputFilterByType DEFLATE application\/vnd.ms-fontobject\n\t\tAddOutputFilterByType DEFLATE application\/x-font-ttf\n\t\tAddOutputFilterByType DEFLATE application\/x-font-otf\n\t<\/IfModule>'
-
-if [ ! -f /etc/apache2/mods-available/mime.conf.orig ]; then
-	echo "Backing up original MIME configuration file to /etc/apache2/mods-available/mime.conf.orig"
-	cp /etc/apache2/mods-available/mime.conf /etc/apache2/mods-available/mime.conf.orig
-fi
-
-# Register modern font MIME types so Apache negotiates them correctly and the browser can cache/compress them.
-echo "Adding MIME types for font files..."
-replace_apache_setting /etc/apache2/mods-available/mime.conf '<IfModule mod_mime\.c>' \
-  '<IfModule mod_mime\.c>\n\n\t# Add font files\n\tAddType application\/x-font-woff2 \.woff2\n\tAddType application\/x-font-otf \.otf\n\tAddType application\/x-font-ttf \.ttf\n'
-
-if [ ! -f /etc/apache2/mods-available/dir.conf.orig ]; then
-	echo "Backing up original directory listing configuration file to /etc/apache2/mods-available/dir.conf.orig"
-	cp /etc/apache2/mods-available/dir.conf /etc/apache2/mods-available/dir.conf.orig
-fi
-
-# Make PHP the front controller. The first substitution removes any existing index.php token (so the value is not
-# duplicated), and the second rewrites the DirectoryIndex line to exactly one entry.
-echo "Making index.php the default file for directory listing..."
-replace_apache_setting /etc/apache2/mods-available/dir.conf 'index\.php ' ''
-replace_apache_setting /etc/apache2/mods-available/dir.conf 'DirectoryIndex' 'DirectoryIndex index\.php'
-
-if [ ! -f /etc/apache2/mods-available/mpm_event.conf.orig ]; then
-	echo "Backing up original mpm_event configuration file to /etc/apache2/mods-available/mpm_event.conf.orig"
-	cp /etc/apache2/mods-available/mpm_event.conf /etc/apache2/mods-available/mpm_event.conf.orig
-fi
 
 # Apache memory settings. The goal is to size PHP-FPM and Apache from the host's RAM without overcommitting it:
 # the budget assumes a typical per-worker footprint and reserves room for the OS, then splits the remainder
@@ -580,23 +532,29 @@ MAXSPARETHREADS=$MAXREQUESTWORKERS
 THREADLIMIT=$(( APACHE_TPC * 2 ))
 THREADSPERCHILD=$APACHE_TPC
 
-# Write the computed values into the module file. Each substitution is anchored to the directive name, so the
-# numbers are updated in place instead of appending a second set.
+# Write the computed MPM values, plus the deflate, MIME and DirectoryIndex overrides, into a private temp file.
 echo "Updating memory settings..."
-replace_apache_setting /etc/apache2/mods-available/mpm_event.conf '^\s*StartServers\s*[0-9]*' \
-  "\tStartServers\t\t $STARTSERVERS\n\tServerLimit\t\t $SERVERLIMIT"
-replace_apache_setting /etc/apache2/mods-available/mpm_event.conf '^\s*MinSpareThreads\s*[0-9]*' \
-  "\tMinSpareThreads\t\t $MINSPARETHREADS"
-replace_apache_setting /etc/apache2/mods-available/mpm_event.conf '^\s*MaxSpareThreads\s*[0-9]*' \
-  "\tMaxSpareThreads\t\t $MAXSPARETHREADS"
-replace_apache_setting /etc/apache2/mods-available/mpm_event.conf '^\s*ThreadLimit\s*[0-9]*' \
-  "\tThreadLimit\t\t $THREADLIMIT"
-replace_apache_setting /etc/apache2/mods-available/mpm_event.conf '^\s*ThreadsPerChild\s*[0-9]*' \
-  "\tThreadsPerChild\t\t $THREADSPERCHILD"
-replace_apache_setting /etc/apache2/mods-available/mpm_event.conf '^\s*MaxRequestWorkers\s*[0-9]*' \
-  "\tMaxRequestWorkers\t\t $MAXREQUESTWORKERS"
-replace_apache_setting /etc/apache2/mods-available/mpm_event.conf '^\s*MaxConnectionsPerChild\s*[0-9]*' \
-  '\tMaxConnectionsPerChild\t\t 10000'
+render_template "$TEMPLATE_DIR/apache2/tuning.conf.tpl" "$SETUP_DIR/tuning.conf" 0600 \
+	STARTSERVERS="$STARTSERVERS" SERVERLIMIT="$SERVERLIMIT" MINSPARETHREADS="$MINSPARETHREADS" \
+	MAXSPARETHREADS="$MAXSPARETHREADS" THREADLIMIT="$THREADLIMIT" THREADSPERCHILD="$THREADSPERCHILD" \
+	MAXREQUESTWORKERS="$MAXREQUESTWORKERS"
+
+# Combine the secrets include and the three Apache sections into one root-only conf file. The existing
+# $APACHE_CONF holds only the secrets rendered in Stage 2; replacing it atomically keeps the secrets and all
+# managed Apache settings in a single file enabled once with a2enconf.
+APACHE_CONF_NEW="$APACHE_CONF.new"
+( umask 077; {
+	cat "$APACHE_CONF"
+	printf '\n'
+	cat "$SETUP_DIR/security.conf"
+	printf '\n'
+	cat "$SETUP_DIR/directory.conf"
+	printf '\n'
+	cat "$SETUP_DIR/tuning.conf"
+} >"$APACHE_CONF_NEW" )
+chown root:root "$APACHE_CONF_NEW"
+chmod 600 "$APACHE_CONF_NEW"
+mv -f "$APACHE_CONF_NEW" "$APACHE_CONF"
 
 # Apache logs rotation and compression; site logs carry webhook tokens, so they are not world-readable.
 # The managed stanzas are replaced on every run so they cannot accumulate.
@@ -752,52 +710,50 @@ echo "PHP"
 echo "The script will install and configure PHP"
 
 echo "Installing PHP..."
-PCKGS=("imagemagick" "php${PHP_VERSION}-common" "php${PHP_VERSION}-gd" "php${PHP_VERSION}-mysql" "php${PHP_VERSION}-mysqli" "php${PHP_VERSION}-cli" "php${PHP_VERSION}-fpm" "php${PHP_VERSION}-zip" "php-imagick" "php${PHP_VERSION}-curl" "php${PHP_VERSION}-mbstring" "php${PHP_VERSION}-bcmath" "php${PHP_VERSION}-xml" "php${PHP_VERSION}-soap" "php${PHP_VERSION}-opcache" "php${PHP_VERSION}-intl" "php-apcu" "php${PHP_VERSION}-memcached" "php${PHP_VERSION}-redis" "composer")
+PCKGS=("imagemagick" "php${PHP_VERSION}-common" "php${PHP_VERSION}-gd" "php${PHP_VERSION}-mysql" "php${PHP_VERSION}-mysqli" "php${PHP_VERSION}-cli" "php${PHP_VERSION}-fpm" "php${PHP_VERSION}-zip" "php-imagick" "php${PHP_VERSION}-curl" "php${PHP_VERSION}-mbstring" "php${PHP_VERSION}-bcmath" "php${PHP_VERSION}-xml" "php${PHP_VERSION}-soap" "php${PHP_VERSION}-intl" "php-apcu" "php${PHP_VERSION}-memcached" "php${PHP_VERSION}-redis" "composer")
 for PCKG in "${PCKGS[@]}"; do
 	echo " * Installing $PCKG..."
 	apt-get -y -q --no-install-recommends install ${PCKG}
 done
 
-# Back up the distribution php.ini once, before the in-place edits below.
-if [ ! -f /etc/php/${PHP_VERSION}/fpm/php.ini.orig ]; then
-	echo "Backing up PHP.ini configuration file to /etc/php/${PHP_VERSION}/fpm/php.ini.orig"
-	cp /etc/php/${PHP_VERSION}/fpm/php.ini /etc/php/${PHP_VERSION}/fpm/php.ini.orig
-fi
+# Every scalar PHP setting goes into a managed FPM conf.d file. PHP loads conf.d after php.ini, so these values
+# override the distribution defaults without editing php.ini or creating a backup of an unedited conffile.
+# set_php_ini replaces an active or commented key and appends the key only when absent. Each value is one argument;
+# it is single-quoted at the call site only when it contains shell metacharacters, as error_reporting's & and ~ do.
+PHP_INI_FILE="/etc/php/${PHP_VERSION}/fpm/conf.d/99-lyquix.ini"
+install -d -m 755 -o root -g root "$(dirname "$PHP_INI_FILE")"
+( umask 022; : >"$PHP_INI_FILE" )
+chown root:root "$PHP_INI_FILE"
+chmod 644 "$PHP_INI_FILE"
 
-# Every scalar php.ini value goes through the shared set_php_ini helper, which replaces an active or commented
-# key in place and appends the key only when it is absent, so the managed value is updated instead of
-# adding a second, conflicting line. Each value is one argument; it is single-quoted at the call site only when
-# it contains shell metacharacters, as error_reporting's & and ~ do.
 # output_buffering=Off lets FPM stream responses and keeps output timing predictable for the caching layer.
-set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini output_buffering Off
+set_php_ini "$PHP_INI_FILE" output_buffering Off
 # Bound long-running requests; 60 seconds is enough for normal admin operations and keeps a stuck child from
 # occupying a pool slot indefinitely.
-set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini max_execution_time 60
+set_php_ini "$PHP_INI_FILE" max_execution_time 60
 # Report errors but omit notices/deprecations that WordPress themes and plugins commonly trigger; real errors
-# still reach the log. E_STRICT no longer reports anything in PHP 8 and is kept for now so the managed value
-# matches the documented 24.04 configuration.
-set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini error_reporting 'E_ALL & ~E_NOTICE & ~E_STRICT & ~E_DEPRECATED'
+# still reach the log. E_STRICT has been removed from the error levels since PHP 8.4, so it is not referenced.
+set_php_ini "$PHP_INI_FILE" error_reporting 'E_ALL & ~E_NOTICE & ~E_DEPRECATED'
 # Allow 50 MB uploads. Apache's LimitRequestBody (64 MB) and ModSecurity's body limit (64 MB) are deliberately
 # above this, so PHP's own limit is the one the application sees rather than a proxy error.
-set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini post_max_size 50M
-set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini upload_max_filesize 50M
+set_php_ini "$PHP_INI_FILE" post_max_size 50M
+set_php_ini "$PHP_INI_FILE" upload_max_filesize 50M
 # 10000 covers large menus/forms without allowing unbounded input parsing.
-set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini max_input_vars 10000
+set_php_ini "$PHP_INI_FILE" max_input_vars 10000
 
-# php.ini hardening: expose_php hides the version header; cgi.fix_pathinfo=0 prevents a crafted path from being
-# treated as a CGI target; the session settings use strict IDs, cookies only, HttpOnly, Secure, SameSite=Lax and
-# a long ID. cookie_secure sends cookies only over HTTPS, so the sites must be served over TLS; Certbot is
-# installed and renewal is scheduled, but certificates still have to be issued for the domains.
-set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini expose_php Off
-set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini short_open_tag Off
-set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini cgi.fix_pathinfo 0
-set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini session.use_strict_mode 1
-set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini session.use_only_cookies 1
-set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini session.cookie_httponly 1
-set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini session.cookie_secure 1
-set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini session.cookie_samesite Lax
-set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini session.sid_length 48
-set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini session.sid_bits_per_character 6
+# PHP hardening: expose_php hides the version header; cgi.fix_pathinfo=0 prevents a crafted path from being
+# treated as a CGI target; the session settings use strict IDs, cookies only, HttpOnly, Secure and SameSite=Lax.
+# cookie_secure sends cookies only over HTTPS, so the sites must be served over TLS; Certbot is installed and
+# renewal is scheduled, but certificates still have to be issued for the domains. PHP generates session IDs with
+# its own secure defaults; the deprecated sid_length/sid_bits_per_character settings are deliberately not set.
+set_php_ini "$PHP_INI_FILE" expose_php Off
+set_php_ini "$PHP_INI_FILE" short_open_tag Off
+set_php_ini "$PHP_INI_FILE" cgi.fix_pathinfo 0
+set_php_ini "$PHP_INI_FILE" session.use_strict_mode 1
+set_php_ini "$PHP_INI_FILE" session.use_only_cookies 1
+set_php_ini "$PHP_INI_FILE" session.cookie_httponly 1
+set_php_ini "$PHP_INI_FILE" session.cookie_secure 1
+set_php_ini "$PHP_INI_FILE" session.cookie_samesite Lax
 
 # Back up the stock FPM pool once before editing it.
 if [ ! -f /etc/php/${PHP_VERSION}/fpm/pool.d/www.conf.orig ]; then
@@ -821,14 +777,19 @@ set_php_ini /etc/php/${PHP_VERSION}/fpm/pool.d/www.conf pm.max_requests 1000
 # Only .php files may be executed by FPM; a request for another extension is rejected instead of being parsed.
 set_php_ini /etc/php/${PHP_VERSION}/fpm/pool.d/www.conf security.limit_extensions .php
 
-# OPcache is enabled for FPM and left disabled for CLI (mods-available is shared by both SAPIs' conf.d symlinks;
-# caching CLI bytecode only wastes memory for one-shot commands). Timestamp validation makes a deploy take effect
-# without a manual cache reset: revalidate_freq=2 means a changed file is noticed within two seconds, so the
-# check runs at most twice per second instead of stat-ing every include on every request.
-set_php_ini /etc/php/${PHP_VERSION}/mods-available/opcache.ini opcache.enable 1
-set_php_ini /etc/php/${PHP_VERSION}/mods-available/opcache.ini opcache.enable_cli 0
-set_php_ini /etc/php/${PHP_VERSION}/mods-available/opcache.ini opcache.validate_timestamps 1
-set_php_ini /etc/php/${PHP_VERSION}/mods-available/opcache.ini opcache.revalidate_freq 2
+# OPcache is enabled for FPM only. Ubuntu 24.04 ships it as php8.3-opcache (pulled in by php8.3-cli/fpm), while
+# PHP 8.5 on 26.04 bundles it; a FPM conf.d file covers both without depending on the distribution's opcache.ini.
+# CLI keeps PHP's default opcache.enable_cli=0, so one-shot commands do not allocate a cache. Timestamp validation
+# makes a deploy take effect without a manual cache reset: revalidate_freq=2 means a changed file is noticed within
+# two seconds instead of stat-ing every include on every request.
+PHP_OPCACHE_INI="/etc/php/${PHP_VERSION}/fpm/conf.d/99-lyquix-opcache.ini"
+install -d -m 755 -o root -g root "$(dirname "$PHP_OPCACHE_INI")"
+( umask 022; : >"$PHP_OPCACHE_INI" )
+chown root:root "$PHP_OPCACHE_INI"
+chmod 644 "$PHP_OPCACHE_INI"
+set_php_ini "$PHP_OPCACHE_INI" opcache.enable 1
+set_php_ini "$PHP_OPCACHE_INI" opcache.validate_timestamps 1
+set_php_ini "$PHP_OPCACHE_INI" opcache.revalidate_freq 2
 
 # Enable PHP-FPM, and only now its Apache proxy configuration: the php${PHP_VERSION}-fpm conf is shipped by the
 # PHP-FPM package installed above and does not exist before it.
@@ -914,27 +875,26 @@ MYSQL_ACCOUNT_HOST="localhost"
 
 if (( INSTALL_MYSQL )); then
 	# MySQL is installed after the web tier has been sized, because mysql_sizing below needs the final
-	# PM_MAX_CHILDREN value to choose a matching max_connections. Back up the distribution server config once.
+	# PM_MAX_CHILDREN value to choose a matching max_connections.
 	echo "Installing MySQL server and client..."
 	apt-get -y -q --no-install-recommends install mysql-server mysql-client
-	if [ ! -f /etc/mysql/mysql.conf.d/mysqld.cnf.orig ]; then
-		echo "Backing up my.cnf configuration file to /etc/mysql/mysql.conf.d/mysqld.cnf.orig"
-		cp /etc/mysql/mysql.conf.d/mysqld.cnf /etc/mysql/mysql.conf.d/mysqld.cnf.orig
-	fi
 
-	# mysql_sizing converts the DB memory budget and the PHP capacity into buffer-pool, log-file and connection
-	# values, clamping them to safe floors/ceilings for very small and very large hosts. The rendered file is written
-	# as .new first: the live file is replaced only after mysqld validates the candidate, so a bad template cannot
-	# leave MySQL unable to start. The old distribution drop-in is moved aside, not deleted, by the helper.
-	echo "Render memory-aware MySQL configuration to /etc/mysql/conf.d/lyquix.cnf"
+	# mysql_sizing converts the DB memory budget and the PHP capacity into buffer-pool, redo-log-capacity and
+	# connection values, clamping them to safe floors/ceilings for very small and very large hosts. The rendered file
+	# is written as .new first: the live file is replaced only after mysqld validates the candidate, so a bad
+	# template cannot leave MySQL unable to start. It lives in mysql.conf.d with a name that sorts after
+	# mysqld.cnf: /etc/mysql/my.cnf includes conf.d before mysql.conf.d, so a drop-in in conf.d would be overridden
+	# by the stock mysqld.cnf for any duplicated key.
+	echo "Render memory-aware MySQL configuration to /etc/mysql/mysql.conf.d/zz-lyquix.cnf"
 	mysql_sizing "$DB_MB" "$PM_MAX_CHILDREN"
 	# tmpdir lives inside the datadir: the stock AppArmor profile allows /var/lib/mysql/** only
 	install -d -m 0700 -o mysql -g mysql /var/lib/mysql/tmp
-	MYSQL_CONF=/etc/mysql/conf.d/lyquix.cnf
-	render_template "$TEMPLATE_DIR/mysql/my.cnf.tpl" "$MYSQL_CONF.new" 0640 \
+	install -d -m 755 -o root -g root /etc/mysql/mysql.conf.d
+	MYSQL_CONF=/etc/mysql/mysql.conf.d/zz-lyquix.cnf
+	render_template "$TEMPLATE_DIR/mysql/zz-lyquix.cnf.tpl" "$MYSQL_CONF.new" 0640 \
 		INNODB_BUFFER_POOL_SIZE_MB="$INNODB_BUFFER_POOL_SIZE_MB" \
 		INNODB_BUFFER_POOL_INSTANCES="$INNODB_BUFFER_POOL_INSTANCES" \
-		INNODB_LOG_FILE_SIZE_MB="$INNODB_LOG_FILE_SIZE_MB" \
+		INNODB_REDO_LOG_CAPACITY_BYTES="$INNODB_REDO_LOG_CAPACITY_BYTES" \
 		MAX_CONNECTIONS="$MAX_CONNECTIONS"
 	# activate_mysql_config installs the staged file at its final path, validates it there, and restores the previous
 	# file on failure. The explicit die documents that the previous configuration is still active and the run must
@@ -945,12 +905,14 @@ if (( INSTALL_MYSQL )); then
 	# Create the systemd override directory for mysql.service if it doesn't already exist
 	mkdir -p /etc/systemd/system/mysql.service.d
 
-	# Write the override configuration to restart MySQL automatically
+	# Write the override configuration to restart MySQL automatically and raise its file-descriptor limit so the
+	# open_files_limit above is effective. 65535 is supported by both MySQL 8.0 and 8.4.
 	echo "Automatic MySQL server restart configuration"
 	cat <<EOF >/etc/systemd/system/mysql.service.d/override.conf
 [Service]
 Restart=always
 RestartSec=5s
+LimitNOFILE=65535
 EOF
 
 	# Reload the systemd daemon to apply changes
@@ -965,9 +927,12 @@ EOF
 	# Root credentials live in /root/.my.cnf (0600, root only). The prompt disables echo; validation rejects values
 	# that would be unsafe in SQL literals or in the CNF quoting (empty, single quote, backslash, control characters).
 	ask_password "Enter NEW password for MySQL root: " mysqlrootpsw
-	# A fresh MySQL install authenticates root through the socket. The password is never in a command line.
+	# A fresh Ubuntu MySQL account authenticates root through auth_socket. The password is never in a command line.
+	# Name caching_sha2_password explicitly: it works on MySQL 8.0 and 8.4 and is supported by PHP mysqlnd, while
+	# mysql_native_password is disabled by default in 8.4. IDENTIFIED BY alone would leave the auth_socket plugin in
+	# place on these packages instead of switching root to a password.
 	mysql -u root <<SQL
-ALTER USER 'root'@'localhost' IDENTIFIED WITH mysql_native_password BY '$(sql_str "$mysqlrootpsw")';
+ALTER USER 'root'@'localhost' IDENTIFIED WITH caching_sha2_password BY '$(sql_str "$mysqlrootpsw")';
 SQL
 
 	# Write the client file atomically with 0600/root ownership, then drop the password from the shell. From here on
@@ -1406,13 +1371,14 @@ fi
 # reviewed rules live in one place.
 printf $DIVIDER
 echo "Restricting ImageMagick to the web raster formats..."
-IM_POLICY=/etc/ImageMagick-6/policy.xml
+IM_POLICY=$IMAGEMAGICK_POLICY
+IMAGEMAGICK_POLICY_TEMPLATE="$TEMPLATE_DIR/imagemagick/$IMAGEMAGICK_TEMPLATE"
 [[ -f "$IM_POLICY" ]] || die "ImageMagick policy not found: $IM_POLICY"
 if [ ! -f "$IM_POLICY.orig" ]; then
 	echo "Backing up the original ImageMagick policy to $IM_POLICY.orig"
 	cp -a "$IM_POLICY" "$IM_POLICY.orig"
 fi
-render_template "$TEMPLATE_DIR/imagemagick/policy-6.xml.tpl" "$IM_POLICY" 0644
+render_template "$IMAGEMAGICK_POLICY_TEMPLATE" "$IM_POLICY" 0644
 chown root:root "$IM_POLICY"
 
 # PHP-FPM workers load the ImageMagick policy at startup. A graceful reload replaces the workers without dropping

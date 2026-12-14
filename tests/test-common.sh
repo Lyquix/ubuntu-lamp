@@ -238,19 +238,4 @@ assert_eq www.example.com "$(detect_canonical_host example.com "$canonical_dir/v
 rm -rf "$canonical_dir"
 
 
-# replace_apache_setting edits a regular file in place and supports Perl newline and tab escapes. Symlinks are
-# refused so the installer cannot be redirected into writing through one.
-if command -v perl >/dev/null 2>&1; then
-  apache_conf=$(mktemp)
-  printf 'Timeout 300\n#<Directory /srv/>\n' >"$apache_conf"
-  replace_apache_setting "$apache_conf" '^\s*Timeout\s*\d*' 'Timeout 60'
-  assert_eq 'Timeout 60' "$(sed -n '1p' "$apache_conf")" "replace_apache_setting replaces a directive"
-  replace_apache_setting "$apache_conf" '^#<Directory /srv/>' $'#<Directory /srv/>\n\tOptions -Indexes'
-  assert_contains "$(<"$apache_conf")" $'\tOptions -Indexes' "replace_apache_setting inserts escaped text"
-  apache_link="$apache_conf.link"
-  ln -s "$apache_conf" "$apache_link"
-  assert_exit_code 1 replace_apache_setting "$apache_link" 'Timeout' 'Timeout 1'
-  rm -f "$apache_link" "$apache_conf"
-fi
-
 printf 'common tests passed\n'

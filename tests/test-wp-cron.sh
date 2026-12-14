@@ -39,7 +39,7 @@ assert_not_contains "$script" '--location'
 # detector installed beside the script, DISABLE_WP_CRON set in the WordPress
 # template, and the same site-auth writer used by site-setup (so fresh installs
 # create the staging credentials this script expects).
-lamp=$(<lamp-ubuntu24.sh)
+lamp=$(<lamp-ubuntu.sh)
 cron_template=$(<templates/cron/root-crontab.tpl)
 assert_contains "$cron_template" '{{WP_CRON_JOB}}'
 assert_not_contains "$cron_template" 'wp-cron.sh'
@@ -381,7 +381,7 @@ assert_not_contains "$(cat "$tmp/curl.stdin."* 2>/dev/null || true)" 'prodsecret
 # installer and run through logrotate's debug parser with a temp state file.
 # "size 100M" (not weekly) and "rotate 8" are the intended retention policy.
 if command -v logrotate >/dev/null; then
-  sed -n "/^[[:space:]]*cat >\/etc\/logrotate.d\/lyquix-wp-cron/,/^EOT/p" lamp-ubuntu24.sh | sed '1d;$d' >"$tmp/lyquix-wp-cron.logrotate"
+  sed -n "/^[[:space:]]*cat >\/etc\/logrotate.d\/lyquix-wp-cron/,/^EOT/p" lamp-ubuntu.sh | sed '1d;$d' >"$tmp/lyquix-wp-cron.logrotate"
   assert_contains "$(<"$tmp/lyquix-wp-cron.logrotate")" 'rotate 8'
   assert_contains "$(<"$tmp/lyquix-wp-cron.logrotate")" 'size 100M'
   assert_not_contains "$(<"$tmp/lyquix-wp-cron.logrotate")" 'weekly'

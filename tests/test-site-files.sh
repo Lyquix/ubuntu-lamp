@@ -25,11 +25,11 @@ SITE_OWNER=$me SITE_GROUP=$grp WEB_USER=$me LOG_GROUP=$grp
 
 # Every script uses the one installer; no script installs site files as www-data. A second install path would
 # bypass the preflight/staging logic, and web-user ownership would let a compromised site rewrite its own config.
-for script in lamp-ubuntu24.sh scripts/sbin/site-setup.sh scripts/sbin/secrets-update.sh; do
+for script in lamp-ubuntu.sh scripts/sbin/site-setup.sh scripts/sbin/secrets-update.sh; do
   assert_contains "$(<"$script")" 'install_site_files "$SETUP_DIR"'
   if grep -nE 'install( -m [0-7]+)? -o (www-data|"\$WEB_USER")' "$script"; then fail "$script installs files owned by the web user"; fi
 done
-if grep -nE 'chown -R www-data:www-data /srv/www *$' lamp-ubuntu24.sh; then fail "recursive chown of /srv/www hands installed files back to www-data on a rerun"; fi
+if grep -nE 'chown -R www-data:www-data /srv/www *$' lamp-ubuntu.sh; then fail "recursive chown of /srv/www hands installed files back to www-data on a rerun"; fi
 
 # ---- install_site_files
 # make_setup writes the full set of generated config files (plus .htpasswd and any extra deploy files passed in),
@@ -99,17 +99,17 @@ secure_site_logs "$tmp/newsite"
 assert_file_mode "$tmp/newsite/logs" 750
 ln -s "$tmp" "$tmp/linksite-logs"; mkdir -p "$tmp/linksite"; ln -s "$tmp" "$tmp/linksite/logs"
 assert_exit_code 1 secure_site_logs "$tmp/linksite" 2>/dev/null
-for script in lamp-ubuntu24.sh scripts/sbin/site-setup.sh; do assert_contains "$(<"$script")" 'secure_site_logs "/srv/www/'; done
+for script in lamp-ubuntu.sh scripts/sbin/site-setup.sh; do assert_contains "$(<"$script")" 'secure_site_logs "/srv/www/'; done
 
 # ---- Log rotation: site logs are created 0640, never world-readable. logrotate's `create` mode is part of the
 # generated stanza, so a future edit to 0644 would silently expose the rotated deploy logs.
-lamp=$(<lamp-ubuntu24.sh)
-if grep -nE 'create 6[0-7][4-7]' lamp-ubuntu24.sh; then fail "logrotate creates world-readable logs"; fi
+lamp=$(<lamp-ubuntu.sh)
+if grep -nE 'create 6[0-7][4-7]' lamp-ubuntu.sh; then fail "logrotate creates world-readable logs"; fi
 assert_contains "$lamp" $'/srv/www/*/logs/access.log {\n\tmonthly\n\tmissingok\n\trotate 12\n\tcompress\n\tnotifempty\n\tcreate 640 www-data adm\n}'
 # Extract the heredoc inside SITE_LOGROTATE="$(cat <<'EOF' ... EOF)" by dropping the assignment lines and the
 # final ")" line, then point the paths and owner at the temp tree. -d only parses; it does not rotate anything.
 if command -v logrotate >/dev/null; then
-  sed -n '/^SITE_LOGROTATE="\$($/,/^)"$/p' lamp-ubuntu24.sh | sed '1,2d;$d' | sed '$d' | sed "s#/srv/www#$tmp/www#g; s#www-data adm#$me $grp#" >"$tmp/site.logrotate"
+  sed -n '/^SITE_LOGROTATE="\$($/,/^)"$/p' lamp-ubuntu.sh | sed '1,2d;$d' | sed '$d' | sed "s#/srv/www#$tmp/www#g; s#www-data adm#$me $grp#" >"$tmp/site.logrotate"
   assert_contains "$(<"$tmp/site.logrotate")" 'logs/error.log {'
   logrotate -d -s "$tmp/lr.state" "$tmp/site.logrotate" >"$tmp/lr.out" 2>&1 || fail "logrotate rejected the site stanzas: $(<"$tmp/lr.out")"
 fi
@@ -135,7 +135,7 @@ assert_eq "" "$(find "$auth" -name '.site-auth.*')" "no temporary files left"
 # of the function was left behind, and that tokens are hex rather than URL-unsafe base64.
 assert_eq 'feature%2Fa%20b%26c%3Fd%3De' "$(url_encode 'feature/a b&c?d=e')" "url_encode"
 assert_eq 'release-1.0_x~y' "$(url_encode 'release-1.0_x~y')" "url_encode safe chars"
-for script in lamp-ubuntu24.sh scripts/sbin/site-setup.sh scripts/sbin/secrets-update.sh; do
+for script in lamp-ubuntu.sh scripts/sbin/site-setup.sh scripts/sbin/secrets-update.sh; do
   assert_contains "$(<"$script")" 'branch_q=$(url_encode "${branches[$env]}")'
   if grep -nE '^url_encode\(\)' "$script"; then fail "$script has its own url_encode"; fi
   if grep -n 'openssl rand -base64' "$script"; then fail "$script still makes base64 tokens"; fi
@@ -174,7 +174,7 @@ assert_not_contains "$cron" $'\n\n\n'
 assert_exit_code 1 crontab_install_block "$tmp/missing" 2>/dev/null
 # The installer's own block is the one installed
 assert_contains "$lamp" 'crontab_install_block "$CRON_BLOCK" || die "cannot install the root crontab"'
-if grep -nE 'crontab -l *>' lamp-ubuntu24.sh; then fail "unguarded crontab -l"; fi
+if grep -nE 'crontab -l *>' lamp-ubuntu.sh; then fail "unguarded crontab -l"; fi
 
 # ---- file-permissions.sh: www-data gets the site, never the generated files. The script is run from a copy whose
 # The script copy points at $tmp/lib, and chown is stubbed to record its arguments: that log proves the generated files

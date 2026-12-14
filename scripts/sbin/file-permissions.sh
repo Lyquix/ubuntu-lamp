@@ -10,7 +10,7 @@
 #
 # Who runs it:
 #   root, interactively, normally as /usr/local/sbin/file-permissions.sh (root:root 0750,
-#   installed by lamp-ubuntu24.sh). It takes no command-line options: it asks whether to fix all
+#   installed by lamp-ubuntu.sh). It takes no command-line options: it asks whether to fix all
 #   sites and whether to touch only the WordPress themes.
 #
 # Inputs and prompts:
@@ -40,10 +40,10 @@
 # --- Bootstrap and shared paths --------------------------------------------------------------
 # This script intentionally does not use set -e: it is a repair tool, and one unreadable path or
 # damaged site must not stop the remaining sites from being fixed. Warnings are printed per site.
-# The library is installed by lamp-ubuntu24.sh; LIB_DIR is the test override. It defines the
+# The library is installed by lamp-ubuntu.sh; LIB_DIR is the test override. It defines the
 # generated-file lists and the helpers that restore their restricted owner/mode.
 LIB_DIR=/usr/local/lib/lyquix
-[[ -r "$LIB_DIR/common.sh" ]] || { echo "Missing $LIB_DIR/common.sh, run lamp-ubuntu24.sh first" >&2; exit 1; }
+[[ -r "$LIB_DIR/common.sh" ]] || { echo "Missing $LIB_DIR/common.sh, run lamp-ubuntu.sh first" >&2; exit 1; }
 . "$LIB_DIR/common.sh"
 
 SITE_ROOT="${SITE_ROOT:-/srv/www}"

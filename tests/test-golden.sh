@@ -24,9 +24,14 @@ trap 'rm -rf "$out"' EXIT
 # Fixed inputs make the comparison meaningful: templates are rendered with the same domains, key material and
 # sizing on every run, so a difference can only come from the template or the rendering code. Modes are 0600
 # in the temp directory because some outputs contain secret-shaped values; only the content is compared.
-render_template templates/apache2/apache2-security.conf.tpl "$out/apache2-security.conf" 0600
+render_template templates/apache2/security.conf.tpl "$out/security.conf" 0600 \
+  PQ_TLS_GROUPS='SSLOpenSSLConfCmd Groups X25519MLKEM768:X25519:prime256v1:secp384r1'
+render_template templates/apache2/tuning.conf.tpl "$out/tuning.conf" 0600 \
+  STARTSERVERS=2 SERVERLIMIT=2 MINSPARETHREADS=21 MAXSPARETHREADS=64 \
+  THREADLIMIT=64 THREADSPERCHILD=32 MAXREQUESTWORKERS=64
 render_template templates/imagemagick/policy-6.xml.tpl "$out/policy-6.xml" 0600
-render_template templates/apache2/apache2-srv-www.conf.tpl "$out/apache2-srv-www.conf" 0600 \
+render_template templates/imagemagick/policy-7.xml.tpl "$out/policy-7.xml" 0600
+render_template templates/apache2/directory.conf.tpl "$out/directory.conf" 0600 \
   SRV_WWW_DIR=/srv/www/ BAD_BOT_INCLUDE=/etc/apache2/custom.d/apache-bad-bot-blocker.conf
 render_template templates/cron/root-crontab.tpl "$out/root-crontab" 0600 \
   WP_CRON_JOB=$'# Every minute - trigger WordPress cron for sites that set DISABLE_WP_CRON\n* * * * * /usr/local/sbin/wp-cron.sh' \
@@ -44,15 +49,15 @@ render_template templates/public_html/htaccess.development.tpl "$out/htaccess.de
 render_template templates/public_html/wp-config.php.tpl "$out/wp-config.php" 0600
 # Dummy key/IV in the exact hex widths the template expects (32-byte key, 16-byte IV). They are constants, not
 # random, because the golden must be reproducible; the template only embeds them, it does not derive anything.
-render_template templates/apache2/lyquix.conf.tpl "$out/lyquix.conf" 0600 \
+render_template templates/apache2/secrets.conf.tpl "$out/secrets.conf" 0600 \
   ENC_KEY="$(printf 'ab%.0s' {1..32})" ENC_IV="$(printf 'cd%.0s' {1..16})"
 # Exercise the same sizing helper the installer uses, with a fixed database memory budget: 25% of a 2048 MB
 # host after reserving 256 MB. The generated innodb_* values and max_connections are then deterministic
-# platform-independent integer math. If the sizing algorithm changes, the my.cnf golden diff shows the effect.
+# platform-independent integer math. If the sizing algorithm changes, the zz-lyquix.cnf golden diff shows the effect.
 mysql_sizing $(( (2048 - 256) * 25 / 100 )) 20
-render_template templates/mysql/my.cnf.tpl "$out/my.cnf" 0600 \
+render_template templates/mysql/zz-lyquix.cnf.tpl "$out/zz-lyquix.cnf" 0600 \
   INNODB_BUFFER_POOL_SIZE_MB="$INNODB_BUFFER_POOL_SIZE_MB" INNODB_BUFFER_POOL_INSTANCES="$INNODB_BUFFER_POOL_INSTANCES" \
-  INNODB_LOG_FILE_SIZE_MB="$INNODB_LOG_FILE_SIZE_MB" MAX_CONNECTIONS="$MAX_CONNECTIONS"
+  INNODB_REDO_LOG_CAPACITY_BYTES="$INNODB_REDO_LOG_CAPACITY_BYTES" MAX_CONNECTIONS="$MAX_CONNECTIONS"
 args=(PRODUCTION_DOMAIN=example.com STAGING_DOMAIN=stg.example.com DEVELOPMENT_DOMAIN=dev.example.com
   PRODUCTION_DBHOST=localhost STAGING_DBHOST=localhost DEVELOPMENT_DBHOST=localhost)
 # Fake ciphertexts in the real <32 hex IV>:<base64> shape. They are never decrypted in this test, only rendered,
@@ -83,9 +88,9 @@ FIREWALL_TAILSCALE_UDP=1 firewall_render_rules "$out/rules.v4.udp" 4 192.0.2.0/2
 FIREWALL_TAILSCALE_UDP=1 firewall_render_rules "$out/rules.v6.udp" 6 2001:db8::/48
 
 # The coverage list is also the update list. Keep the placeholder names in sync with the render calls above.
-names=(apache2-security.conf apache2-srv-www.conf policy-6.xml root-crontab
+names=(secrets.conf security.conf directory.conf tuning.conf policy-6.xml policy-7.xml root-crontab
   htaccess.base htaccess.nonwordpress htaccess.404 htaccess.redirects htaccess.production htaccess.staging htaccess.development
-  wp-config.php wp-secrets.php deploy-config.php lyquix.conf my.cnf rules.v4 rules.v6 rules.v4.udp rules.v6.udp)
+  wp-config.php wp-secrets.php deploy-config.php zz-lyquix.cnf rules.v4 rules.v6 rules.v4.udp rules.v6.udp)
 # Update mode is for maintainers after an intended change: copy the fresh renders over the goldens, force 644 so
 # git sees normal, readable files rather than mktemp's 600, and exit successfully instead of diffing. The diff is
 # reviewed in git, which is the whole point of the update path.

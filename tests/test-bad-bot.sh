@@ -10,7 +10,7 @@
 # Fakes: curl (serves tests/fixtures/bad-bot by URL basename, records downloads
 # and can fail), apachectl (records configtest, captures the candidate config
 # and the live file at -t time, can reject either test), service and crontab.
-# Installer snippets are extracted verbatim from lamp-ubuntu24.sh and run
+# Installer snippets are extracted verbatim from lamp-ubuntu.sh and run
 # against a temp Apache tree, so the wiring is tested, not reimplemented.
 # External tools: bash, sed, grep, awk, find, flock, curl. The final runtime
 # phases need a real Apache (mod_setenvif), a non-loopback address and a free
@@ -19,6 +19,7 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
+. scripts/lib/common.sh
 
 repo=$PWD
 fixtures=$repo/tests/fixtures/bad-bot
@@ -436,51 +437,32 @@ else
   skip_part "bad-bot runtime check (no apache2 or non-loopback address)"
 fi
 
-# --- installer: the /srv/www/ block is replaced in place, reruns are idempotent ------------------
-# Extract the installer's block verbatim and retarget /etc/apache2 paths into
-# the temp tree. Running the real snippet (instead of a copy) catches drift
-# between the installer and this test.
-block_script=$work/srv-block.sh
-{
-  printf '. "%s/scripts/lib/common.sh"\n' "$PWD"
-  printf 'TEMPLATE_DIR="%s/templates"\n' "$PWD"
-  printf 'SETUP_DIR="%s"\n' "$work"
-  sed -n '/^# The bad-bot blocker file carries/,/^if \[ ! -f \/etc\/apache2\/mods-available\/deflate.conf.orig/p' lamp-ubuntu24.sh | sed '$d' \
-    | sed "s#/etc/apache2/apache2.conf#$work/installer-apache2.conf#g; s#/etc/apache2/custom.d#$work/custom.d#g"
-} >"$block_script"
-grep -q 'SRV_WWW_BLOCK' "$block_script" || fail "could not extract the installer's /srv/www/ block step"
-count() { grep -cE "$1" "$work/installer-apache2.conf" || true; }
+# --- installer: the /srv/www/ template renders one managed block ---------------------------------
+# The managed block is a conf-available drop-in. Render it exactly as the installer does and prove that a rerun
+# produces the same single block with one optional bad-bot include.
+mkdir -p "$work/conf" "$work/custom.d"
+srv_conf="$work/conf/directory.conf"
+render_template templates/apache2/directory.conf.tpl "$srv_conf" 0644 \
+  SRV_WWW_DIR=/srv/www/ BAD_BOT_INCLUDE="$work/custom.d/apache-bad-bot-blocker.conf"
+count() { grep -cE "$1" "$srv_conf" || true; }
 check_single_block() {
   assert_eq 1 "$(count '^<Directory /srv/www/>$')" "number of /srv/www/ blocks"
   assert_eq 1 "$(count 'IncludeOptional .*custom\.d/apache-bad-bot-blocker\.conf')" "number of bad-bot includes"
   # Exactly one indent: the two-tab Require inside the <IfFile !blocker> fallback applies only while the file is absent.
   assert_eq 0 "$(count '^[[:space:]]Require all granted')" "top-level Require all granted would override the blocker"
 }
-# Start from a stock apache2.conf with no /srv/www block. After the first run there must be exactly one block
-# and one include; a second run must be byte-identical.
-cat >"$work/installer-apache2.conf" <<'CONF'
-Timeout 300
-#<Directory /srv/>
-#	Options Indexes FollowSymLinks
-#	AllowOverride None
-#	Require all granted
-#</Directory>
-
-# AccessFileName .htaccess
-CONF
-assert_exit_code 0 bash "$block_script"
 check_single_block
-assert_contains "$(<"$work/installer-apache2.conf")" '# AccessFileName .htaccess'
 # The include is optional: the installer no longer seeds the blocker file, so Apache must not depend on it.
 [[ ! -e "$work/custom.d/apache-bad-bot-blocker.conf" ]] || fail "installer must not create a bad-bot placeholder"
-cp "$work/installer-apache2.conf" "$work/after-first.conf"
-assert_exit_code 0 bash "$block_script"
+cp "$srv_conf" "$work/after-first.conf"
+render_template templates/apache2/directory.conf.tpl "$srv_conf" 0644 \
+  SRV_WWW_DIR=/srv/www/ BAD_BOT_INCLUDE="$work/custom.d/apache-bad-bot-blocker.conf"
 check_single_block
-cmp -s "$work/after-first.conf" "$work/installer-apache2.conf" || fail "rerun changed the managed /srv/www configuration"
+cmp -s "$work/after-first.conf" "$srv_conf" || fail "rerun changed the managed /srv/www configuration"
 
 # --- installer: the bad-bot cron job is scheduled exactly once -----------------------------------
 # Fake crontab reads/writes a file. The installer snippet is extracted from
-# lamp-ubuntu24.sh and sourced twice: the 05:00 entry must be installed once, not
+# lamp-ubuntu.sh and sourced twice: the 05:00 entry must be installed once, not
 # duplicated, and unrelated jobs must survive untouched.
 mkdir -p "$work/cron"
 cat >"$work/bin/crontab" <<'FAKE'
@@ -488,7 +470,7 @@ cat >"$work/bin/crontab" <<'FAKE'
 if [[ "$1" == -l ]]; then cat "$FAKE_CRONTAB"; else cp "$1" "$FAKE_CRONTAB"; fi
 FAKE
 chmod +x "$work/bin/crontab"
-sed -n '/^CRON_BLOCK=/,/^rm -f "\$CRON_BLOCK"/p' lamp-ubuntu24.sh >"$work/cron.sh"
+sed -n '/^CRON_BLOCK=/,/^rm -f "\$CRON_BLOCK"/p' lamp-ubuntu.sh >"$work/cron.sh"
 grep -q 'crontab_install_block "$CRON_BLOCK"' "$work/cron.sh" || fail "could not extract the installer's cron step"
 export FAKE_CRONTAB=$work/crontab.txt
 printf '%s\n' '0 1 * * * /usr/bin/other-job' >"$FAKE_CRONTAB"
@@ -504,8 +486,8 @@ assert_eq 1 "$(grep -c 'other-job' "$FAKE_CRONTAB")" "unrelated cron entry kept"
 # --- installer wiring ----------------------------------------------------------------------------
 # Static checks on the final installer: the generator is installed and included,
 # a failed run produces an end-of-run warning, the cron entry is present, and the log has a rotation rule.
-installer=$(<lamp-ubuntu24.sh)
-srv_www=$(<templates/apache2/apache2-srv-www.conf.tpl)
+installer=$(<lamp-ubuntu.sh)
+srv_www=$(<templates/apache2/directory.conf.tpl)
 cron_template=$(<templates/cron/root-crontab.tpl)
 assert_contains "$installer" 'apache-bad-bot-blocker.sh'
 assert_contains "$srv_www" 'IncludeOptional {{BAD_BOT_INCLUDE}}'

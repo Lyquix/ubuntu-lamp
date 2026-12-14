@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Proves the installer is standalone-only: lamp-ubuntu24.sh always stages assets from the master archive,
+# Proves the installer is standalone-only: lamp-ubuntu.sh always stages assets from the master archive,
 # installs them root-owned outside /srv/www, and aborts cleanly when the bundle cannot be downloaded, is not an
 # archive, or lacks an asset directory.
 #
@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 . tests/lib.sh
 
 # Read the installer once; every static assertion below inspects this text instead of executing the script.
-script=$(<lamp-ubuntu24.sh)
+script=$(<lamp-ubuntu.sh)
 
 # Production mode is standalone only: assets always come from the master archive, and the destination variables
 # are set before anything is installed.
@@ -28,7 +28,7 @@ assert_contains "$script" 'https://github.com/Lyquix/ubuntu-lamp/archive/refs/he
 assert_contains "$script" 'ASSET_ROOT="$ASSET_DIR/ubuntu-lamp-master"'
 # The archive check also requires the library that is sourced next.
 assert_contains "$script" '[[ -d "$1/scripts/lib" && -d "$1/scripts/sbin" && -d "$1/templates" && -f "$1/scripts/lib/common.sh" && -r "$1/scripts/lib/common.sh" ]]'
-assert_eq 1 "$(grep -c 'asset_root_ok "$ASSET_ROOT" ||' lamp-ubuntu24.sh)" "the archive is validated"
+assert_eq 1 "$(grep -c 'asset_root_ok "$ASSET_ROOT" ||' lamp-ubuntu.sh)" "the archive is validated"
 
 # The assets intentionally track the tip of master: no release tags, pinned refs, bundle manifest or hard-coded
 # checksum may creep back in, or the bundle the behavioural checks below exercise is no longer the one shipped.
@@ -57,7 +57,7 @@ done
 
 # The installer must never chown these utilities to www-data; a web-writable script executed by root is a
 # privilege escalation path.
-if grep -nE 'chown +www-data(:www-data)? +/srv/www/[a-z-]+\.(sh|php)' lamp-ubuntu24.sh; then
+if grep -nE 'chown +www-data(:www-data)? +/srv/www/[a-z-]+\.(sh|php)' lamp-ubuntu.sh; then
   fail "root-run utility chowned to www-data under /srv/www"
 fi
 
@@ -71,14 +71,14 @@ done
 find templates -type f | grep -q . || fail "missing templates"
 
 # Syntax-check the installer and every shipped shell asset before relying on any of them.
-assert_exit_code 0 bash -n lamp-ubuntu24.sh
+assert_exit_code 0 bash -n lamp-ubuntu.sh
 for script_file in scripts/sbin/*.sh scripts/lib/*.sh; do
   assert_exit_code 0 bash -n "$script_file"
 done
 
 # Every install in the bootstrap section must set both owner and group: inheriting the caller's identity would
 # leave root-run files owned by whoever launched the script (or by www-data after a sudo -u mistake).
-if sed -n '/^ASSET_DIR=/,/^DIVIDER=/p' lamp-ubuntu24.sh | grep -E '^ *install -m [0-9]+ '; then
+if sed -n '/^ASSET_DIR=/,/^DIVIDER=/p' lamp-ubuntu.sh | grep -E '^ *install -m [0-9]+ '; then
   fail "raw install in the bootstrap; use install_asset"
 fi
 assert_contains "$(<scripts/lib/common.sh)" 'local src=$1 dest=$2 mode=$3 owner=${4:-root} group=${5:-root}'
@@ -86,7 +86,7 @@ assert_contains "$(<scripts/lib/common.sh)" 'install -D -m "$mode" -o "$owner" -
 
 # Generated setup files contain secrets (DB passwords, salts, webhook tokens); the web user must not be able to
 # read or replace them, even recursively.
-if grep -nE 'chown +(-R +)?www-data(:www-data)? +\$SETUP_DIR' lamp-ubuntu24.sh; then
+if grep -nE 'chown +(-R +)?www-data(:www-data)? +\$SETUP_DIR' lamp-ubuntu.sh; then
   fail "generated setup files chowned to www-data"
 fi
 
@@ -94,7 +94,7 @@ fi
 # in a temp directory so the real download/extract/install path is exercised without root or network.
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-sed -n '/^ASSET_DIR=/,/^DIVIDER=/p' lamp-ubuntu24.sh | sed '$d' >"$work/block.sh"
+sed -n '/^ASSET_DIR=/,/^DIVIDER=/p' lamp-ubuntu.sh | sed '$d' >"$work/block.sh"
 
 # Build a tarball shaped like the GitHub master archive: the asset root is ubuntu-lamp-master/, so the installer's
 # ASSET_ROOT="$ASSET_DIR/ubuntu-lamp-master" check has something real to find. "missing-lib" omits the whole

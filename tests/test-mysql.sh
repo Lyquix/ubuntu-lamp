@@ -18,25 +18,25 @@ trap 'rm -rf "$tmp"' EXIT
 render() {
   local db_mb=$1 children=$2 out=$3
   mysql_sizing "$db_mb" "$children"
-  render_template templates/mysql/my.cnf.tpl "$out" 0640 \
+  render_template templates/mysql/zz-lyquix.cnf.tpl "$out" 0640 \
     INNODB_BUFFER_POOL_SIZE_MB="$INNODB_BUFFER_POOL_SIZE_MB" \
     INNODB_BUFFER_POOL_INSTANCES="$INNODB_BUFFER_POOL_INSTANCES" \
-    INNODB_LOG_FILE_SIZE_MB="$INNODB_LOG_FILE_SIZE_MB" \
+    INNODB_REDO_LOG_CAPACITY_BYTES="$INNODB_REDO_LOG_CAPACITY_BYTES" \
     MAX_CONNECTIONS="$MAX_CONNECTIONS"
 }
 
 # Sizing for 512 MB, 2 GB and 8 GB servers (DB budget = 25% of RAM minus 256 MB OS reserve). Each tuple is
-# "RAM_MB FPM_children EXPECTED_POOL_MB INSTANCES LOG_MB MAX_CONNECTIONS"; the expected values are computed
+# "RAM_MB FPM_children EXPECTED_POOL_MB INSTANCES REDO_MB MAX_CONNECTIONS"; the expected values are computed
 # independently here so a change to the formula has to be reflected in the test, not just in the template.
 for case in "512 4 128 1 64 50" "2048 20 313 1 78 50" "8192 80 1388 1 347 100"; do
-  read -r ram children pool instances logsize maxconn <<<"$case"
+  read -r ram children pool instances redomb maxconn <<<"$case"
   db_mb=$(( (ram - 256) * 25 / 100 ))
   out="$tmp/my-$ram.cnf"
   render "$db_mb" "$children" "$out"
   cnf=$(<"$out")
   assert_contains "$cnf" "innodb_buffer_pool_size         = ${pool}M"
   assert_contains "$cnf" "innodb_buffer_pool_instances    = $instances"
-  assert_contains "$cnf" "innodb_log_file_size            = ${logsize}M"
+  assert_contains "$cnf" "innodb_redo_log_capacity        = $(( redomb * 2 * 1024 * 1024 ))"
   assert_contains "$cnf" "max_connections                 = $maxconn"
   assert_contains "$cnf" 'max_connect_errors              = 100'
   assert_contains "$cnf" 'mysqlx                          = 0'
@@ -48,37 +48,52 @@ for case in "512 4 128 1 64 50" "2048 20 313 1 78 50" "8192 80 1388 1 347 100"; 
   assert_file_mode "$out" 640
 done
 
-# Clamping: a huge host must not allocate more than 8 GB to the buffer pool or 1024 MB to the redo log, and a
-# tiny one still gets usable minimums (128 MB pool, 64 MB log, 50 connections).
+# Clamping: a huge host must not allocate more than 8 GB to the buffer pool or 1024 MB per redo log, and a
+# tiny one still gets usable minimums (128 MB pool, 64 MB redo log, 50 connections).
 mysql_sizing 100000 500
 assert_eq 8192 "$INNODB_BUFFER_POOL_SIZE_MB" "buffer pool ceiling"
 assert_eq 8 "$INNODB_BUFFER_POOL_INSTANCES" "pool instances"
-assert_eq 1024 "$INNODB_LOG_FILE_SIZE_MB" "log file ceiling"
+assert_eq 1024 "$INNODB_REDO_LOG_CAPACITY_MB" "redo log ceiling"
+assert_eq $(( 1024 * 2 * 1024 * 1024 )) "$INNODB_REDO_LOG_CAPACITY_BYTES" "redo capacity ceiling"
 assert_eq 200 "$MAX_CONNECTIONS" "max_connections ceiling"
 mysql_sizing 0 1
 assert_eq 128 "$INNODB_BUFFER_POOL_SIZE_MB" "buffer pool floor"
-assert_eq 64 "$INNODB_LOG_FILE_SIZE_MB" "log file floor"
+assert_eq 64 "$INNODB_REDO_LOG_CAPACITY_MB" "redo log floor"
+assert_eq $(( 64 * 2 * 1024 * 1024 )) "$INNODB_REDO_LOG_CAPACITY_BYTES" "redo capacity floor"
 assert_eq 50 "$MAX_CONNECTIONS" "max_connections floor"
 
 # The installer renders the template with the computed values, creates the tmpdir and validates the config through
 # the helper that keeps the old file until the new one passes. These static checks pin the connection between the
 # sizing function and the files/commands that consume it.
-script=$(<lamp-ubuntu24.sh)
+script=$(<lamp-ubuntu.sh)
 assert_contains "$script" 'mysql_sizing "$DB_MB" "$PM_MAX_CHILDREN"'
-assert_contains "$script" '$TEMPLATE_DIR/mysql/my.cnf.tpl'
+assert_contains "$script" '$TEMPLATE_DIR/mysql/zz-lyquix.cnf.tpl'
+# The drop-in must live in the later include directory with a name that sorts after mysqld.cnf, otherwise the
+# stock configuration loads afterward and overrides matching keys.
+assert_contains "$script" 'MYSQL_CONF=/etc/mysql/mysql.conf.d/zz-lyquix.cnf'
+assert_not_contains "$script" 'MYSQL_CONF=/etc/mysql/conf.d/lyquix.cnf'
+assert_not_contains "$script" 'mysqld.cnf.orig'
 assert_contains "$script" 'install -d -m 0700 -o mysql -g mysql /var/lib/mysql/tmp'
 assert_not_contains "$script" 'mysql-tmp'
 assert_contains "$script" 'activate_mysql_config "$MYSQL_CONF.new" "$MYSQL_CONF" root:mysql'
 assert_contains "$script" 'mysqld --validate-config'
 assert_contains "$script" 'write_mysql_cnf "$MYSQL_CNF" "$mysqlrootpsw"'
+assert_contains "$script" 'INNODB_REDO_LOG_CAPACITY_BYTES="$INNODB_REDO_LOG_CAPACITY_BYTES"'
+assert_not_contains "$script" 'INNODB_LOG_FILE_SIZE_MB'
+assert_not_contains "$script" 'innodb_log_file_size'
+# MySQL 8.4 disables mysql_native_password by default, and Ubuntu leaves root on auth_socket. Name
+# caching_sha2_password explicitly so root switches to a password on both releases.
+assert_contains "$script" "ALTER USER 'root'@'localhost' IDENTIFIED WITH caching_sha2_password BY"
+assert_not_contains "$script" 'IDENTIFIED WITH mysql_native_password'
+assert_contains "$script" 'LimitNOFILE=65535'
 # The prompt and validator accept 32-character names; a stale "max 16" would reject valid input.
-if grep -nE 'max 16' lamp-ubuntu24.sh scripts/sbin/site-setup.sh scripts/sbin/secrets-update.sh; then fail "username prompt must say max 32"; fi
+if grep -nE 'max 16' lamp-ubuntu.sh scripts/sbin/site-setup.sh scripts/sbin/secrets-update.sh; then fail "username prompt must say max 32"; fi
 # The installer must not download a my.cnf; the config is generated and validated locally.
 assert_not_contains "$script" 'gist.github.com'
 
 # No password in argv: no -p flag, no MYSQL_PWD, root uses /root/.my.cnf. Command-line passwords are visible to
 # every local user through ps/proc, so this is a hard rule for all three scripts.
-for f in lamp-ubuntu24.sh scripts/sbin/site-setup.sh scripts/sbin/secrets-update.sh; do
+for f in lamp-ubuntu.sh scripts/sbin/site-setup.sh scripts/sbin/secrets-update.sh; do
   if grep -nE 'mysql[a-z]*( .*)? -p("|'"'"'|\$|[A-Za-z0-9])|--password|MYSQL_PWD|mysql -u root -p' "$f"; then fail "password on a command line in $f"; fi
   if grep -nE 'mysqlrootpsw' "$f" | grep -vE 'read -rsp|ask_password|validate_password_chars|sql_str|write_mysql_cnf|unset mysqlrootpsw'; then fail "root password reused in $f"; fi
 done
@@ -94,7 +109,7 @@ assert_contains "$(<scripts/sbin/site-setup.sh)" 'GRANT ALL PRIVILEGES ON \`${db
 assert_contains "$script" 'CREATE DATABASE IF NOT EXISTS \`$dbname_value\`;'
 assert_contains "$script" "CREATE USER IF NOT EXISTS '\$dbuser_value'@'\$MYSQL_ACCOUNT_HOST' IDENTIFIED BY"
 assert_contains "$script" "ALTER USER '\$dbuser_value'@'\$MYSQL_ACCOUNT_HOST' IDENTIFIED BY"
-if grep -nE 'CREATE (DATABASE|USER) [^I]' lamp-ubuntu24.sh scripts/sbin/site-setup.sh; then fail "CREATE without IF NOT EXISTS aborts a rerun"; fi
+if grep -nE 'CREATE (DATABASE|USER) [^I]' lamp-ubuntu.sh scripts/sbin/site-setup.sh; then fail "CREATE without IF NOT EXISTS aborts a rerun"; fi
 # A rerun authenticates root with /root/.my.cnf (root has a password after the first run), a fresh server through the socket
 assert_not_contains "$script" 'MYSQL_ROOT_ARGS'
 assert_contains "$script" 'mysql -u root <<SQL'
@@ -102,7 +117,7 @@ assert_contains "$script" 'mysql -u root <<SQL'
 # mysql_secure_installation is replaced by the same statements, run without prompts through /root/.my.cnf. The
 # package's interactive tool cannot run unattended, and its exact questions change between versions; the SQL is
 # stable and testable.
-if grep -nE '^[^#]*mysql_secure_installation' lamp-ubuntu24.sh; then fail "interactive mysql_secure_installation still called"; fi
+if grep -nE '^[^#]*mysql_secure_installation' lamp-ubuntu.sh; then fail "interactive mysql_secure_installation still called"; fi
 assert_contains "$script" 'mysql_secure_sql | mysql --defaults-extra-file="$MYSQL_CNF"'
 secure_sql=$(mysql_secure_sql)
 assert_contains "$secure_sql" "DELETE FROM mysql.user WHERE User='';"
@@ -112,10 +127,10 @@ assert_contains "$secure_sql" "DELETE FROM mysql.db WHERE Db='test' OR Db='test\
 assert_eq 'FLUSH PRIVILEGES;' "$(tail -n 1 <<<"$secure_sql")" "privileges reloaded last"
 # Ordering: the secure SQL authenticates through /root/.my.cnf, so the file must be written first. Comparing the
 # line numbers is enough because both calls are in the same top-level section.
-secure_line=$(grep -n 'mysql_secure_sql | mysql' lamp-ubuntu24.sh | cut -d: -f1)
-cnf_line=$(grep -n 'write_mysql_cnf "$MYSQL_CNF" "$mysqlrootpsw"' lamp-ubuntu24.sh | cut -d: -f1)
+secure_line=$(grep -n 'mysql_secure_sql | mysql' lamp-ubuntu.sh | cut -d: -f1)
+cnf_line=$(grep -n 'write_mysql_cnf "$MYSQL_CNF" "$mysqlrootpsw"' lamp-ubuntu.sh | cut -d: -f1)
 (( cnf_line < secure_line )) || fail "secure SQL must run after /root/.my.cnf is written"
-if grep -nE 'GRANT (ALL |.*\*\.\*|.*WITH GRANT)' lamp-ubuntu24.sh scripts/sbin/site-setup.sh scripts/sbin/secrets-update.sh | grep -v 'GRANT ALL PRIVILEGES ON \\`'; then fail "GRANT changed"; fi
+if grep -nE 'GRANT (ALL |.*\*\.\*|.*WITH GRANT)' lamp-ubuntu.sh scripts/sbin/site-setup.sh scripts/sbin/secrets-update.sh | grep -v 'GRANT ALL PRIVILEGES ON \\`'; then fail "GRANT changed"; fi
 
 # Input validation. Identifiers reject shell/SQL metacharacters; passwords reject quote, backslash and whitespace
 # because those break either the single-quoted SQL literal or the double-quoted .my.cnf value.
@@ -212,9 +227,9 @@ assert_contains "$script" 'mysql_secure_sql'
 assert_contains "$script" 'ask_nonempty "MySQL host: " MYSQL_HOST'
 assert_contains "$script" '"$MYSQL_HOST" "$MYSQL_PORT" "$MYSQL_ADMIN_USER"'
 for server_only in 'install mysql-server' 'mysql_sizing "$DB_MB"' 'mysql_secure_sql |' 'systemctl restart mysql' 'service mysql restart'; do
-  line=$(grep -nF "$server_only" lamp-ubuntu24.sh | head -1 | cut -d: -f1)
+  line=$(grep -nF "$server_only" lamp-ubuntu.sh | head -1 | cut -d: -f1)
   [[ -n "$line" ]] || fail "missing server step: $server_only"
-  branch=$(awk -v n="$line" 'NR<=n && /^(if \(\( INSTALL_MYSQL \)\); then|else|fi)$/ {last=$0} END {print last}' lamp-ubuntu24.sh)
+  branch=$(awk -v n="$line" 'NR<=n && /^(if \(\( INSTALL_MYSQL \)\); then|else|fi)$/ {last=$0} END {print last}' lamp-ubuntu.sh)
   assert_eq 'if (( INSTALL_MYSQL )); then' "$branch" "[$server_only] only runs for a local server"
 done
 
@@ -226,10 +241,10 @@ assert_not_contains "$script" 'Host the web server connects from'
 for env_name in PRODUCTION STAGING DEVELOPMENT; do
   assert_contains "$script" "${env_name}_DBHOST=\"\$(mysql_db_host_value \"\$MYSQL_HOST\" \"\$MYSQL_PORT\")\""
 done
-db_block=$(sed -n '/echo "Create database \$dbname_value/,/^SQL$/p' lamp-ubuntu24.sh)
+db_block=$(sed -n '/echo "Create database \$dbname_value/,/^SQL$/p' lamp-ubuntu.sh)
 assert_contains "$db_block" "'\$dbuser_value'@'\$MYSQL_ACCOUNT_HOST'"
 assert_not_contains "$db_block" "@'localhost'"
-ext_block=$(sed -n '/^else$/,/^fi$/p' lamp-ubuntu24.sh | sed -n '/External server/,$p')
+ext_block=$(sed -n '/^else$/,/^fi$/p' lamp-ubuntu.sh | sed -n '/External server/,$p')
 assert_not_contains "$ext_block" 'MYSQL_HOST=localhost'
 assert_not_contains "$ext_block" 'MYSQL_ACCOUNT_HOST=localhost'
 
@@ -275,8 +290,8 @@ rm -f "$fenv"; ln -s "$tmp/victim" "$fenv"
 assert_exit_code 1 write_features_env "$fenv" 1 "$me"
 rm -f "$fenv"
 # The installer writes it in the WordPress stage, next to the prompt.
-wp_stage=$(grep -n '^#   STAGE 9 - WORDPRESS AND DEPLOY' lamp-ubuntu24.sh | cut -d: -f1)
-feat_line=$(grep -n '^write_features_env /etc/lyquix/features.env' lamp-ubuntu24.sh | cut -d: -f1)
+wp_stage=$(grep -n '^#   STAGE 9 - WORDPRESS AND DEPLOY' lamp-ubuntu.sh | cut -d: -f1)
+feat_line=$(grep -n '^write_features_env /etc/lyquix/features.env' lamp-ubuntu.sh | cut -d: -f1)
 [[ -n "$feat_line" ]] && (( wp_stage < feat_line )) || fail "features.env must be written in the WordPress stage"
 
 # activate_mysql_config installs the new config at its final path before validating it. validator_ok checks the

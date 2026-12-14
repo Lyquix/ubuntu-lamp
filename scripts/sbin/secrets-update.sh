@@ -3,18 +3,18 @@
 # secrets-update.sh - rotate database passwords and regenerate the site configuration bundle.
 #
 # Purpose:
-#   For existing sites created by site-setup.sh (or lamp-ubuntu24.sh), collect the domains and
+#   For existing sites created by site-setup.sh (or lamp-ubuntu.sh), collect the domains and
 #   database credentials again, generate a fresh wp-config.php, wp-secrets.php, .htaccess*,
 #   .htpasswd, deploy-config.php and deploy.php bundle, and optionally change the MySQL passwords
 #   and install the new files into all three environments in one run.
 #   It is not a fresh-install script and takes no options; it cannot be limited to one environment.
-#   It only applies to WordPress servers: when /etc/lyquix/features.env (written by lamp-ubuntu24.sh)
+#   It only applies to WordPress servers: when /etc/lyquix/features.env (written by lamp-ubuntu.sh)
 #   records CONFIGURE_WORDPRESS=0 there is no wp-secrets.php to rotate and the script stops before
 #   any change. A missing file means WordPress (servers installed before the file existed).
 #
 # Who runs it:
 #   root, interactively, normally as /usr/local/sbin/secrets-update.sh (root:root 0750, installed
-#   by lamp-ubuntu24.sh). There are no command-line options.
+#   by lamp-ubuntu.sh). There are no command-line options.
 #
 # Inputs and prompts:
 #   - confirmation, main/staging/development domains (the canonical production host is detected
@@ -55,11 +55,11 @@
 set -Eeuo pipefail
 
 # --- Bootstrap: shared library, error trap and required privileges --------------------------
-# The library and templates are installed by lamp-ubuntu24.sh in a fixed root-owned location.
+# The library and templates are installed by lamp-ubuntu.sh in a fixed root-owned location.
 # common.sh provides logging, prompts, validation, encryption, template rendering, MySQL option
 # file checks, install_site_files() and the generated-file lists used throughout this script.
 LIB_DIR=/usr/local/lib/lyquix
-[[ -r "$LIB_DIR/common.sh" ]] || { echo "Missing $LIB_DIR/common.sh, run lamp-ubuntu24.sh first" >&2; exit 1; }
+[[ -r "$LIB_DIR/common.sh" ]] || { echo "Missing $LIB_DIR/common.sh, run lamp-ubuntu.sh first" >&2; exit 1; }
 . "$LIB_DIR/common.sh"
 trap trap_err ERR
 
@@ -71,8 +71,8 @@ SECRETS_CONF=/etc/apache2/conf-available/lyquix.conf
 MYSQL_CNF=/root/.my.cnf
 # Derive the connection facts from the option file the installer already wrote. Local servers use
 # localhost users; an external server uses the recorded host/port and application users from any host.
-MYSQL_HOST=$(mysql_cnf_host "$MYSQL_CNF") || die "cannot read $MYSQL_CNF; run lamp-ubuntu24.sh first"
-MYSQL_PORT=$(mysql_cnf_port "$MYSQL_CNF") || die "cannot read $MYSQL_CNF; run lamp-ubuntu24.sh first"
+MYSQL_HOST=$(mysql_cnf_host "$MYSQL_CNF") || die "cannot read $MYSQL_CNF; run lamp-ubuntu.sh first"
+MYSQL_PORT=$(mysql_cnf_port "$MYSQL_CNF") || die "cannot read $MYSQL_CNF; run lamp-ubuntu.sh first"
 if mysql_host_is_local "$MYSQL_HOST"; then
 	MYSQL_MODE=local
 	MYSQL_HOST=localhost
@@ -219,7 +219,7 @@ echo $plain;
 #   password change, otherwise a later install failure could not be rolled back.
 read_old_credentials() {
 	local env file enc user
-	secure_mysql_cnf "$MYSQL_CNF" || die "$MYSQL_CNF is missing or cannot be secured (0600 root:root), it is created by lamp-ubuntu24.sh"
+	secure_mysql_cnf "$MYSQL_CNF" || die "$MYSQL_CNF is missing or cannot be secured (0600 root:root), it is created by lamp-ubuntu.sh"
 	for env in "${environments[@]}"; do
 		file="$SITE_ROOT/${domains[$env]}/public_html/wp-secrets.php"
 		[[ -f "$file" && ! -L "$file" ]] || die "cannot read the current configuration of the $env site ($file), no database was changed"

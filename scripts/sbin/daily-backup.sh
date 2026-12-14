@@ -12,7 +12,7 @@
 #   fresh backups.
 #
 # SCHEDULE / INSTALLED PATH
-#   lamp-ubuntu24.sh installs this file as /usr/local/sbin/daily-backup.sh
+#   lamp-ubuntu.sh installs this file as /usr/local/sbin/daily-backup.sh
 #   (root:root, mode 0750) and adds one managed root-crontab entry:
 #       30 0 * * * /usr/local/sbin/daily-backup.sh
 #   The log is rotated by /etc/logrotate.d/daily-backup.
@@ -84,7 +84,7 @@
 #     encryption.
 #
 # RELATED FILES
-#   lamp-ubuntu24.sh (install, cron entry, logrotate), certbot-renew.sh (shares
+#   lamp-ubuntu.sh (install, cron entry, logrotate), certbot-renew.sh (shares
 #   the production-vhost log-discovery convention), /etc/logrotate.d/daily-backup,
 #   /etc/logrotate.d/mysql-backup, README.md ("Backups").
 # =============================================================================
@@ -100,11 +100,11 @@ umask 077
 # structured key=value logger below stays local because it is the backup
 # contract consumed by the monitoring plugin, not a generic log line.
 LIB_DIR=/usr/local/lib/lyquix
-[[ -r "$LIB_DIR/common.sh" ]] || { echo "Missing $LIB_DIR/common.sh, run lamp-ubuntu24.sh first" >&2; exit 1; }
+[[ -r "$LIB_DIR/common.sh" ]] || { echo "Missing $LIB_DIR/common.sh, run lamp-ubuntu.sh first" >&2; exit 1; }
 . "$LIB_DIR/common.sh"
 
 # --- Configuration defaults -------------------------------------------------
-# Defaults match the layout installed by lamp-ubuntu24.sh. Tests override them
+# Defaults match the layout installed by lamp-ubuntu.sh. Tests override them
 # through the environment, so keep the ${VAR:-default} form.
 WEB_DIR="${WEB_DIR:-/srv/www}"
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/lyquix}"

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Tests set_php_ini (the ini editor in scripts/lib/common.sh) and the PHP hardening directives that
-# lamp-ubuntu24.sh applies through it.
+# lamp-ubuntu.sh applies through it.
 #
 # What this proves: set_php_ini replaces active and commented-out directives in place, appends keys that are
-# absent, and is idempotent; the installer applies the documented hardening values to the FPM php.ini, the
-# FPM pool and OPcache, and does not leave the old insecure defaults behind.
+# absent, and is idempotent; the installer applies the documented hardening values to a managed FPM conf.d
+# file, the FPM pool and OPcache, and does not edit the stock php.ini.
 #
 # Needs: perl (set_php_ini is a perl one-liner) and the repository files. php is optional: when present it
 # parses the edited ini with the real PHP binary, catching syntax/typo problems that text assertions cannot.
@@ -61,32 +61,36 @@ if command -v php >/dev/null; then
   assert_eq "" "$(php -n -c "$ini" -r 'echo ini_get("short_open_tag");')" "short_open_tag Off"
 fi
 
-# Installer applies the hardened values to the FPM php.ini, pool and OPcache
+# Installer applies the hardened values to a managed FPM conf.d file, the pool and OPcache.
 # The installer is checked as text on purpose: running it would reconfigure the machine. The literals include
 # ${PHP_VERSION} because that is how the path is written in the script, which also pins that the directive is
 # applied to the versioned PHP tree rather than a hard-coded version.
-script=$(<lamp-ubuntu24.sh)
+script=$(<lamp-ubuntu.sh)
+assert_contains "$script" 'PHP_INI_FILE="/etc/php/${PHP_VERSION}/fpm/conf.d/99-lyquix.ini"'
+assert_not_contains "$script" 'set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini'
+assert_not_contains "$script" 'php.ini.orig'
 # expose_php: do not advertise the PHP version in responses/headers.
-assert_contains "$script" 'set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini expose_php Off'
+assert_contains "$script" 'set_php_ini "$PHP_INI_FILE" expose_php Off'
 # short_open_tag: remove the <? ambiguity that can hide code from linters and clash with XML declarations.
-assert_contains "$script" 'set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini short_open_tag Off'
+assert_contains "$script" 'set_php_ini "$PHP_INI_FILE" short_open_tag Off'
 # cgi.fix_pathinfo=0: stop PHP walking up a path to find a script behind a misconfigured proxy_fcgi setup,
 # which is how an uploaded file can otherwise be made to execute.
-assert_contains "$script" 'set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini cgi.fix_pathinfo 0'
+assert_contains "$script" 'set_php_ini "$PHP_INI_FILE" cgi.fix_pathinfo 0'
 # Session hardening: reject attacker-supplied IDs (fixation), never accept IDs from URLs, keep the cookie
 # away from JavaScript, send it only over HTTPS, and make it SameSite=Lax as a CSRF mitigation.
-assert_contains "$script" 'set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini session.use_strict_mode 1'
-assert_contains "$script" 'set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini session.use_only_cookies 1'
-assert_contains "$script" 'set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini session.cookie_httponly 1'
-assert_contains "$script" 'set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini session.cookie_secure 1'
-assert_contains "$script" 'set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini session.cookie_samesite Lax'
-# 48 characters at 6 bits each is 288 bits of session ID entropy, making guessing infeasible.
-assert_contains "$script" 'set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini session.sid_length 48'
-assert_contains "$script" 'set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini session.sid_bits_per_character 6'
+assert_contains "$script" 'set_php_ini "$PHP_INI_FILE" session.use_strict_mode 1'
+assert_contains "$script" 'set_php_ini "$PHP_INI_FILE" session.use_only_cookies 1'
+assert_contains "$script" 'set_php_ini "$PHP_INI_FILE" session.cookie_httponly 1'
+assert_contains "$script" 'set_php_ini "$PHP_INI_FILE" session.cookie_secure 1'
+assert_contains "$script" 'set_php_ini "$PHP_INI_FILE" session.cookie_samesite Lax'
+# PHP's own session ID generator is used. The sid_length and sid_bits_per_character overrides are deprecated in
+# PHP 8.4+, so they must not be managed on either release.
+assert_not_contains "$script" 'session.sid_length'
+assert_not_contains "$script" 'session.sid_bits_per_character'
 # FPM-level extension limit: only .php may execute. This backs up the .htaccess rule that blocks PHP in
 # writable uploads directories, so a rewrite misconfiguration does not turn uploads into code execution.
 assert_contains "$script" 'set_php_ini /etc/php/${PHP_VERSION}/fpm/pool.d/www.conf security.limit_extensions .php'
-# The pool sizing values are scalar settings like the php.ini ones; they must use set_php_ini too, not the
+# The pool sizing values are scalar settings like the managed PHP ini ones; they must use set_php_ini too, not the
 # anchored perl substitution that could leave a second conflicting line behind.
 assert_contains "$script" 'set_php_ini /etc/php/${PHP_VERSION}/fpm/pool.d/www.conf pm.max_children "$PM_MAX_CHILDREN"'
 assert_contains "$script" 'set_php_ini /etc/php/${PHP_VERSION}/fpm/pool.d/www.conf pm.start_servers "$PM_START_SERVERS"'
@@ -94,27 +98,34 @@ assert_contains "$script" 'set_php_ini /etc/php/${PHP_VERSION}/fpm/pool.d/www.co
 assert_contains "$script" 'set_php_ini /etc/php/${PHP_VERSION}/fpm/pool.d/www.conf pm.max_spare_servers "$PM_MAX_SPARE"'
 assert_contains "$script" 'set_php_ini /etc/php/${PHP_VERSION}/fpm/pool.d/www.conf pm.max_requests 1000'
 assert_not_contains "$script" 'perl -pi -e "s/$FIND/$REPLACE/m" /etc/php/${PHP_VERSION}/fpm/pool.d/www.conf'
-# Request/upload sizing and reporting: every scalar php.ini value must go through set_php_ini, because the old
+# Request/upload sizing and reporting: every scalar PHP value must go through set_php_ini, because the old
 # anchored perl -pi substitutions could append a second, conflicting value instead of replacing the managed one.
-assert_contains "$script" 'set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini output_buffering Off'
-assert_contains "$script" 'set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini max_execution_time 60'
+assert_contains "$script" 'set_php_ini "$PHP_INI_FILE" output_buffering Off'
+assert_contains "$script" 'set_php_ini "$PHP_INI_FILE" max_execution_time 60'
 # The error_reporting value is single-quoted at the call site: it contains & and ~, which bash would otherwise
-# interpret as backgrounding and tilde expansion instead of passing them to set_php_ini.
-assert_contains "$script" "set_php_ini /etc/php/\${PHP_VERSION}/fpm/php.ini error_reporting 'E_ALL & ~E_NOTICE & ~E_STRICT & ~E_DEPRECATED'"
-assert_contains "$script" 'set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini post_max_size 50M'
-assert_contains "$script" 'set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini upload_max_filesize 50M'
-assert_contains "$script" 'set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini max_input_vars 10000'
+# interpret as backgrounding and tilde expansion instead of passing them to set_php_ini. E_STRICT is not a valid
+# error level in PHP 8.4+.
+assert_contains "$script" "set_php_ini \"\$PHP_INI_FILE\" error_reporting 'E_ALL & ~E_NOTICE & ~E_DEPRECATED'"
+assert_not_contains "$script" '~E_STRICT'
+assert_contains "$script" 'set_php_ini "$PHP_INI_FILE" post_max_size 50M'
+assert_contains "$script" 'set_php_ini "$PHP_INI_FILE" upload_max_filesize 50M'
+assert_contains "$script" 'set_php_ini "$PHP_INI_FILE" max_input_vars 10000'
 # log_errors_max_len has had no effect since PHP 8.0 (the limit is fixed at 1024 bytes), so the installer must
 # not pretend to manage it.
 assert_not_contains "$script" 'log_errors_max_len'
-# OPcache is enabled for FPM and left off for CLI. Timestamp validation makes a deploy take effect without
+# OPcache is configured in a FPM-only conf.d file so the same path works whether the distribution ships a separate
+# opcache package (24.04) or bundles it into PHP (26.04). Timestamp validation makes a deploy take effect without
 # waiting for a manual cache reset, at the cost of a stat per revalidate_freq seconds rather than per request.
-assert_contains "$script" 'opcache.enable 1'
-assert_contains "$script" 'opcache.enable_cli 0'
-assert_contains "$script" 'opcache.validate_timestamps 1'
-assert_contains "$script" 'opcache.revalidate_freq 2'
+assert_contains "$script" 'PHP_OPCACHE_INI="/etc/php/${PHP_VERSION}/fpm/conf.d/99-lyquix-opcache.ini"'
+assert_contains "$script" 'set_php_ini "$PHP_OPCACHE_INI" opcache.enable 1'
+assert_contains "$script" 'set_php_ini "$PHP_OPCACHE_INI" opcache.validate_timestamps 1'
+assert_contains "$script" 'set_php_ini "$PHP_OPCACHE_INI" opcache.revalidate_freq 2'
+assert_not_contains "$script" 'mods-available/opcache.ini'
+assert_not_contains "$script" 'set_php_ini "$PHP_OPCACHE_INI" opcache.enable_cli'
 # A leftover "opcache.enable = 0" would be parsed last and win over the enabled line.
 assert_not_contains "$script" 'opcache.enable 0'
+# The opcache package is a 24.04 dependency, not a package the installer names; 26.04 does not have it.
+assert_not_contains "$script" '"php${PHP_VERSION}-opcache"'
 # Guard against a regression that reintroduces the insecure default as an explicit value elsewhere in the
 # installer (for example an old perl substitution that still writes short_open_tag = On).
 assert_not_contains "$script" 'short_open_tag = On'

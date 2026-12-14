@@ -8,7 +8,7 @@
 # (plus the log-file default below), so sourcing it has no side effects on the host.
 # It is installed as /usr/local/lib/lyquix/common.sh (root:root 0644) and
 # sourced by:
-#   - lamp-ubuntu24.sh, the standalone installer (from the master archive it
+#   - lamp-ubuntu.sh, the standalone installer (from the master archive it
 #     downloads at run time);
 #   - the installed helpers under /usr/local/sbin (site setup, secrets, permissions,
 #     backup, certificate renewal, bad-bot and WP-Cron) through $LIB_DIR.
@@ -331,7 +331,8 @@ cnf_quote() {
 # limit. Sets these globals:
 #   INNODB_BUFFER_POOL_SIZE_MB  70% of the budget, clamped to 128..8192
 #   INNODB_BUFFER_POOL_INSTANCES pool size / 1024, at least 1
-#   INNODB_LOG_FILE_SIZE_MB     pool size / 4, clamped to 64..1024
+#   INNODB_REDO_LOG_CAPACITY_MB  pool size / 4, clamped to 64..1024
+#   INNODB_REDO_LOG_CAPACITY_BYTES  two redo log files' worth, in bytes
 #   MAX_CONNECTIONS             max_children + 20, clamped to 50..200
 # Pure arithmetic; always returns 0. The clamps keep small test VMs and large
 # hosts on values supported by the MySQL packages.
@@ -343,9 +344,10 @@ mysql_sizing() {
   (( INNODB_BUFFER_POOL_SIZE_MB > 8192 )) && INNODB_BUFFER_POOL_SIZE_MB=8192
   INNODB_BUFFER_POOL_INSTANCES=$(( INNODB_BUFFER_POOL_SIZE_MB / 1024 ))
   (( INNODB_BUFFER_POOL_INSTANCES < 1 )) && INNODB_BUFFER_POOL_INSTANCES=1
-  INNODB_LOG_FILE_SIZE_MB=$(( INNODB_BUFFER_POOL_SIZE_MB / 4 ))
-  (( INNODB_LOG_FILE_SIZE_MB < 64 )) && INNODB_LOG_FILE_SIZE_MB=64
-  (( INNODB_LOG_FILE_SIZE_MB > 1024 )) && INNODB_LOG_FILE_SIZE_MB=1024
+  INNODB_REDO_LOG_CAPACITY_MB=$(( INNODB_BUFFER_POOL_SIZE_MB / 4 ))
+  (( INNODB_REDO_LOG_CAPACITY_MB < 64 )) && INNODB_REDO_LOG_CAPACITY_MB=64
+  (( INNODB_REDO_LOG_CAPACITY_MB > 1024 )) && INNODB_REDO_LOG_CAPACITY_MB=1024
+  INNODB_REDO_LOG_CAPACITY_BYTES=$(( INNODB_REDO_LOG_CAPACITY_MB * 2 * 1024 * 1024 ))
   MAX_CONNECTIONS=$(( max_children + 20 ))
   (( MAX_CONNECTIONS < 50 )) && MAX_CONNECTIONS=50
   (( MAX_CONNECTIONS > 200 )) && MAX_CONNECTIONS=200
@@ -587,16 +589,6 @@ set_php_ini() {
     END { print "$k = $v\n" unless $seen }
   ' "$file" >"$tmp" || { rm -f "$tmp"; die "failed to set $key in $file"; }
   cat "$tmp" >"$file" && rm -f "$tmp"
-}
-
-# replace_apache_setting FILE PATTERN REPLACEMENT
-# Replace PATTERN with REPLACEMENT in an Apache configuration file. Both are Perl regex fragments; the replacement
-# may contain \t and \n escapes. FILE must be a regular file, not a symlink. Returns 0 on success, 1 when the file is
-# missing or invalid; a failed in-place edit is fatal through the caller's ERR trap.
-replace_apache_setting() {
-  local file=$1 pattern=$2 replacement=$3
-  [[ -f "$file" && ! -L "$file" ]] || { log_error "Apache config not found: $file"; return 1; }
-  perl -pi -e "s{$pattern}{$replacement}m" "$file"
 }
 
 # render_template TEMPLATE OUTPUT MODE [KEY=VALUE...]
@@ -914,7 +906,7 @@ SQL
 
 # Root crontab entries owned by the installer live between two markers; a rerun replaces the block so nothing
 # is scheduled twice.
-CRON_BEGIN='# BEGIN lyquix-lamp managed block (do not edit, rerun lamp-ubuntu24.sh)'
+CRON_BEGIN='# BEGIN lyquix-lamp managed block (do not edit, rerun lamp-ubuntu.sh)'
 CRON_END='# END lyquix-lamp managed block'
 # crontab_strip_managed (stdin -> stdout)
 # Remove the current managed block from a crontab, leaving every unmanaged entry untouched. `cat -s` squeezes

@@ -6,7 +6,7 @@
 # It also proves caching is left to the WordPress plugin (no mod_expires) and
 # that the obsolete X-XSS-Protection header is gone.
 #
-# No server is started: every assertion reads lamp-ubuntu24.sh, so this suite is
+# No server is started: every assertion reads lamp-ubuntu.sh, so this suite is
 # fast and runs anywhere. Runtime behavior is covered by test-apache-runtime.sh.
 # External tools: bash, grep.
 
@@ -14,9 +14,10 @@ set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
 
-script=$(<lamp-ubuntu24.sh)
-apache_security=$(<templates/apache2/apache2-security.conf.tpl)
-apache_srv_www=$(<templates/apache2/apache2-srv-www.conf.tpl)
+script=$(<lamp-ubuntu.sh)
+apache_security=$(<templates/apache2/security.conf.tpl)
+apache_tuning=$(<templates/apache2/tuning.conf.tpl)
+apache_srv_www=$(<templates/apache2/directory.conf.tpl)
 
 # TLS: the negative assertion matters because a plain "SSLProtocol TLSv1.2"
 # line would *replace* the default and silently drop TLS 1.3. The policy lives
@@ -26,30 +27,65 @@ assert_contains "$apache_security" 'SSLCipherSuite ECDHE-ECDSA-AES128-GCM-SHA256
 assert_contains "$apache_security" 'SSLHonorCipherOrder off'
 assert_contains "$apache_security" 'SSLSessionTickets off'
 assert_not_contains "$apache_security" 'SSLProtocol TLSv1.2'
+# Post-quantum hybrid key exchange is rendered on 26.04, where Apache uses OpenSSL 3.5. Ubuntu 24.04 links
+# OpenSSL 3.0 and would reject the group name, so the 24.04 profile passes an empty value.
+assert_contains "$apache_security" '{{PQ_TLS_GROUPS}}'
+assert_contains "$script" 'PQ_TLS_GROUPS='
+assert_contains "$script" 'SSLOpenSSLConfCmd Groups X25519MLKEM768:X25519:prime256v1:secp384r1'
+assert_contains "$script" 'PQ_TLS_GROUPS="$PQ_TLS_GROUPS"'
 
-# Request limits: the installer uses replace_apache_setting for these scalar
-# directives, so asserting the helper calls catches both a wrong value and a
-# directive that would be appended instead of replacing Ubuntu's default.
-assert_contains "$script" "replace_apache_setting /etc/apache2/apache2.conf '^\\s*MaxKeepAliveRequests \\s*\\d*' 'MaxKeepAliveRequests 200'"
-assert_contains "$script" "replace_apache_setting /etc/apache2/apache2.conf '^\\s*KeepAliveTimeout \\s*\\d*' 'KeepAliveTimeout 5'"
-assert_contains "$script" 'replace_apache_setting /etc/apache2/mods-available/mpm_event.conf'
+# The managed settings are one conf-enabled drop-in, not edits to apache2.conf or the stock module conffiles.
+# Secrets, security, directory and tuning templates are rendered to private temp files and combined into lyquix.conf.
+assert_contains "$script" 'APACHE_CONF=/etc/apache2/conf-available/lyquix.conf'
+assert_contains "$script" 'render_template "$TEMPLATE_DIR/apache2/secrets.conf.tpl" "$APACHE_CONF" 0600'
+assert_contains "$script" 'render_template "$TEMPLATE_DIR/apache2/security.conf.tpl" "$SETUP_DIR/security.conf" 0600'
+assert_contains "$script" 'render_template "$TEMPLATE_DIR/apache2/directory.conf.tpl" "$SETUP_DIR/directory.conf" 0600'
+assert_contains "$script" 'render_template "$TEMPLATE_DIR/apache2/tuning.conf.tpl" "$SETUP_DIR/tuning.conf" 0600'
+assert_contains "$script" 'mv -f "$APACHE_CONF_NEW" "$APACHE_CONF"'
+assert_contains "$script" 'chmod 600 "$APACHE_CONF_NEW"'
+assert_contains "$script" 'a2enconf lyquix'
+assert_not_contains "$script" 'a2enconf lyquix-security'
+assert_not_contains "$script" 'a2enconf lyquix-srv-www'
+assert_not_contains "$script" 'a2enconf lyquix-tuning'
+assert_not_contains "$script" 'lyquix-security.conf'
+assert_not_contains "$script" 'lyquix-srv-www.conf'
+assert_not_contains "$script" 'lyquix-tuning.conf'
+assert_not_contains "$script" 'apache2.conf.orig'
+assert_not_contains "$script" 'mods-available/deflate.conf'
+assert_not_contains "$script" 'mods-available/mime.conf'
+assert_not_contains "$script" 'mods-available/dir.conf'
+assert_not_contains "$script" 'mods-available/mpm_event.conf'
+assert_not_contains "$script" 'replace_apache_setting'
 assert_not_contains "$script" 'FIND='
 assert_not_contains "$script" 'REPLACE='
+
+# Timeouts and request limits live in the security drop-in.
+assert_contains "$apache_security" 'MaxKeepAliveRequests 200'
+assert_contains "$apache_security" 'KeepAliveTimeout 5'
+assert_contains "$apache_security" 'Timeout 60'
 assert_contains "$apache_security" 'RequestReadTimeout header=20-40,MinRate=500 body=20,MinRate=500'
 assert_contains "$apache_security" 'LimitRequestBody 67108864'
 assert_contains "$apache_security" 'LimitRequestFields 100'
 assert_contains "$apache_security" 'LimitRequestFieldSize 8190'
 assert_contains "$apache_security" 'LimitRequestLine 8190'
 
+# MPM sizing, compression, font MIME types and the PHP directory index are in the tuning drop-in.
+for needle in 'StartServers		{{STARTSERVERS}}' 'ServerLimit		{{SERVERLIMIT}}' \
+  'ThreadsPerChild		{{THREADSPERCHILD}}' 'MaxRequestWorkers	{{MAXREQUESTWORKERS}}' \
+  'AddOutputFilterByType DEFLATE image/svg+xml' 'AddOutputFilterByType DEFLATE application/x-font-woff2' \
+  'AddType application/x-font-woff2 .woff2' 'DirectoryIndex disabled' 'DirectoryIndex index.php'; do
+  assert_contains "$apache_tuning" "$needle"
+done
+
 # Only the modules that implement these policies are enabled: reqtimeout for
 # the request limits, headers for the security headers. expires must stay off
 # because mod_expires would fight the WordPress caching plugin.
-a2enmod_line=$(grep -E '^a2enmod ' lamp-ubuntu24.sh)
+a2enmod_line=$(grep -E '^a2enmod ' lamp-ubuntu.sh)
 assert_contains "$a2enmod_line" ' reqtimeout'
 assert_not_contains "$a2enmod_line" ' expires'
 assert_contains "$a2enmod_line" ' headers'
 
-if grep -nE 'Expires(Active|Default|ByType)' templates/apache2/apache2-security.conf.tpl templates/apache2/apache2-srv-www.conf.tpl; then
+if grep -nE 'Expires(Active|Default|ByType)' templates/apache2/security.conf.tpl templates/apache2/directory.conf.tpl; then
   fail "Apache Expires directives must not be present (caching is owned by the WordPress plugin)"
 fi
 

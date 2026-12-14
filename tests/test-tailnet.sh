@@ -21,7 +21,7 @@ cd "$(dirname "$0")/.."
 # Static contract checks first; they need no fixtures and catch regressions in
 # the security properties even if the behavioural sections are later skipped.
 module=$(<scripts/lib/tailnet.sh)
-script=$(<lamp-ubuntu24.sh)
+script=$(<lamp-ubuntu.sh)
 
 # Static checks
 assert_exit_code 0 bash -n scripts/lib/tailnet.sh
@@ -30,7 +30,7 @@ assert_exit_code 0 bash -n scripts/lib/tailnet.sh
 assert_contains "$module" "usermod -aG sudo \"\$TAILNET_USER\""
 assert_not_contains "$module" "usermod -aG sudo,www-data"
 assert_not_contains "$script" "usermod -aG sudo,www-data"
-if grep -nE 'usermod +-[a-zA-Z]*G[^|;]*www-data' scripts/lib/tailnet.sh lamp-ubuntu24.sh; then fail "user added to www-data"; fi
+if grep -nE 'usermod +-[a-zA-Z]*G[^|;]*www-data' scripts/lib/tailnet.sh lamp-ubuntu.sh; then fail "user added to www-data"; fi
 assert_contains "$module" "useradd -m -s /bin/bash -c 'Lyquix devs (tailnet only)' \"\$TAILNET_USER\""
 assert_contains "$module" "printf '%s:%s\\n' \"\$TAILNET_USER\" \"\$TAILNET_USER_PASSWORD\" | chpasswd"
 assert_contains "$module" '--auth-key="file:$keyfile"'
@@ -54,20 +54,21 @@ assert_contains "$module" 'ask_nonempty "Headscale login server: " TAILNET_LOGIN
 assert_contains "$module" 'ask_nonempty "Tailnet IPv4 CIDR: " TAILNET_CIDR4'
 assert_contains "$module" 'ask_nonempty "Tailnet IPv6 CIDR: " TAILNET_CIDR6'
 assert_contains "$module" 'ask_nonempty "Shared SSH username: " TAILNET_USER'
-assert_contains "$module" 'noble.noarmor.gpg'
+assert_contains "$module" 'TAILNET_UBUNTU_SUITE="${TAILNET_UBUNTU_SUITE:-noble}"'
+assert_contains "$module" 'ubuntu/${TAILNET_UBUNTU_SUITE}.noarmor.gpg'
 assert_contains "$module" 'signed-by=%s'
-assert_contains "$module" 'download_verified "$TAILNET_KEYRING_URL" "$TAILNET_KEYRING" "$TAILNET_KEYRING_SHA256"'
+assert_contains "$module" 'download_verified "$keyring_url" "$TAILNET_KEYRING" "$TAILNET_KEYRING_SHA256"'
 # Root must stay reachable through the provider console: locking it would make
 # a broken tailnet unrecoverable. The installer may prove the password exists
 # but must never lock/expire/delete it.
-if grep -nE 'passwd +-l +root|usermod +-L +root|chage .*root|passwd +-d +root' scripts/lib/tailnet.sh lamp-ubuntu24.sh; then fail "root must never be locked"; fi
+if grep -nE 'passwd +-l +root|usermod +-L +root|chage .*root|passwd +-d +root' scripts/lib/tailnet.sh lamp-ubuntu.sh; then fail "root must never be locked"; fi
 # No piping a remote installer into a shell; Tailscale comes from an APT repo
 # whose keyring is checksum-verified.
-if grep -nE 'tailscale.com/install.sh|curl[^|]*\| *(ba)?sh' scripts/lib/tailnet.sh lamp-ubuntu24.sh; then fail "unsigned tailscale installer"; fi
+if grep -nE 'tailscale.com/install.sh|curl[^|]*\| *(ba)?sh' scripts/lib/tailnet.sh lamp-ubuntu.sh; then fail "unsigned tailscale installer"; fi
 assert_contains "$script" 'install_asset "$asset" "$LIB_DIR/$(basename "$asset")" 0644'
 assert_contains "$script" '. /usr/local/lib/lyquix/tailnet.sh'
 assert_contains "$script" 'tailnet_setup'
-if grep -nE '^[[:space:]]*passwd +(-u +)?www-data' lamp-ubuntu24.sh; then fail "www-data password prompt/unlock"; fi
+if grep -nE '^[[:space:]]*passwd +(-u +)?www-data' lamp-ubuntu.sh; then fail "www-data password prompt/unlock"; fi
 assert_contains "$script" 'passwd -l www-data'
 
 # No key material in the repository. The git grep excludes this file because it
@@ -559,5 +560,15 @@ rc=0
 assert_contains "$(<"$work/restorefail.out")" "originals are kept in"
 kept=$(ls -d "$work"/lyquix.* 2>/dev/null | head -n 1)
 [[ -n "$kept" && -f "$kept/sshd_config" ]] || fail "backup not retained after failed restore"
+
+# Ubuntu 26.04's codename is resolute; the vendor key and its SHA-256 are identical to noble, only the apt suite
+# changes. Run the same flow with the profile value the 26.04 installer sets.
+TAILNET_UBUNTU_SUITE=resolute
+ROOT_STATUS=L FAKE_GROUPS="ops sudo" run_flow "$work/input2"
+[[ $flow_rc -eq 0 ]] || fail "resolute flow failed: $(<"$work/flow.out")"
+calls=$(<"$work/calls.log")
+assert_contains "$calls" "download_verified https://pkgs.tailscale.com/stable/ubuntu/resolute.noarmor.gpg 3e03dacf222698c60b8e2f990b809ca1b3e104de127767864284e6c228f1fb39"
+assert_eq "deb [signed-by=$work/etc/keyring.gpg] https://pkgs.tailscale.com/stable/ubuntu resolute main" "$(<"$work/etc/tailscale.list")" "resolute apt source line"
+TAILNET_UBUNTU_SUITE=noble
 
 echo "tailnet tests passed"

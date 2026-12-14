@@ -12,7 +12,7 @@
 #   lineage on disk, so stale or test certificates are left alone.
 #
 # SCHEDULE / INSTALLED PATH
-#   lamp-ubuntu24.sh installs this file as /usr/local/sbin/certbot-renew.sh
+#   lamp-ubuntu.sh installs this file as /usr/local/sbin/certbot-renew.sh
 #   (root:root, mode 0750) and schedules it twice daily in the managed root
 #   crontab:
 #       0 6,18 * * * /usr/local/sbin/certbot-renew.sh
@@ -68,7 +68,7 @@
 #     other names do not go dark when the certificate expires.
 #
 # RELATED FILES
-#   lamp-ubuntu24.sh (install, cron entry, logrotate), daily-backup.sh (same
+#   lamp-ubuntu.sh (install, cron entry, logrotate), daily-backup.sh (same
 #   production-vhost log-discovery convention), /etc/logrotate.d/certbot-renew,
 #   README.md (SSL section).
 
@@ -76,7 +76,7 @@
 # structured cert=/status= logger below stays local because its format is the
 # contract consumed by the monitoring plugin.
 LIB_DIR=/usr/local/lib/lyquix
-[[ -r "$LIB_DIR/common.sh" ]] || { echo "Missing $LIB_DIR/common.sh, run lamp-ubuntu24.sh first" >&2; exit 1; }
+[[ -r "$LIB_DIR/common.sh" ]] || { echo "Missing $LIB_DIR/common.sh, run lamp-ubuntu.sh first" >&2; exit 1; }
 . "$LIB_DIR/common.sh"
 
 # =============================================================================

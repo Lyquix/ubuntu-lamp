@@ -82,14 +82,14 @@ done
 # The installer renders the WordPress files, WP-CLI bootstrap, WP-Cron setup and debug logrotate only when
 # CONFIGURE_WORDPRESS is 1, and picks the non-WordPress .htaccess otherwise. The checks look at the guarded code
 # so a stage added outside the guard is noticed; the end-to-end behaviour is in test-lamp-flow.sh.
-installer=$(<lamp-ubuntu24.sh)
+installer=$(<lamp-ubuntu.sh)
 assert_contains "$installer" 'htaccess.nonwordpress.tpl'
 for marker in 'wp-secrets.php.tpl' 'wp-config.php.tpl' 'Configure WP-CLI bootstrap' 'lyquix-wp-cron' 'logrotate.d/wordpress'; do
-  line=$(grep -n -- "$marker" lamp-ubuntu24.sh | grep -v '^[0-9]*:[[:space:]]*#' | head -1 | cut -d: -f1)
+  line=$(grep -n -- "$marker" lamp-ubuntu.sh | grep -v '^[0-9]*:[[:space:]]*#' | head -1 | cut -d: -f1)
   [[ -n "$line" ]] || fail "installer no longer mentions $marker"
-  guard=$(head -n "$line" lamp-ubuntu24.sh | grep -n '^if (( CONFIGURE_WORDPRESS )); then' | tail -1 | cut -d: -f1)
+  guard=$(head -n "$line" lamp-ubuntu.sh | grep -n '^if (( CONFIGURE_WORDPRESS )); then' | tail -1 | cut -d: -f1)
   [[ -n "$guard" ]] || fail "$marker is not inside a CONFIGURE_WORDPRESS guard"
-  closed=$(sed -n "$((guard + 1)),$((line - 1))p" lamp-ubuntu24.sh | grep -c '^fi$' || true)
+  closed=$(sed -n "$((guard + 1)),$((line - 1))p" lamp-ubuntu.sh | grep -c '^fi$' || true)
   assert_eq 0 "$closed" "$marker stays inside its CONFIGURE_WORDPRESS guard"
 done
 
