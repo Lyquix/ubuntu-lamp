@@ -1,0 +1,15 @@
+# Managed by lamp-ubuntu24.sh (IPv6). SSH only from the tailnet.
+*filter
+:INPUT DROP [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT ACCEPT [0:0]
+-A INPUT -i lo -j ACCEPT
+-A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A INPUT -s 2001:db8::/48 -p tcp --dport 22 -i tailscale0 -j ACCEPT
+-A INPUT -p tcp --dport 80 -j ACCEPT
+-A INPUT -p tcp --dport 443 -j ACCEPT
+-A INPUT -p ipv6-icmp -j ACCEPT
+-A INPUT -s fe80::/10 -p udp --sport 547 --dport 546 -j ACCEPT
+-A INPUT -p udp --dport 41641 -j ACCEPT
+-A INPUT -j DROP
+COMMIT

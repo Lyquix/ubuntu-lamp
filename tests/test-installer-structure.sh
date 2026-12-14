@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# Static structure checks for lamp-ubuntu24.sh: the visible stage banners, the stage each
+# feature prompt belongs to, the Apache package install location, and the absence of
+# environment-variable overrides in production code.
+set -Eeuo pipefail
+cd "$(dirname "$0")/.."
+. tests/lib.sh
+
+script=$(<lamp-ubuntu24.sh)
+common=$(<scripts/lib/common.sh)
+
+starts=(
+  'STAGE 1 - BOOTSTRAP AND SHARED ASSETS'
+  'STAGE 2 - ENCRYPTION KEY'
+  'STAGE 3 - BASE SYSTEM'
+  'STAGE 4 - UTILITIES AND UNATTENDED UPGRADES'
+  'STAGE 5 - WEB TIER - APACHE AND PHP'
+  'STAGE 6 - CERTBOT'
+  'STAGE 7 - MYSQL SERVER'
+  'STAGE 8 - MYSQL CLIENT AND DATABASES'
+  'STAGE 9 - WORDPRESS AND DEPLOY'
+  'STAGE 10 - SECURITY'
+  'STAGE 11 - BACKUPS'
+  'STAGE 12 - ROOT CRONTAB'
+  'STAGE 13 - WARNINGS AND FINAL STATUS'
+)
+
+line_of() { grep -nF -- "$1" lamp-ubuntu24.sh | head -1 | cut -d: -f1 || true; }
+
+prev=0
+for stage in "${starts[@]}"; do
+  start=$(line_of "#   $stage")
+  [[ -n "$start" ]] || fail "missing stage start banner: $stage"
+  [[ $(grep -cF -- "#   $stage" lamp-ubuntu24.sh) -eq 1 ]] || fail "duplicate stage start banner: $stage"
+  (( start > prev )) || fail "stage start is out of order: $stage"
+  prev=$start
+done
+assert_not_contains "$script" 'END STAGE'
+
+# The stage numbers in the banners must match the single-column top comment.
+for n in $(seq 1 13); do
+  grep -qE "^# +$n\\. " <<<"$script" || fail "top stage list is missing stage $n"
+done
+
+# Apache packages belong to the web-tier stage, not Utilities.
+apache=$(line_of 'PCKGS=("apache2" "apachetop" "libapache2-mod-security2")')
+web_start=$(line_of '#   STAGE 5 - WEB TIER - APACHE AND PHP')
+web_next=$(line_of '#   STAGE 6 - CERTBOT')
+util_start=$(line_of '#   STAGE 4 - UTILITIES AND UNATTENDED UPGRADES')
+util_next=$(line_of '#   STAGE 5 - WEB TIER - APACHE AND PHP')
+[[ -n "$apache" ]] || fail "Apache package list is missing"
+(( apache > web_start && apache < web_next )) || fail "Apache packages are not inside the web-tier stage"
+(( apache < util_start || apache > util_next )) || fail "Apache packages are still inside the utilities stage"
+
+# Each feature prompt sits in its own stage.
+mysql_prompt=$(line_of 'ask_yes_no "Install MySQL server on this host?"')
+mysql_start=$(line_of '#   STAGE 7 - MYSQL SERVER')
+mysql_next=$(line_of '#   STAGE 8 - MYSQL CLIENT AND DATABASES')
+(( mysql_prompt > mysql_start && mysql_prompt < mysql_next )) || fail "MySQL prompt is outside the MySQL server stage"
+
+wp_prompt=$(line_of 'ask_yes_no "Configure WordPress files and WP-Cron?"')
+wp_start=$(line_of '#   STAGE 9 - WORDPRESS AND DEPLOY')
+wp_next=$(line_of '#   STAGE 10 - SECURITY')
+(( wp_prompt > wp_start && wp_prompt < wp_next )) || fail "WordPress prompt is outside the WordPress stage"
+
+tailnet_prompt=$(line_of 'ask_yes_no "Use the Headscale tailnet for SSH?"')
+sec_start=$(line_of '#   STAGE 10 - SECURITY')
+sec_next=$(line_of '#   STAGE 11 - BACKUPS')
+(( tailnet_prompt > sec_start && tailnet_prompt < sec_next )) || fail "tailnet prompt is outside the security stage"
+
+# No environment-variable overrides in production code.
+for f in lamp-ubuntu24.sh scripts/lib/common.sh scripts/lib/firewall.sh scripts/lib/tailnet.sh \
+  scripts/sbin/*.sh; do
+  if grep -nE 'LYQUIX_[A-Z]' "$f"; then fail "environment-variable override remains in $f"; fi
+done
+
+# MySQL mode and host come from /root/.my.cnf, not a separate state file.
+assert_not_contains "$script" 'mysql.env'
+assert_not_contains "$common" 'mysql.env'
+assert_contains "$common" 'mysql_cnf_host'
+assert_contains "$common" 'mysql_cnf_port'
+assert_contains "$(<scripts/sbin/site-setup.sh)" 'mysql_cnf_host'
+assert_contains "$(<scripts/sbin/secrets-update.sh)" 'mysql_cnf_host'
+assert_not_contains "$script" 'write_mysql_env'
+assert_not_contains "$common" 'write_mysql_env'
+assert_not_contains "$common" 'load_mysql_env'
+
+# The MySQL mode switch is a hard stop with no environment escape hatch.
+assert_not_contains "$script" 'cannot switch MySQL mode'
+assert_not_contains "$script" 'ALLOW_MYSQL_MODE_SWITCH'
+assert_not_contains "$script" 'FORCE_ARG'
+assert_not_contains "$script" 'ROTATE_KEYS'
+assert_not_contains "$script" 'resolve_enc_material'
+assert_contains "$script" 'ENC_KEY=$(rand_hex 32)'
+assert_contains "$script" 'ENC_IV=$(rand_hex 16)'
+
+# The WordPress choice is still reported to the maintenance scripts, but through a file, not the environment.
+assert_contains "$script" 'write_features_env'
+assert_contains "$common" '/etc/lyquix/features.env'
+
+echo "PASS: installer structure"

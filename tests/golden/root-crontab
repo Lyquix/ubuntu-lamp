@@ -1,0 +1,38 @@
+# =============================================================================
+# Root crontab jobs for the Lyquix LAMP server
+# =============================================================================
+# Rendered by lamp-ubuntu24.sh into a root-only temporary file, then installed
+# as one marked block by crontab_install_block. The installer replaces the
+# block on every run, so edit this template rather than the root crontab.
+#
+# PATH is explicit because cron starts jobs with a minimal environment and the
+# maintenance commands live in /usr/local/sbin. Each job uses an absolute path
+# where possible so a future PATH change cannot select a different binary.
+#
+# The *_JOB placeholders are complete cron entries (heading comment plus
+# job) chosen by the installer from the selected features: WP-Cron only with
+# WordPress, MySQL restart only with a local MySQL server.
+# =============================================================================
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# Every minute - trigger WordPress cron for sites that set DISABLE_WP_CRON
+* * * * * /usr/local/sbin/wp-cron.sh
+
+# Daily 00:30 - database and web backup
+30 0 * * * /usr/local/sbin/daily-backup.sh
+
+# Daily 05:00 - update the Apache bad-bot rules
+0 5 * * * /usr/local/sbin/apache-bad-bot-blocker.sh
+
+# Twice daily 06:00 and 18:00 - check and renew TLS certificates
+0 6,18 * * * /usr/local/sbin/certbot-renew.sh
+
+# Sundays 03:00 - restart Apache (and MySQL when it runs on this server)
+0 3 * * 0 service apache2 restart
+0 3 * * 0 service mysql restart
+
+# Sundays 03:15 - update and upgrade the OS
+15 3 * * 0 apt-get update && apt-get -y upgrade
+
+# First day of the month 03:30 - restart the server
+30 3 1 * * /sbin/shutdown -r now

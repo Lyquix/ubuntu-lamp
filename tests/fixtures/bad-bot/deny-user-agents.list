@@ -1,0 +1,9 @@
+# local deny entries: literal text, escaped by the generator
+Bad Local.Bot
+Claude-Web
+"quoted"
+back\slash
+$(touch /tmp/pwned)
+ExampleGoodBot
+goodcrawler
+Example/Bad/
