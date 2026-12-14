@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Version: 6.0.0
 # End to end: wp-cron.sh against a real Apache serving a production site with
 # the real production .htaccess (assembled like deploy-config.php does). The
 # bare ServerName is redirected to www.<domain>, so wp-cron.sh must request the

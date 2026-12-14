@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Version: 6.0.0
 # Proves package handling: the install list pulls only what the stack needs and none of the legacy packages, the
 # ModSecurity block writes a complete config with CRS includes in the right order and rolls back if Apache rejects
 # it, and staging/development can drop to DetectionOnly without changing the global engine.

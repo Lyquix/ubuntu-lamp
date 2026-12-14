@@ -1,4 +1,5 @@
 <?php
+// Version: 6.0.0
 /**
  * wp-cli-bootstrap.php - put the WP-CLI encryption material into the environment.
  *

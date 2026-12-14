@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Version: 6.0.0
 # ImageMagick policy suite: proves the installer replaces the open distribution policy with a managed allowlist
 # for the raster formats WordPress uses, and that a real ImageMagick accepts those formats while refusing PDF,
 # PostScript and SVG. The policy is security-sensitive: the default policy permits delegates such as Ghostscript

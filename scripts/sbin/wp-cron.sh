@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Version: 6.0.0
 # --- File header -------------------------------------------------------------
 # wp-cron.sh - run WordPress cron for every enabled site that sets
 # DISABLE_WP_CRON.

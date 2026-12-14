@@ -1,4 +1,5 @@
 #!/bin/bash
+# Version: 6.0.0
 #
 # file-permissions.sh - normalise site ownership and permissions after deploys or uploads.
 #

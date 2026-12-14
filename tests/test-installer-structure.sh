@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Version: 6.0.0
 # Static structure checks for lamp-ubuntu.sh: the visible stage banners, the stage each
 # feature prompt belongs to, the Apache package install location, and the absence of
 # environment-variable overrides in production code.

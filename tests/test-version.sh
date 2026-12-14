@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Version consistency suite: every tracked file must carry the current version marker from VERSION, and
+# CHANGELOG.md must document the current version. This is the guard for the release rule that every file is
+# updated on every version bump, including files whose content did not otherwise change.
+#
+# Needs: bash, git and a repository checkout. The VERSION file holds the bare MAJOR.MINOR.PATCH value; every
+# other tracked file contains "Version: MAJOR.MINOR.PATCH" in its native comment syntax.
+# Version: 6.0.0
+set -Eeuo pipefail
+cd "$(dirname "$0")/.."
+. tests/lib.sh
+
+version=$(<VERSION)
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "VERSION is not MAJOR.MINOR.PATCH: $version"
+assert_contains "$(<CHANGELOG.md)" "## $version " "CHANGELOG has a section for $version"
+
+missing=()
+stale=()
+while IFS= read -r file; do
+  [[ "$file" == VERSION ]] && continue
+  if ! grep -qF "Version: $version" "$file"; then
+    missing+=("$file")
+  fi
+  # Any other concrete marker is stale and would make future updates ambiguous. Historical changelog headings
+  # use "## x.y.z", not "Version: x.y.z", so they are not matched.
+  while IFS= read -r line; do
+    [[ "$line" == *"Version: $version"* ]] && continue
+    [[ "$line" =~ Version:\ [0-9]+\.[0-9]+\.[0-9]+ ]] && stale+=("$file: $line")
+  done < <(grep -nE 'Version: [0-9]+\.[0-9]+\.[0-9]+' "$file" || true)
+done < <(git ls-files)
+
+if (( ${#missing[@]} )); then
+  printf 'missing version marker (%s):\n' "$version" >&2
+  printf '  %s\n' "${missing[@]}" >&2
+  fail "files without Version: $version"
+fi
+if (( ${#stale[@]} )); then
+  printf 'stale version markers (expected %s):\n' "$version" >&2
+  printf '  %s\n' "${stale[@]}" >&2
+  fail "stale version markers"
+fi
+echo "PASS: version markers ($version)"

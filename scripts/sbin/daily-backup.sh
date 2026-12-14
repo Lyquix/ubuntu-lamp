@@ -1,4 +1,5 @@
 #!/bin/bash
+# Version: 6.0.0
 
 # =============================================================================
 # daily-backup.sh - nightly database + web backup for Lyquix LAMP servers

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Version: 6.0.0
 # Tests set_php_ini (the ini editor in scripts/lib/common.sh) and the PHP hardening directives that
 # lamp-ubuntu.sh applies through it.
 #

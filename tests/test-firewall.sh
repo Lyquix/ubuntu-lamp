@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Version: 6.0.0
 # Firewall suite: proves firewall.sh renders complete IPv4/IPv6 rule sets
 # (default DROP, SSH only from the tailnet on tailscale0, public 80/443,
 # DHCPv6 reply allowed before the final DROP), rejects invalid CIDRs without

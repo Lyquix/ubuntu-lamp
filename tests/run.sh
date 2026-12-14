@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Version: 6.0.0
 # Test entry point: runs every tests/test-*.sh in its own bash process and reports the aggregate status.
 #
 # What this proves: the repository still satisfies every guarantee asserted by the individual suites. Running

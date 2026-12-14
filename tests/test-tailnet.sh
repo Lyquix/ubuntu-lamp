@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Version: 6.0.0
 # Tailnet suite: proves tailnet.sh creates one shared sudo user (never adds it
 # to www-data), writes authorized_keys restricted by source CIDR and disabled
 # forwarding, hardens sshd through numbered drop-ins, verifies the *effective*

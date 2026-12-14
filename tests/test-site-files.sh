@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Version: 6.0.0
 # Shared site-file helpers in scripts/lib/common.sh: install_site_files, restore_site_file_ownership, secure_site_logs,
 # write_site_auth, url_encode, the managed root crontab block; and file-permissions.sh, which must leave the
 # generated files root-owned.

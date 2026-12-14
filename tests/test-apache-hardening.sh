@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Version: 6.0.0
 # Apache hardening policy suite: static checks that the installer writes the
 # intended TLS policy (TLS 1.2/1.3 only, an explicit modern cipher list, no
 # server cipher preference, session tickets off), request limits that blunt

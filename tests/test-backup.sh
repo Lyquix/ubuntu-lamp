@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Version: 6.0.0
 # Daily backup suite: proves daily-backup.sh produces a private (0700 dir, 0600
 # files) backup set, treats /etc/daily-backup.env as untrusted data rather than
 # shell code, supports include/exclude scope filters for databases, sites and

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Version: 6.0.0
 # Bad-bot blocker suite: proves apache-bad-bot-blocker.sh seeds safe lists,
 # downloads the upstream lists from the latest master URLs, generates
 # allow-before-deny Apache rules, stages and validates a candidate without

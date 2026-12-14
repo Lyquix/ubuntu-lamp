@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Version: 6.0.0
 # Proves the installer is standalone-only: lamp-ubuntu.sh always stages assets from the master archive,
 # installs them root-owned outside /srv/www, and aborts cleanly when the bundle cannot be downloaded, is not an
 # archive, or lacks an asset directory.

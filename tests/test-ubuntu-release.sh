@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Version: 6.0.0
 # Ubuntu release gate: proves the installer accepts only 24.04 and 26.04, rejects other releases before the welcome
 # prompt or asset download, and keeps the release differences in one profile block. The full 24.04 and 26.04 paths
 # are exercised by test-lamp-flow.sh and test-lamp-flow-26.sh.

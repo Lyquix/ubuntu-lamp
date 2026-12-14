@@ -1,4 +1,5 @@
 #!/bin/bash
+# Version: 6.0.0
 #
 # site-setup.sh - add a production, staging and development site to an existing LAMP server.
 #

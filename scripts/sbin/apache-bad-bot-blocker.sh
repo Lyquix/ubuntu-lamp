@@ -1,4 +1,5 @@
 #!/bin/bash
+# Version: 6.0.0
 
 # --- File header -------------------------------------------------------------
 # apache-bad-bot-blocker.sh - build and install the Apache bad-bot access rules.

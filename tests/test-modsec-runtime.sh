@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Version: 6.0.0
 # ModSecurity runtime suite: runs the installer's ModSecurity and per-vhost
 # steps against a real Apache + mod_security2 and proves the rollout policy:
 # during the observation window production blocks while staging/development use

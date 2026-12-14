@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Version: 6.0.0
 # Proves MySQL is provisioned without interactive tools or a password on a command line: sizing derives buffer
 # pool, log and connection values from RAM and PHP-FPM capacity (with floors/ceilings), my.cnf is rendered 0640 and
 # validated before it replaces the live config, /root/.my.cnf is written atomically 0600, identifiers and passwords

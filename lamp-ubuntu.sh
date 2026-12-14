@@ -1,4 +1,5 @@
 #!/bin/bash
+# Version: 6.0.0
 #
 # Ubuntu 24.04 / 26.04 LAMP installer (Lyquix)
 # https://github.com/Lyquix/ubuntu-lamp

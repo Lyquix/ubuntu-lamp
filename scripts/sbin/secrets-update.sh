@@ -1,4 +1,5 @@
 #!/bin/bash
+# Version: 6.0.0
 #
 # secrets-update.sh - rotate database passwords and regenerate the site configuration bundle.
 #

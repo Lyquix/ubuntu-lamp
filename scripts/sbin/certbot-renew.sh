@@ -1,4 +1,5 @@
 #!/bin/bash
+# Version: 6.0.0
 #
 # =============================================================================
 # certbot-renew.sh - Apache SSL certificate renewal for Lyquix LAMP servers

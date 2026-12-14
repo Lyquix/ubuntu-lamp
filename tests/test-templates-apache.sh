@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Version: 6.0.0
 # Tests the Apache and MySQL templates, first as rendered text and then by running a real Apache instance.
 #
 # What this proves: every template renders completely and keeps its required directives; production redirects

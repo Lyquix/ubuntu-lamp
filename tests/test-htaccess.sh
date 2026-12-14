@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Version: 6.0.0
 # Text-level tests for the .htaccess templates and for the installers that place them.
 #
 # What this proves: the base .htaccess still blocks access to sensitive files, PHP execution in writable

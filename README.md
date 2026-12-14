@@ -2,7 +2,7 @@
 
 Bash scripts to automatically setup LAMP server following best practices.
 
-Current version: `lamp-ubuntu.sh`
+Version: 6.0.0
 
 ## Prerequisites
 

@@ -1,3 +1,4 @@
+# Version: 6.0.0
 # Managed by lamp-ubuntu.sh (IPv6). SSH only from the tailnet.
 *filter
 :INPUT DROP [0:0]

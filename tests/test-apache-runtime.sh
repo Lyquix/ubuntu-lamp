@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Version: 6.0.0
 # Apache runtime hardening suite: renders the installer's own conf-enabled drop-ins,
 # loads them in a real Apache,
 # and proves the policy at runtime: TLS 1.2/1.3 negotiate, a disallowed TLS 1.2

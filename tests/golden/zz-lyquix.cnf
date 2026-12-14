@@ -1,3 +1,4 @@
+# Version: 6.0.0
 # === Optimized my.cnf configuration for MySQL (Ubuntu) ===
 #
 # Based on the my.cnf by Fotis Evangelou, developer of Engintron (engintron.com)

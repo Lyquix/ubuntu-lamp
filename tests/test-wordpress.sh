@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Version: 6.0.0
 # Tests the WordPress configuration templates: wp-secrets.php (the per-environment secret store) and
 # wp-config.php (the constants WordPress loads).
 #

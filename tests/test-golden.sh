@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Version: 6.0.0
 # Golden files: every template rendered with fixed inputs, and the firewall rule sets, must match tests/golden/
 # byte for byte. After an intended change, regenerate with LYQUIX_UPDATE_GOLDEN=1 bash tests/test-golden.sh and
 # review the diff.

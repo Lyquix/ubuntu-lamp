@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Version: 6.0.0
 # Tests the generated PHP configuration files: wp-secrets.php, wp-config.php and deploy-config.php.
 #
 # What this proves: the templates survive adversarial values (apostrophes, backslashes, shell and Perl

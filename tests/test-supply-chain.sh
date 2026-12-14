@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Version: 6.0.0
 # Supply-chain suite: proves the installer pins the OWASP CRS and the WordPress
 # rule-exclusions plugin to an exact version and SHA-256, allows only the two
 # trusted mutable "master" downloads (deploy.php and the ubuntu-lamp asset

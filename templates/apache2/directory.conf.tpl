@@ -1,3 +1,4 @@
+# Version: 6.0.0
 <Directory {{SRV_WWW_DIR}}>
 	# Managed by lamp-ubuntu.sh. Options disable directory indexes and
 	# server-side includes while allowing .htaccess. The bad-bot include is

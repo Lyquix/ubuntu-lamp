@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Version: 6.0.0
 # Shared assertion helpers and skip policy for the test suites. This file tests nothing on its own; it defines
 # how the other suites decide pass/fail and how they report a prerequisite they cannot satisfy.
 #

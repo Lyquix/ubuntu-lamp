@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Version: 6.0.0
 # Unit tests for scripts/lib/common.sh, the helper library every installer and updater sources.
 #
 # What this proves: the validation helpers reject injection-shaped values while accepting real ones; logging

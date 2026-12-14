@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Version: 6.0.0
 # wp-cron detector suite: proves wp-cron-detect.php prints 1 only for an active
 # define('DISABLE_WP_CRON', true|TRUE|1) in wp-config.php, ignores comments,
 # strings, heredocs, inline HTML and method/static calls, models PHP's

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Version: 6.0.0
 # Proves the installer renders its secret-bearing files from templates with safe modes, never logs a secret or
 # exposes it to the web user, generates a fresh encryption key for a fresh install, recognises existing hosts
 # entries, and installs the site bundle atomically.

@@ -1,3 +1,4 @@
+# Version: 6.0.0
 # local deny entries: literal text, escaped by the generator
 Bad Local.Bot
 Claude-Web

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Version: 6.0.0
 # Static syntax gate for every shell and PHP file tracked by git.
 #
 # What this proves: no tracked shell script has a parse error (bash -n), no tracked shell script has a

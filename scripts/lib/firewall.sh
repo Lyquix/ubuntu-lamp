@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
+# Version: 6.0.0
 # Firewall module: complete iptables/ip6tables rule sets, tested then applied atomically and persisted.
 # Sourced by lamp-ubuntu.sh after scripts/lib/common.sh and scripts/lib/tailnet.sh; entry point is firewall_setup.
 # FIREWALL_MODE=tailnet (default): SSH (22) is reachable only from the tailnet CIDR arriving on tailscale0.
@@ -77,6 +78,7 @@ firewall_render_rules() {
   if [[ "$family" == 4 ]]; then icmp="icmp"; else icmp="ipv6-icmp"; fi
   tmp=$(umask 077; mktemp "$file.XXXXXX") || return 1
   {
+    printf '# Version: 6.0.0\n'
     if [[ "$FIREWALL_MODE" == public ]]; then
       printf '# Managed by lamp-ubuntu.sh (IPv%s). SSH open to the public.\n' "$family"
     else

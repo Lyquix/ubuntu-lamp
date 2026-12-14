@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- Version: 6.0.0 -->
 <!DOCTYPE policymap [
   <!ELEMENT policymap (policy)*>
   <!ATTLIST policymap xmlns CDATA #FIXED "">

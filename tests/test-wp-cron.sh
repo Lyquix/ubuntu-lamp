@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Version: 6.0.0
 # wp-cron suite: proves wp-cron.sh parses Apache vhosts, runs only sites whose
 # wp-config.php actively defines DISABLE_WP_CRON=true (via the tokenizer-based
 # detector), picks the canonical host/scheme/port, pins the connection to

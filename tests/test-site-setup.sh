@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Version: 6.0.0
 # Proves site-setup.sh can add another site to a running server without weakening it: domains are normalised and
 # checked for duplicates, the encryption key is reused or entered but never invented when files are skipped,
 # generated files come from templates and are installed root-owned, and the database password never reaches argv.

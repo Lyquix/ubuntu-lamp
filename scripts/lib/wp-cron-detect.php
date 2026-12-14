@@ -1,4 +1,5 @@
 <?php
+// Version: 6.0.0
 /**
  * wp-cron-detect.php - statically decide whether a wp-config.php disables
  * WordPress's page-load cron.

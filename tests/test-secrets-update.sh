@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Version: 6.0.0
 # Proves secrets-update.sh rotates every environment's database password and regenerates the site bundle (reusing
 # the existing encryption key) without exposing a secret or corrupting a site: old credentials are read first, a
 # complete bundle is generated and validated, and only then are MySQL and the live files changed. If installing a

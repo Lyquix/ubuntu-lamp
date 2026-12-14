@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
+# Version: 6.0.0
 
 # =============================================================================
 # common.sh - shared shell library for the Lyquix Ubuntu LAMP tooling.

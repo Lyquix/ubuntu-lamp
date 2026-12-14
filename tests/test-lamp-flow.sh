@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Version: 6.0.0
 # Whole-script run of lamp-ubuntu.sh in a sandbox: every absolute system path is moved under a fake root and the
 # system commands are stubs that behave like a fresh Ubuntu 24.04 or 26.04 (no root crontab, MySQL root on socket
 # auth that gets a password, a conf that does not exist, a git clone without an authorized deploy key...). The ERR

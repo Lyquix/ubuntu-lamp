@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
+# Version: 6.0.0
 # Tailnet module: Tailscale install/join (Headscale), shared SSH user, authorized keys, sshd hardening.
 # Sourced by lamp-ubuntu.sh after scripts/lib/common.sh; entry point is tailnet_setup.
 # Secrets (pre-auth key, passwords) are never logged, never put in argv, and never written to the repo.
