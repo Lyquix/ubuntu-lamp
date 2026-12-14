@@ -32,7 +32,7 @@
 #
 # WHAT IT WRITES
 #   System packages and services; /etc/apache2 (with .orig backups), /etc/php, /etc/mysql, /etc/modsecurity,
-#   /etc/logrotate.d, /etc/fail2ban and /etc/cron.d; /etc/lyquix/features.env (the non-secret WordPress choice read
+#   /etc/ImageMagick-6, /etc/logrotate.d, /etc/fail2ban and /etc/cron.d; /etc/lyquix/features.env (the non-secret WordPress choice read
 #   by site-setup.sh and secrets-update.sh); site trees under /srv/www; a managed block in root's crontab;
 #   and a root-only setup directory (0700) holding the run log (0600), generated WordPress/deploy files (0600) and
 #   credentials.txt. Encryption material is never written to the log; the Apache secrets include and the WP-CLI
@@ -1396,8 +1396,30 @@ fi
 #   STAGE 10 - SECURITY
 #
 
-# ModSecurity with the OWASP Core Rule Set first, then the bad-bot blocker, then tailnet/SSH, and the firewall and
-# fail2ban last because both need the tailnet address ranges.
+# ImageMagick's coder/delegate policy first, then ModSecurity with the OWASP Core Rule Set, the bad-bot blocker,
+# tailnet/SSH, and the firewall and fail2ban last because both need the tailnet address ranges.
+
+# WordPress uses Imagick for raster work: thumbnails, crops, rotation and format conversion. It does not need the
+# PDF, PostScript or SVG coders, and those coders reach Ghostscript and other delegates that parse untrusted
+# content outside PHP. The distribution policy leaves them enabled, so install a managed allowlist for the raster
+# formats WordPress accepts. The stock file is kept once as .orig; the policy is rendered from a template so the
+# reviewed rules live in one place.
+printf $DIVIDER
+echo "Restricting ImageMagick to the web raster formats..."
+IM_POLICY=/etc/ImageMagick-6/policy.xml
+[[ -f "$IM_POLICY" ]] || die "ImageMagick policy not found: $IM_POLICY"
+if [ ! -f "$IM_POLICY.orig" ]; then
+	echo "Backing up the original ImageMagick policy to $IM_POLICY.orig"
+	cp -a "$IM_POLICY" "$IM_POLICY.orig"
+fi
+render_template "$TEMPLATE_DIR/imagemagick/policy-6.xml.tpl" "$IM_POLICY" 0644
+chown root:root "$IM_POLICY"
+
+# PHP-FPM workers load the ImageMagick policy at startup. A graceful reload replaces the workers without dropping
+# requests; CLI processes read the policy on their next start. Apache does not load Imagick in this stack.
+service php${PHP_VERSION}-fpm reload
+
+# ModSecurity with the OWASP Core Rule Set.
 # Get OWASP rules for ModSecurity. The release is pinned by version and SHA-256, and download_verified checks the
 # archive before it is extracted, so a compromised upstream or a truncated download aborts the run. Rules are
 # staged in a hidden directory beside the live tree (same filesystem) and swapped in with mv, which is atomic.

@@ -25,6 +25,7 @@ trap 'rm -rf "$out"' EXIT
 # sizing on every run, so a difference can only come from the template or the rendering code. Modes are 0600
 # in the temp directory because some outputs contain secret-shaped values; only the content is compared.
 render_template templates/apache2/apache2-security.conf.tpl "$out/apache2-security.conf" 0600
+render_template templates/imagemagick/policy-6.xml.tpl "$out/policy-6.xml" 0600
 render_template templates/apache2/apache2-srv-www.conf.tpl "$out/apache2-srv-www.conf" 0600 \
   SRV_WWW_DIR=/srv/www/ BAD_BOT_INCLUDE=/etc/apache2/custom.d/apache-bad-bot-blocker.conf
 render_template templates/cron/root-crontab.tpl "$out/root-crontab" 0600 \
@@ -82,7 +83,7 @@ FIREWALL_TAILSCALE_UDP=1 firewall_render_rules "$out/rules.v4.udp" 4 192.0.2.0/2
 FIREWALL_TAILSCALE_UDP=1 firewall_render_rules "$out/rules.v6.udp" 6 2001:db8::/48
 
 # The coverage list is also the update list. Keep the placeholder names in sync with the render calls above.
-names=(apache2-security.conf apache2-srv-www.conf root-crontab
+names=(apache2-security.conf apache2-srv-www.conf policy-6.xml root-crontab
   htaccess.base htaccess.nonwordpress htaccess.404 htaccess.redirects htaccess.production htaccess.staging htaccess.development
   wp-config.php wp-secrets.php deploy-config.php lyquix.conf my.cnf rules.v4 rules.v6 rules.v4.udp rules.v6.udp)
 # Update mode is for maintainers after an intended change: copy the fresh renders over the goldens, force 644 so

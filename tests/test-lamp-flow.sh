@@ -50,7 +50,8 @@ in_order() { # in_order DESCRIPTION PATTERN... : the first match of each pattern
   done
 }
 in_order "base system" '#   STAGE 3 - BASE SYSTEM' 'passwd -l www-data' '#   STAGE 4 - UTILITIES AND UNATTENDED UPGRADES'
-in_order "security" '#   STAGE 10 - SECURITY' 'echo "Configuring ModSecurity..."' 'apache-bad-bot-blocker.sh; then' \
+in_order "security" '#   STAGE 10 - SECURITY' 'echo "Restricting ImageMagick to the web raster formats..."' \
+  'echo "Configuring ModSecurity..."' 'apache-bad-bot-blocker.sh; then' \
   'Backing up original SSH configuration file' $'\ttailnet_setup' 'firewall_setup ||' 'echo "Setting up fail2ban jails rules..."' '#   STAGE 11 - BACKUPS'
 in_order "backups and crontab" '#   STAGE 11 - BACKUPS' '/etc/logrotate.d/daily-backup' '#   STAGE 12 - ROOT CRONTAB' \
   'crontab_install_block "$CRON_BLOCK"' '#   STAGE 13 - WARNINGS AND FINAL STATUS'
@@ -122,8 +123,8 @@ tar -czf "$W/dl/v1.2.0.tar.gz" -C "$W/dl/src" wordpress-rule-exclusions-plugin-1
 # would cover the wrong code path. The contents are minimal, but include every directive the installer greps for.
 mkdir -p "$R/etc/ssh" "$R/etc/apache2/mods-available" "$R/etc/apache2/conf-available" "$R/etc/apache2/sites-available" \
   "$R/etc/logrotate.d" "$R/etc/php/8.3/fpm/pool.d" "$R/etc/php/8.3/mods-available" "$R/etc/mysql/mysql.conf.d" \
-  "$R/etc/mysql/conf.d" "$R/etc/modsecurity" "$R/etc/fail2ban" "$R/etc/cron.d" "$R/usr/bin" "$R/usr/sbin" "$R/root" \
-  "$R/var/lib/mysql" "$R/var/www" "$R/usr/local/sbin"
+  "$R/etc/mysql/conf.d" "$R/etc/modsecurity" "$R/etc/fail2ban" "$R/etc/cron.d" "$R/etc/ImageMagick-6" \
+  "$R/usr/bin" "$R/usr/sbin" "$R/root" "$R/var/lib/mysql" "$R/var/www" "$R/usr/local/sbin"
 printf 'vm.swappiness = 60\n' >"$R/etc/sysctl.conf"
 printf '127.0.0.1 localhost\n' >"$R/etc/hosts"
 printf '#X11Forwarding yes\n#AllowAgentForwarding yes\n' >"$R/etc/ssh/sshd_config"
@@ -139,6 +140,7 @@ printf 'pm.max_children = 5\npm.start_servers = 2\npm.min_spare_servers = 1\npm.
 printf 'extension=opcache.so\n' >"$R/etc/php/8.3/mods-available/opcache.ini"
 printf '[mysqld]\nuser = mysql\n' >"$R/etc/mysql/mysql.conf.d/mysqld.cnf"
 printf 'SecRuleEngine DetectionOnly\n' >"$R/etc/modsecurity/modsecurity.conf-recommended"
+printf '<policymap>\n  <policy domain="delegate" rights="none" pattern="URL"/>\n</policymap>\n' >"$R/etc/ImageMagick-6/policy.xml"
 
 # --- Stubs for the system commands ---------------------------------------------------------------------------------
 # Most stubs just record their arguments in $FAKE_LOG; the assertions then reconstruct order (for example that
@@ -424,6 +426,16 @@ for key in output_buffering max_execution_time error_reporting post_max_size upl
   assert_eq 1 "$(grep -cE "^[[:space:]]*$key[[:space:]]*=" <<<"$php_ini")" "one $key line"
 done
 assert_not_contains "$php_ini" 'log_errors_max_len'
+# ImageMagick: the stock policy is preserved once, and the managed policy denies every coder/delegate except the
+# web raster formats. PDF and SVG are intentionally absent from the allowlist.
+im_policy=$(<"$R/etc/ImageMagick-6/policy.xml")
+im_orig=$(<"$R/etc/ImageMagick-6/policy.xml.orig")
+assert_contains "$im_orig" '<policy domain="delegate" rights="none" pattern="URL"/>'
+assert_contains "$im_policy" '<policy domain="coder" rights="none" pattern="*"/>'
+assert_contains "$im_policy" '<policy domain="delegate" rights="none" pattern="*"/>'
+assert_contains "$im_policy" 'pattern="{GIF,GIF87,JPEG,JPG,JPE,PNG,WEBP,AVIF,HEIC,HEIF,ICO,ICON,CUR,BMP,BMP2,BMP3,TIFF,TIFF64}"'
+assert_file_mode "$R/etc/ImageMagick-6/policy.xml" 644
+assert_file_mode "$R/etc/ImageMagick-6/policy.xml.orig" 644
 opcache_ini=$(<"$R/etc/php/8.3/mods-available/opcache.ini")
 assert_contains "$opcache_ini" 'opcache.enable = 1'
 assert_contains "$opcache_ini" 'opcache.enable_cli = 0'

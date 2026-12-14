@@ -214,6 +214,8 @@ contracts consumed by the monitoring plugin, but the commands still source `comm
   * TLS 1.2/1.3 only, HSTS, security headers; `wp-config.php` sets `DISALLOW_FILE_EDIT`, `FORCE_SSL_ADMIN`, `DISABLE_WP_CRON` (WordPress installs), and
     shows debug output only in development (it is logged to a file elsewhere)
   * PHP: `max_input_vars = 10000`, `expose_php Off`, strict session cookies
+  * ImageMagick: only the WordPress raster formats are allowed (GIF, JPEG, PNG, WebP, AVIF, HEIC/HEIF, ICO, BMP,
+    TIFF); PDF, PostScript, SVG and every delegate, filter and indirect-path coder are denied, with resource limits
   * Backups are `0600` in a `0700` root directory; the S3 copy runs when `/s3backup` exists (see Backups)
   * Standalone installs use the latest `master` assets; no release tag or checksum is embedded in the script
 
