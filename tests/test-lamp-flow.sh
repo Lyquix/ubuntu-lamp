@@ -3,8 +3,8 @@
 # Whole-script run of lamp-ubuntu.sh in a sandbox: every absolute system path is moved under a fake root and the
 # system commands are stubs that behave like a fresh Ubuntu 24.04 or 26.04 (no root crontab, MySQL root on socket
 # auth that gets a password, a conf that does not exist, a git clone without an authorized deploy key...). The ERR
-# trap is the real one, so any expected non-zero command that is not handled aborts the run. The script runs twice
-# on the 24.04 matrix: a fresh install, then a second run that also sets up the deploy script.
+# trap is the real one, so any expected non-zero command that is not handled aborts the run. The script runs the
+# feature matrix on 24.04, starting with a default install whose deploy prompt is accepted with Enter.
 #
 # Needs: bash, php (encryption and template rendering), perl (path retargeting) and tar; it skips when php or perl
 # is missing. No root and no network: system commands are stubs and every absolute path points into a temp root.
@@ -241,7 +241,7 @@ chmod +x "$B/mysql"
 # server's host/port/admin credentials, database name/user/password for production, staging and development,
 # the WordPress question, the deploy question (and its branch answers), and finally the tailnet question.
 # The three feature globals choose the answers: WORDPRESS=1/0, MYSQL_MODE=local/external, TAILNET=1/0.
-answers() { # answers DEPLOY(Y|N)
+answers() { # answers DEPLOY(Y|N|D; D presses Enter to accept the default yes)
   local deploy=$1
   printf '%s\n' Y
   printf '%s\n' web1 '' '' example.com y y y
@@ -252,8 +252,11 @@ answers() { # answers DEPLOY(Y|N)
   fi
   printf '%s\n' ex ex_u p1 p1 ex_stg ex_stg_u p2 p2 ex_dev ex_dev_u p3 p3
   [[ "${WORDPRESS:-1}" == 1 ]] && printf 'y\n' || printf 'n\n'
-  printf '%s\n' "$deploy"
-  [[ "$deploy" == Y ]] && printf '%s\n' 'git@github.com:acme/site.git' main staging development ''
+  case "$deploy" in
+    D) printf '\n'; printf '%s\n' 'git@github.com:acme/site.git' main staging development '' ;;
+    Y) printf 'y\n'; printf '%s\n' 'git@github.com:acme/site.git' main staging development '' ;;
+    N) printf 'n\n' ;;
+  esac
   [[ "${TAILNET:-1}" == 1 ]] && printf 'y\n' || printf 'n\n'
   return 0
 }
@@ -356,8 +359,8 @@ assert_combo() { # assert_combo LABEL WORDPRESS(1|0) MYSQL(local|external) TAILN
   assert_contains "$cron_now" 'daily-backup.sh'
 }
 
-# Matrix 1/4: WordPress + local MySQL + tailnet (the default install, answered at the prompts).
-run_lamp Y
+# Matrix 1/4: WordPress + local MySQL + tailnet + deploy script accepted by pressing Enter at its [Y/n] prompt.
+run_lamp D
 [[ $rc -eq 0 ]] || { printf '%s\n' "$out" | tail -n 30 >&2; fail "fresh install aborted (exit $rc)"; }
 assert_not_contains "$out" 'failed at'
 # The run finished and repeated the problems it could not fix. firewall_setup and the bad-bot blocker were made

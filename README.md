@@ -4,17 +4,73 @@ Bash scripts to automatically setup LAMP server following best practices.
 
 Version: 6.0.0
 
-## Prerequisites
-
-  * A fresh Ubuntu 24.04 or 26.04 server and root access (provider console available: Linode Lish or AWS Serial Console)
-  * Optional: a Headscale pre-auth key, if the server should join the tailnet (the default; see Install choices)
-  * Tailnet mode: the public SSH keys (`ssh-ed25519 AAAA... name`) of everyone who must log in. They are copy-pasted at the
-    prompt (at least one is required); they replace any existing `authorized_keys` of the shared user and are never
-    stored in this repository
-  * Tailnet mode only: a tailnet-connected laptop to prove SSH access before the firewall closes public SSH
-  * External MySQL only: the server's host, port and an existing admin account that can create databases and users
-
 ## How to use
+
+### What you need before starting
+
+Collect or decide everything below before launching the script. It asks for each value when its stage begins, and
+re-prompts invalid input.
+
+**Always**
+
+- A fresh Ubuntu 24.04 or 26.04 server with root access.
+- Access to the provider console (Linode Lish or AWS Serial Console), including the root login you would need to
+  recover access.
+- The server hostname: one lowercase DNS label (`a-z`, `0-9`, hyphens; no dots), for example `web01`.
+- The server time zone (region and city, entered through the normal `dpkg-reconfigure tzdata` screen).
+- The main domain name (lowercase DNS name with at least one dot, for example `example.com`); it becomes the site
+  directory `/srv/www/<domain>`.
+- Whether `www.<domain>` or the bare domain is the canonical production hostname (default `www.<domain>`).
+- Staging and development domain names: defaults are `stg.<domain>` and `dev.<domain>`; have replacements ready if
+  you do not want the defaults.
+- Database name, username and password for each of production, staging and development.
+- Decisions on the main feature choices: WordPress files/WP-Cron (default **yes**), local MySQL server (default
+  **yes**), PHP Deploy script (default **yes**), and Headscale tailnet for SSH (default **yes**).
+- DNS access for the domains you will serve, so you can point them at the server and issue the first certificate
+  manually with `certbot` after the installer finishes.
+
+**If installing local MySQL (default)**
+
+- A new MySQL root password.
+
+**If using external MySQL**
+
+- The existing MySQL server's host, port (default `3306`), admin username and admin password. The admin account must
+  be able to create databases and users.
+
+**If enabling the PHP Deploy script (default)**
+
+- The git repository URL (HTTPS or SSH), the production, staging and development branch names, and access to the
+  repository settings in GitHub or Bitbucket to add the deploy public key that the installer generates.
+
+**If using the Headscale tailnet (default)**
+
+- The Headscale login server URL, the server's tailnet hostname (defaults to
+  the hostname you entered), and a Headscale pre-auth key.
+- The tailnet IPv4 CIDR and IPv6 CIDR.
+- The shared SSH username (lowercase letters, digits, `_` and `-`, not `root` or `www-data`) and a
+  password for that user, used for `sudo` rather than SSH login.
+- Whether to keep SSH key access for the cloud image user `ubuntu` (default **yes** when that user exists).
+- One or more public SSH keys allowed to log in as the shared user, one per line, finished with an empty line. These
+  replace any existing `authorized_keys` for that user; private keys and key options are rejected.
+- A root password for the provider console if root has no usable password (normal on a fresh image). SSH root login
+  remains key-only.
+- Whether to open UDP `41641` for direct Tailscale connections instead of relaying through DERP (default **no**).
+- A tailnet-connected laptop to test `ssh <user>@<tailnet-ip>` plus `sudo -i`, and provider console access to check
+  root login. Both confirmations are required before the firewall closes public SSH.
+
+**Input rules**
+
+- Every password prompt asks for the value twice and hides input. Passwords cannot be empty or contain a single
+  quote, backslash, control character or newline.
+- Database names accept letters, digits and underscores (max 64 characters); usernames accept letters, digits and
+  underscores (max 32 characters).
+- Domain names are validated as lowercase DNS names; the main, staging and development domains must be distinct.
+- The Headscale login server, tailnet IPv4/IPv6 CIDRs and shared SSH username have no defaults; they must be
+  entered explicitly.
+- At least one valid public SSH key is required in tailnet mode.
+
+### Download and run
 
 Download and run the latest script as root. Users never choose a release tag:
 
@@ -55,7 +111,7 @@ not all at once at the start. There is no unattended mode and no environment-var
 | Use the Headscale tailnet for SSH? (yes) | Tailscale is installed and joined, the shared SSH user is created, and the firewall allows SSH only over the tailnet | Public mode (see Firewall modes) |
 
 The three choices are independent, so all eight combinations are supported. The PHP deploy script is asked separately
-(default no) and does not depend on WordPress: its files, `.htaccess` fragments and webhook configuration are
+(default yes) and does not depend on WordPress: its files, `.htaccess` fragments and webhook configuration are
 generated with or without WordPress.
 
 **External MySQL.** The installer asks for the server host, the port (default 3306), the admin user and its password.
@@ -370,3 +426,263 @@ If `/s3backup` (`S3_MOUNT_POINT`) exists, the script mounts it if needed and cop
 daily/weekly/monthly archives there. Without the directory, the run logs
 `step=s3 status=disabled reason=no_mount_point` and does nothing. Backups are not encrypted
 client-side; use a private bucket with server-side encryption.
+
+## Sample install run
+
+This walkthrough follows a complete interactive run on a fresh Ubuntu 24.04 or 26.04 server. The example enables
+the PHP Deploy script, WordPress, local MySQL and the Headscale tailnet for SSH:
+
+- WordPress files and WP-Cron: **yes**
+- MySQL server on this host: **yes**
+- PHP Deploy script: **yes**
+- Headscale tailnet for SSH: **yes**
+
+Passwords are shown as `********`: they are not echoed, and every password prompt asks twice (`Repeat password:`).
+The tailnet login server, CIDR ranges and shared username below are example values, not defaults; the installer
+requires you to enter your own. Invalid answers and mismatched passwords are re-prompted. Package-install output and
+other non-interactive stage messages are summarized; exact wording beyond prompts may vary by release.
+
+### Before starting
+
+Have the server domain, the Headscale login server URL, the tailnet IPv4 and IPv6 CIDRs, the shared SSH username,
+the Headscale pre-auth key, the public SSH keys allowed to log in, and — because the canonical run enables the
+deploy script — the repository URL and branch names ready. Run as root:
+
+```bash
+wget https://raw.githubusercontent.com/Lyquix/ubuntu-lamp/refs/heads/master/lamp-ubuntu.sh
+sudo bash lamp-ubuntu.sh
+```
+
+The script checks the Ubuntu release, asks for confirmation, then downloads and installs the latest `master`
+shared library, templates and utilities before making system changes.
+
+### Interactive walkthrough
+
+**Welcome and base system**
+
+```text
+********************************************************************************
+
+Lyquix LAMP server setup on Ubuntu 24.04
+
+********************************************************************************
+
+Continue? [Y/n] y
+```
+
+Answering `n` exits without changing the server. After confirmation the script creates the root-only
+`/root/lamp-setup-XXXXXX/` directory and log, generates the encryption key/IV, creates
+`/etc/lyquix/wpcli.env`, sets `vm.swappiness = 10`, and locks the `www-data` password.
+
+```text
+HOSTNAME
+Pick a hostname that identifies this server.
+Hostname: web01
+
+TIME ZONE
+Please select the correct time zone. e.g. US > Eastern Time
+Please ENTER to continue
+```
+
+The time zone opens the normal `dpkg-reconfigure tzdata` screen; select the region and city. The hostname must be
+one lowercase DNS label (`a-z`, `0-9`, hyphens). The selected time zone controls cron, backup and certificate
+times.
+
+**Software and web tier**
+
+```text
+INSTALL AND UPDATE SOFTWARE
+Now the script will update Ubuntu and install all the necessary software.
+Please ENTER to continue
+```
+
+The script updates the package index, upgrades installed packages, then installs the utilities, Apache, PHP and
+Certbot one package at a time. Apache and PHP are configured automatically and restarted.
+
+```text
+VIRTUAL HOSTS
+The script will setup the base virtual hosts configuration. Using the main domain name it will:
+ * Setup configuration files for the production site, e.g. example.com with alias www.example.com
+ * Setup staging and development environments e.g. stg.example.com and dev.example.com
+ * Setup the necessary directories
+
+Please enter the main domain (e.g. example.com, without www): example.com
+Use www.example.com as the canonical production hostname? [Y/n] y
+Canonical production hostname: www.example.com
+Suggested staging domain: stg.example.com
+Would you like to keep this as your staging domain? [Y/n] y
+Suggested development domain: dev.example.com
+Would you like to keep this as your development domain? [Y/n] y
+```
+
+The bare domain remains the site directory under `/srv/www/`; the canonical choice controls redirects and generated
+`wp-config.php`/`.htaccess` content. Certbot is installed and its renewal cron/log rotation are configured, but
+the first certificate is not issued by the installer.
+
+**MySQL and databases**
+
+```text
+Install MySQL
+Install MySQL server on this host? [Y/n] y
+Installing MySQL server and client...
+Render memory-aware MySQL configuration to /etc/mysql/mysql.conf.d/zz-lyquix.cnf
+Automatic MySQL server restart configuration
+Enter NEW password for MySQL root: ********
+Repeat password: ********
+/root/.my.cnf created successfully
+Secure MySQL installation
+```
+
+Local MySQL is sized from the host's RAM and PHP-FPM capacity, validated with `mysqld --validate-config`, hardened
+like `mysql_secure_installation`, and given root authentication in `/root/.my.cnf` (`0600`). Next:
+
+```text
+Setup databases and users
+
+Please set name for databases, users and passwords
+Production database name (recommended: use domain without TLD, for mydomain.com use mydomain): example
+Production database user (recommended: use same as database name, max 32 characters): example
+Production database password: ********
+Repeat password: ********
+
+Staging database name (recommended: use domain without TLD followed by _stg, for mydomain.com use mydomain_stg): example_stg
+Staging database user (recommended: use same as database name, max 32 characters): example_stg
+Staging database password: ********
+Repeat password: ********
+
+Development database name (recommended: use domain without TLD followed by _dev, for mydomain.com use mydomain_dev): example_dev
+Development database user (recommended: use same as database name, max 32 characters): example_dev
+Development database password: ********
+Repeat password: ********
+
+Processing environment: production
+Create database example, user example and grant privileges...
+Processing environment: staging
+Create database example_stg, user example_stg and grant privileges...
+Processing environment: development
+Create database example_dev, user example_dev and grant privileges...
+```
+
+Database names and users accept letters, digits and underscores (`_`); users are capped at 32 characters.
+Passwords are checked for unsafe characters and encrypted before any generated site file is written.
+
+**WordPress and deploy script**
+
+```text
+Configure WordPress files and WP-Cron? [Y/n] y
+
+PHP Deploy script config
+Do you want to setup PHP Deploy script? [Y/n] y
+Creating /var/www/.ssh directory for www-data user
+Creating the deployment key...
+Creating a SSH config file...
+Enter the git repository address
+You may use HTTPS URL like https://github.com/username/reponame.git
+or SSH address like git@bitbucket.org:username/reponame.git
+Enter git repository address: git@github.com:example/website.git
+Enter the production branch name (e.g. master, or main): main
+Enter the staging branch name (e.g. staging): staging
+Enter the development branch name (e.g. development): development
+You must copy this deployment key in your repository settings in GitHub or Bitbucket
+ssh-rsa AAAA... www-data@web01
+Press Enter when ready to continue...
+Cloning the repository to establish SSH keys
+Answer Yes when prompted and ignore the permission denied error message
+Create /root/lamp-setup-AbCdEf/deploy-config.php file
+Download php-git-deploy script...
+```
+
+Add the printed public key as a deploy key in GitHub/Bitbucket, then press Enter. If the host key is unknown, answer
+`yes` to the SSH prompt. The shallow clone only records host keys; a permission-denied message before the deploy key
+is authorized is expected and ignored. WordPress mode generates `wp-secrets.php` and `wp-config.php`; all modes
+generate `.htaccess*`, `.htpasswd`, and (in this run) `deploy-config.php`/`deploy.php`. The staging/development
+Basic-auth password and deploy webhook URLs are recorded in `credentials.txt`, not printed to the log.
+
+**Security, tailnet, firewall and final stages**
+
+ImageMagick's policy, ModSecurity with OWASP CRS, the WordPress exclusions plugin and the bad-bot blocker are
+installed without prompts. Then:
+
+```text
+TAILNET AND SSH
+Use the Headscale tailnet for SSH? [Y/n] y
+Tailscale / Headscale
+Headscale login server: https://headscale.example.com
+Tailnet hostname for this server [web01]:
+Headscale pre-auth key (not echoed): ********
+Tailnet IPv4 CIDR: 192.0.2.0/24
+Tailnet IPv6 CIDR: 2001:db8::/48
+Shared SSH username: ops
+Password for ops (used for sudo, not for SSH): ********
+Repeat password: ********
+Keep SSH key access for the cloud image user 'ubuntu'? [Y/n] y
+Paste the public SSH keys allowed to log in as ops, one per line. Finish with an empty line.
+Only public keys (e.g. ssh-ed25519 AAAA... name). They replace any existing authorized_keys; nothing is stored in the repository.
+Public key: ssh-ed25519 AAAA... laptop
+Public key:
+Root has no usable password. Set one for Linode Lish / AWS Serial Console (SSH root login stays key-only).
+Root password: ********
+Repeat password: ********
+```
+
+Pressing Enter at a prompt with a bracketed default accepts it. The login server, CIDRs and shared username have
+no defaults and cannot be skipped. The `ubuntu` question appears only when the cloud image has that user and the
+shared username is not `ubuntu`. The root password question appears only when root has no usable password; it is
+for the provider console, not SSH login. Tailscale is installed and joined, the shared user and authorized keys are
+created, and sshd is switched to key-only login before the firewall runs.
+
+```text
+Setting up firewall rules...
+Open UDP 41641 for direct Tailscale connections (otherwise relayed)? [y/N] n
+
+The firewall will close public SSH (port 22); SSH will work only over the tailnet.
+From a tailnet laptop, open a NEW terminal and check:
+  ssh ops@<tailnet-ip>   then   sudo -i
+Also make sure you can open the provider console (Linode Lish, AWS Serial Console, ...) with the root password.
+Did tailnet SSH login and sudo work from another machine? [y/N] y
+Can you log in through the provider console as root? [y/N] y
+```
+
+Open a new terminal from a tailnet machine and test the displayed SSH command and `sudo -i` before answering yes.
+Only after both confirmations does the firewall close public SSH. If either answer is no, the firewall is not
+applied, public SSH remains unchanged, and the run continues with a warning.
+
+Fail2ban jails, backup log rotation, the managed root crontab and the final status then run without prompts:
+
+```text
+The script executing has finished!
+Please check the log file /root/lamp-setup-AbCdEf/lamp-ubuntu.log for important information and any errors.
+Generated files and credentials are in /root/lamp-setup-AbCdEf (root only).
+Copy the files you need for your local environment from /root/lamp-setup-AbCdEf by hand.
+```
+
+If anything needed attention, the script repeats those messages under `WARNINGS - the setup finished, but these need
+attention:`. After completion, point DNS at the server and issue the first certificate manually with `certbot`;
+review `credentials.txt` and copy the generated site files you need from `/root/lamp-setup-*` by hand.
+
+### What changes when you answer no
+
+- **Use `www.example.com` as canonical? → no:** `example.com` is canonical and `www.example.com` redirects to it.
+  The site directory and database names stay on the bare domain.
+- **Keep staging/development defaults? → no:** the script prompts for a replacement domain and validates it.
+- **Install MySQL server on this host? → no:** only `mysql-client` is installed. The script asks for `MySQL host:`,
+  `Use MySQL port 3306? [Y/n]` (and a port if no), `MySQL admin user:` and `MySQL admin password:`. `/root/.my.cnf`
+  points at the remote server, application accounts are created for `%`, and no local MySQL sizing, hardening,
+  service override or weekly MySQL restart cron job is installed. The same database and site prompts still run.
+- **Configure WordPress files and WP-Cron? → no:** the script uses the generic non-WordPress `.htaccess`, skips
+  `wp-config.php`/`wp-secrets.php`, removes the WP-Cron script and WP-CLI helpers/config, and omits the WordPress
+  debug and WP-Cron log rotation and cron entry. It records `CONFIGURE_WORDPRESS=0` in `/etc/lyquix/features.env`;
+  `site-setup.sh` follows that choice and `secrets-update.sh` refuses to run.
+- **Setup PHP Deploy script? → no:** skips the deploy-key, repository, branch and clone prompts; no
+  `deploy-config.php`, `deploy.php` or webhook URLs are generated. The site `.htaccess`, `.htpasswd` and WordPress
+  files still follow the other choices.
+- **Use the Headscale tailnet for SSH? → no:** public mode. The whole Tailscale/Headscale prompt block, package
+  install, shared-user setup, key-only sshd hardening and tailnet firewall confirmation are skipped. The firewall
+  accepts SSH (22) from anywhere, fail2ban ignores only loopback, and the script only disables SSH agent/X11
+  forwarding. It warns at the end if sshd still allows password, keyboard-interactive or root-password login.
+- **Keep SSH key access for `ubuntu`? → no:** only the shared SSH user is allowed (plus key-only root policy).
+- **Open UDP 41641 for direct Tailscale connections? → no (default):** Tailscale traffic is relayed through DERP;
+  answering yes opens UDP 41641 in the firewall for direct peer connections.
+- **Tailnet/console verification answers → no:** the firewall is not applied and public SSH stays unchanged; the
+  installer records a warning and continues the remaining stages.
+- **Invalid input:** validation errors re-prompt, and a mismatched password repeat starts the password prompt over.

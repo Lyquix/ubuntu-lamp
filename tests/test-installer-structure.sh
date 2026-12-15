@@ -64,6 +64,10 @@ wp_start=$(line_of '#   STAGE 9 - WORDPRESS AND DEPLOY')
 wp_next=$(line_of '#   STAGE 10 - SECURITY')
 (( wp_prompt > wp_start && wp_prompt < wp_next )) || fail "WordPress prompt is outside the WordPress stage"
 
+deploy_prompt=$(line_of 'ask_yes_no "Do you want to setup PHP Deploy script?" y')
+[[ -n "$deploy_prompt" ]] || fail "PHP Deploy script prompt default is not yes"
+(( deploy_prompt > wp_start && deploy_prompt < wp_next )) || fail "deploy prompt is outside the WordPress stage"
+
 tailnet_prompt=$(line_of 'ask_yes_no "Use the Headscale tailnet for SSH?"')
 sec_start=$(line_of '#   STAGE 10 - SECURITY')
 sec_next=$(line_of '#   STAGE 11 - BACKUPS')

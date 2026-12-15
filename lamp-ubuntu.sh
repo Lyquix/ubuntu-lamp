@@ -1196,7 +1196,7 @@ printf $DIVIDER
 echo "PHP Deploy script config"
 
 # Prompt to continue
-if ask_yes_no "Do you want to setup PHP Deploy script?" n; then
+if ask_yes_no "Do you want to setup PHP Deploy script?" y; then
 		# Get the home directory of www-data. The deploy key belongs to the web user because the deploy script
 		# runs as www-data when a webhook arrives.
 		WWW_DATA_HOME=$(getent passwd www-data | cut -d: -f6)
