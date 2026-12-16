@@ -198,6 +198,7 @@ cat >"/etc/apache2/sites-available/$domain.conf" <<EOF
 	ErrorLog /srv/www/$domain/logs/error.log
 	CustomLog /srv/www/$domain/logs/access.log combined
 	SetEnv WPCONFIG_ENVNAME production
+	IncludeOptional /etc/apache2/conf-available/maintenance.conf
 	SetEnv WPCONFIG_CANONICAL_HOST $canonical_host
 </VirtualHost>
 EOF

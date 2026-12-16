@@ -60,22 +60,40 @@ $_DEPLOY_SECRETS = (function () use (&$env) {
 		]
 	];
 
-	// Determine the current environment: WPCONFIG_ENVNAME wins, HTTP_HOST is only a fallback
-	// The Apache vhost sets WPCONFIG_ENVNAME, which stays correct even when a
-	// webhook is requested through another host name. An unknown forced value
-	// is ignored and the host header is tried instead.
+	// Determine the current environment: WPCONFIG_ENVNAME wins. A CLI deploy
+	// (deploy.php --branch/--commit) has no HTTP_HOST, so it identifies the
+	// environment from the installed site directory /srv/www/<domain>/public_html;
+	// web requests fall back to HTTP_HOST. An unknown forced value is ignored.
 	$env = '';
 	$forced = getenv('WPCONFIG_ENVNAME');
+	$domain = strtolower(preg_replace('/:\d+$/', '', $_SERVER['HTTP_HOST'] ?? ''));
 	if (is_string($forced) && in_array($forced, ['production', 'staging', 'development'], true)) {
 		$env = $forced;
-	} else {
-		$domain = strtolower(preg_replace('/:\d+$/', '', $_SERVER['HTTP_HOST'] ?? ''));
-		if (array_key_exists($domain, $environment)) {
-			$env = $environment[$domain];
+	} elseif (array_key_exists($domain, $environment)) {
+		$env = $environment[$domain];
+	} elseif (PHP_SAPI === 'cli') {
+		$site_dir = basename(dirname(__DIR__));
+		if (array_key_exists($site_dir, $environment)) {
+			$env = $environment[$site_dir];
 		}
 	}
 	if ($env === '') {
 		throw new RuntimeException('Unable to determine the deployment environment');
+	}
+
+	// CLI deploy runs have no Apache SetEnv. Load the same root:www-data key
+	// file WP-CLI uses (WPCLI_ENV_FILE overrides the path for tests); explicit
+	// environment variables win, matching wp-cli-bootstrap.php.
+	if (PHP_SAPI === 'cli') {
+		$env_file = getenv('WPCLI_ENV_FILE') ?: '/etc/lyquix/wpcli.env';
+		if (is_readable($env_file)) {
+			$loaded = parse_ini_file($env_file);
+			if (is_array($loaded)) {
+				foreach ($loaded as $k => $v) {
+					if (getenv($k) === false) putenv("$k=$v");
+				}
+			}
+		}
 	}
 
 	// Get encryption key and legacy fixed IV

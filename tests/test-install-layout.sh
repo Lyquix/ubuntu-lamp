@@ -66,6 +66,7 @@ fi
 # on a fresh machine, where the download fallback would silently mask the gap.
 for asset in scripts/sbin/site-setup.sh scripts/sbin/secrets-update.sh scripts/sbin/file-permissions.sh \
   scripts/sbin/daily-backup.sh scripts/sbin/certbot-renew.sh scripts/sbin/apache-bad-bot-blocker.sh scripts/sbin/wp-cron.sh \
+  scripts/sbin/site-sync.sh \
   scripts/lib/common.sh scripts/lib/tailnet.sh scripts/lib/firewall.sh scripts/lib/wp-cli-bootstrap.php scripts/lib/wp-cron-detect.php; do
   [[ -f "$asset" ]] || fail "missing asset: $asset"
 done

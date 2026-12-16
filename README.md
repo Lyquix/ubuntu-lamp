@@ -168,22 +168,25 @@ EC2 Serial Console, logging in as root with the root password set during setup. 
 | --- | --- |
 | `/root/lamp-setup-*` | Generated files and credentials of a run (root only, `0700`); copy what you need by hand |
 | `/usr/local/lib/lyquix` | Shared library (`common.sh`, `tailnet.sh`, `firewall.sh`), templates; WordPress only: `wp-cron-detect.php`, `wp-cli-bootstrap.php` |
-| `/usr/local/sbin` | `site-setup.sh`, `secrets-update.sh` (WordPress only), `file-permissions.sh`, `daily-backup.sh`, `certbot-renew.sh`, `apache-bad-bot-blocker.sh`; WordPress only: `wp-cron.sh` |
+| `/usr/local/sbin` | `site-setup.sh`, `secrets-update.sh` (WordPress only), `file-permissions.sh`, `daily-backup.sh`, `certbot-renew.sh`, `apache-bad-bot-blocker.sh`, `site-sync.sh`; WordPress only: `wp-cron.sh` |
 | `/var/www/.wp-cli/config.yml` | WordPress only: WP-CLI bootstrap config |
 | root crontab | Managed block rendered from `templates/cron/root-crontab.tpl` (backup, WP-Cron, maintenance, bad-bot, certificate renewal) |
-| `/etc/lyquix` | `features.env` (the non-secret WordPress choice, `0600`), `tailnet.env`, `site-auth/<domain>.env` (WP-Cron credentials for staging/development only, `0600`); the Basic-auth `.htpasswd` stays in each site root |
-| `/var/backups/lyquix` | Database and file backups (`root:root` `0700`, files `0600`) |
+| `/etc/lyquix` | `features.env` (the non-secret WordPress choice, `0600`), `tailnet.env`, `site-auth/<domain>.env` (WP-Cron credentials for staging/development only, `0600`), `maintenance.html` (generic 503 page); the Basic-auth `.htpasswd` stays in each site root |
+| `/etc/apache2/conf-available/maintenance.conf` | Static maintenance config, disabled as `maintenance.conf.disabled` until a production launch renames it into place; included by production site/vanity vhosts |
+| `/var/backups/lyquix` | Database and file backups (`root:root` `0700`, files `0600`); `site-sync/` holds pre-operation snapshots |
+| `/var/lib/lyquix/site-sync` | Root-only (`0700`) partial-hold session state and original `deploy-config.php` |
 | `/var/log/lyquix` | `wp-cron.log`, `apache-bad-bot-blocker.log` |
 
 ### Repository layout
 
   * `lamp-ubuntu.sh` — installer entry point. It is the only script in the repository root.
   * `scripts/sbin/` — command entry points installed to `/usr/local/sbin` (`site-setup.sh`, `secrets-update.sh`,
-    `file-permissions.sh`, `daily-backup.sh`, `certbot-renew.sh`, `apache-bad-bot-blocker.sh`, `wp-cron.sh`).
+    `file-permissions.sh`, `daily-backup.sh`, `certbot-renew.sh`, `apache-bad-bot-blocker.sh`, `site-sync.sh`,
+    `wp-cron.sh`).
   * `scripts/lib/` — sourced shell libraries (`common.sh`, `tailnet.sh`, `firewall.sh`) and the PHP helpers
     (`wp-cli-bootstrap.php`, `wp-cron-detect.php`), installed to `/usr/local/lib/lyquix`.
   * `templates/` — generated configuration templates, organized as `apache2/`, `public_html/`, `mysql/` and
-    `cron/`.
+    `cron/`, plus the generic `etc/maintenance.html` page.
   * `tests/` — local test suite.
 
 The split is deliberate: `scripts/sbin/` holds executable commands with their own arguments and cron paths, while
@@ -686,3 +689,15 @@ review `credentials.txt` and copy the generated site files you need from `/root/
 - **Tailnet/console verification answers → no:** the firewall is not applied and public SSH stays unchanged; the
   installer records a warning and continues the remaining stages.
 - **Invalid input:** validation errors re-prompt, and a mismatched password repeat starts the password prompt over.
+
+## Additional utilities
+
+The root-run maintenance utilities are installed under `/usr/local/sbin`:
+
+  * `site-setup.sh` — provision another production/staging/development site on an existing server
+  * `secrets-update.sh` — rotate generated site secrets/files and optionally database passwords (WordPress only)
+  * `file-permissions.sh` — normalize site and log ownership/permissions
+  * `site-sync.sh` — launch (upward code + database + file copy) and sync (downward database + file copy)
+    between environments on the same server; uses existing vhosts/`wp-secrets.php`/`deploy-config.php`/`/root/.my.cnf`,
+    optional `/etc/lyquix/site-sync.env` table/file rules and hooks, production maintenance mode, backups,
+    plan/diff preview, CLI `deploy.php` deploys and end-of-run rollback. See [docs/site-sync.md](docs/site-sync.md).

@@ -255,4 +255,38 @@ assert_eq tok-stg "$(env WPCONFIG_ENVNAME=staging WPCONFIG_ENCKEY="$key" WPCONFI
   php -r 'require $argv[1]; echo ACCESS_TOKEN;' "$tmp/deploy-config-legacy.php")" "new-format token still works with legacy IV set"
 assert_exit_code 255 env WPCONFIG_ENVNAME=production WPCONFIG_ENCKEY="$key" php -r 'require $argv[1];' "$tmp/deploy-config-legacy.php" 2>/dev/null
 
+# deploy-config CLI: no HTTP_HOST, so the environment comes from the installed site directory
+# (/srv/www/<environment-domain>/public_html), and the encryption key/IV are loaded from the same
+# WPCLI_ENV_FILE / /etc/lyquix/wpcli.env file WP-CLI uses. Explicit environment values still win.
+cli_env="$tmp/wpcli.env"
+printf 'WPCONFIG_ENCKEY=%s\nWPCONFIG_ENCIV=%s\n' "$key" "$legacy_iv" >"$cli_env"
+cli_deploy_config() { # domain -> path to a copy of the rendered config in that site directory
+  mkdir -p "$tmp/cli/$1/public_html"
+  cp "$tmp/deploy-config.php" "$tmp/cli/$1/public_html/deploy-config.php"
+  printf '%s\n' "$tmp/cli/$1/public_html/deploy-config.php"
+}
+assert_eq tok-prod "$(env -u WPCONFIG_ENVNAME -u WPCONFIG_ENCKEY -u WPCONFIG_ENCIV WPCLI_ENV_FILE="$cli_env" \
+  php -r 'require $argv[1]; echo ACCESS_TOKEN;' "$(cli_deploy_config example.com)")" \
+  "CLI deploy path resolves production"
+assert_eq tok-stg "$(env -u WPCONFIG_ENVNAME -u WPCONFIG_ENCKEY -u WPCONFIG_ENCIV WPCLI_ENV_FILE="$cli_env" \
+  php -r 'require $argv[1]; echo ACCESS_TOKEN;' "$(cli_deploy_config stg.example.com)")" \
+  "CLI deploy path resolves staging"
+assert_eq tok-dev "$(env -u WPCONFIG_ENVNAME -u WPCONFIG_ENCKEY -u WPCONFIG_ENCIV WPCLI_ENV_FILE="$cli_env" \
+  php -r 'require $argv[1]; echo ACCESS_TOKEN;' "$(cli_deploy_config dev.example.com)")" \
+  "CLI deploy path resolves development"
+assert_eq tok-stg "$(env -u WPCONFIG_ENCKEY -u WPCONFIG_ENCIV WPCONFIG_ENVNAME=staging WPCLI_ENV_FILE="$cli_env" \
+  php -r 'require $argv[1]; echo ACCESS_TOKEN;' "$(cli_deploy_config example.com)")" \
+  "CLI deploy WPCONFIG_ENVNAME still wins over path"
+mkdir -p "$tmp/cli/example.com/public_html"
+cp "$tmp/deploy-config-legacy.php" "$tmp/cli/example.com/public_html/deploy-config-legacy.php"
+assert_eq tok-legacy "$(env -u WPCONFIG_ENVNAME -u WPCONFIG_ENCKEY -u WPCONFIG_ENCIV WPCLI_ENV_FILE="$cli_env" \
+  php -r 'require $argv[1]; echo ACCESS_TOKEN;' "$tmp/cli/example.com/public_html/deploy-config-legacy.php")" \
+  "CLI deploy loads legacy IV from wpcli env"
+printf 'WPCONFIG_ENCKEY=%s\n' "$(openssl rand -hex 32)" >"$tmp/wrong.env"
+assert_eq tok-prod "$(env -u WPCONFIG_ENVNAME WPCONFIG_ENCKEY="$key" WPCLI_ENV_FILE="$tmp/wrong.env" \
+  php -r 'require $argv[1]; echo ACCESS_TOKEN;' "$tmp/cli/example.com/public_html/deploy-config.php")" \
+  "explicit WPCONFIG_ENCKEY wins over wpcli env"
+assert_exit_code 255 env -u WPCONFIG_ENVNAME -u WPCONFIG_ENCKEY -u WPCONFIG_ENCIV WPCLI_ENV_FILE="$tmp/missing.env" \
+  php -r 'require $argv[1];' "$tmp/cli/example.com/public_html/deploy-config.php" 2>/dev/null
+
 echo "PASS: php templates"

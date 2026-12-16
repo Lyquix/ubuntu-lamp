@@ -181,7 +181,9 @@ assert_contains "$site_setup" 'SetEnv WPCONFIG_ENVNAME staging
 	IncludeOptional /etc/modsecurity/lyquix-nonprod.conf'
 assert_contains "$site_setup" 'SetEnv WPCONFIG_ENVNAME development
 	IncludeOptional /etc/modsecurity/lyquix-nonprod.conf'
+assert_contains "$site_setup" 'SetEnv WPCONFIG_ENVNAME production
+	IncludeOptional /etc/apache2/conf-available/maintenance.conf'
 assert_not_contains "$site_setup" 'SetEnv WPCONFIG_ENVNAME production
-	IncludeOptional'
+	IncludeOptional /etc/modsecurity/lyquix-nonprod.conf'
 
 echo "test-packages: ok"

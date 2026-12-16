@@ -52,6 +52,7 @@ render_template templates/public_html/wp-config.php.tpl "$out/wp-config.php" 060
 # random, because the golden must be reproducible; the template only embeds them, it does not derive anything.
 render_template templates/apache2/secrets.conf.tpl "$out/secrets.conf" 0600 \
   ENC_KEY="$(printf 'ab%.0s' {1..32})" ENC_IV="$(printf 'cd%.0s' {1..16})"
+render_template templates/apache2/maintenance.conf.tpl "$out/maintenance.conf" 0600
 # Exercise the same sizing helper the installer uses, with a fixed database memory budget: 25% of a 2048 MB
 # host after reserving 256 MB. The generated innodb_* values and max_connections are then deterministic
 # platform-independent integer math. If the sizing algorithm changes, the zz-lyquix.cnf golden diff shows the effect.
@@ -89,7 +90,7 @@ FIREWALL_TAILSCALE_UDP=1 firewall_render_rules "$out/rules.v4.udp" 4 192.0.2.0/2
 FIREWALL_TAILSCALE_UDP=1 firewall_render_rules "$out/rules.v6.udp" 6 2001:db8::/48
 
 # The coverage list is also the update list. Keep the placeholder names in sync with the render calls above.
-names=(secrets.conf security.conf directory.conf tuning.conf policy-6.xml policy-7.xml root-crontab
+names=(secrets.conf maintenance.conf security.conf directory.conf tuning.conf policy-6.xml policy-7.xml root-crontab
   htaccess.base htaccess.nonwordpress htaccess.404 htaccess.redirects htaccess.production htaccess.staging htaccess.development
   wp-config.php wp-secrets.php deploy-config.php zz-lyquix.cnf rules.v4 rules.v6 rules.v4.udp rules.v6.udp)
 # Update mode is for maintainers after an intended change: copy the fresh renders over the goldens, force 644 so
