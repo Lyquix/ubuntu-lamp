@@ -68,7 +68,7 @@ done
 
 # Root-run utilities and PHP helpers must never live under /srv/www or be fetched from raw.githubusercontent at
 # run time: either would put executable code in a web-served tree or make the install depend on a second download.
-for utility in site-setup.sh secrets-update.sh file-permissions.sh daily-backup.sh certbot-renew.sh apache-bad-bot-blocker.sh wp-cli-bootstrap.php; do
+for utility in site-setup.sh site-update.sh secrets-update.sh file-permissions.sh daily-backup.sh certbot-renew.sh apache-bad-bot-blocker.sh wp-cli-bootstrap.php; do
   assert_not_contains "$script" "/srv/www/$utility"
   assert_not_contains "$script" "raw.githubusercontent.com/Lyquix/ubuntu-lamp/master/$utility"
 done
@@ -84,7 +84,8 @@ fi
 for asset in \
   scripts/lib/24.04/installer.sh scripts/lib/24.04/release-tags.sh scripts/lib/24.04/release.sh \
   scripts/lib/24.04/versioning.sh scripts/lib/24.04/setupenv.sh scripts/lib/26.04/release.sh \
-  scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh scripts/sbin/24.04/file-permissions.sh \
+  scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/site-update.sh \
+  scripts/sbin/24.04/secrets-update.sh scripts/sbin/24.04/file-permissions.sh \
   scripts/sbin/24.04/daily-backup.sh scripts/sbin/24.04/certbot-renew.sh scripts/sbin/24.04/apache-bad-bot-blocker.sh \
   scripts/sbin/24.04/wp-cron.sh scripts/sbin/24.04/site-sync.sh \
   scripts/lib/24.04/common.sh scripts/lib/24.04/tailnet.sh scripts/lib/24.04/firewall.sh \
@@ -92,7 +93,8 @@ for asset in \
   scripts/lib/24.04/setup/packages.sh scripts/lib/24.04/setup/assets.sh scripts/lib/24.04/setup/system.sh \
   scripts/lib/24.04/setup/apache.sh scripts/lib/24.04/setup/php.sh scripts/lib/24.04/setup/mysql.sh \
   scripts/lib/24.04/setup/modsecurity.sh scripts/lib/24.04/setup/security.sh \
-  scripts/lib/24.04/setup/cron.sh scripts/lib/24.04/setup/sites.sh; do
+  scripts/lib/24.04/setup/cron.sh scripts/lib/24.04/setup/sites.sh \
+  scripts/lib/24.04/setup/update-run.sh; do
   [[ -f "$asset" ]] || fail "missing asset: $asset"
 done
 find templates -type f | grep -q . || fail "missing templates"
@@ -138,6 +140,7 @@ make_fixture() { # make_fixture DIR KIND [ROOT_NAME]
     echo lib24 >"$root/scripts/lib/24.04/only24.sh"
     echo lib26 >"$root/scripts/lib/26.04/override.sh"
     echo command >"$root/scripts/sbin/24.04/site-setup.sh"
+    echo command >"$root/scripts/sbin/24.04/site-update.sh"
     echo tpl24 >"$root/templates/24.04/apache2/a.tpl"
     echo tpl26 >"$root/templates/26.04/apache2/a.tpl"
     if [[ "$kind" != missing-common ]]; then
@@ -247,6 +250,8 @@ grep -q $'/scripts/lib/24.04/only24.sh\t/usr/local/lib/lyquix/only24.sh\t0644$' 
   || fail "24.04-only library not installed"
 grep -q $'/scripts/sbin/24.04/site-setup.sh\t/usr/local/sbin/site-setup.sh\t0750$' <<<"$good_log" \
   || fail "sbin utility not installed flattened with 0750"
+grep -q $'/scripts/sbin/24.04/site-update.sh\t/usr/local/sbin/site-update.sh\t0750$' <<<"$good_log" \
+  || fail "site-update.sh not installed flattened with 0750"
 grep -q $'/templates/24.04/apache2/a.tpl\t/usr/local/lib/lyquix/templates/apache2/a.tpl\t0644$' <<<"$good_log" \
   || fail "template not installed flattened from 24.04"
 assert_not_contains "$good_log" '26.04/'

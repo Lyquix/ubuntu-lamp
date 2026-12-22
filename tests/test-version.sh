@@ -35,12 +35,22 @@ for file in scripts/lib/24.04/installer.sh scripts/lib/24.04/release-tags.sh \
   scripts/lib/24.04/setup/apache.sh scripts/lib/24.04/setup/php.sh scripts/lib/24.04/setup/mysql.sh \
   scripts/lib/24.04/setup/modsecurity.sh scripts/lib/24.04/setup/security.sh \
   scripts/lib/24.04/setup/cron.sh scripts/lib/24.04/setup/sites.sh \
-  tests/test-setup-cron.sh tests/test-setup-sites.sh; do
+  scripts/lib/24.04/setup/update-run.sh \
+  scripts/sbin/24.04/site-update.sh \
+  tests/test-setup-cron.sh tests/test-setup-sites.sh tests/test-site-update-chain.sh \
+  tests/test-site-update-apply.sh tests/test-site-update-integration.sh \
+  tests/test-site-update-public-html.sh; do
   [[ -f "$file" ]] || fail "missing $file"
   if ! grep -qF "Version: $version" "$file"; then
     missing+=("$file")
   fi
 done
+
+# Any other untracked script, template or test under the shipped trees must carry the marker too.
+while IFS= read -r file; do
+  [[ -f "$file" ]] || continue
+  grep -qF "Version: $version" "$file" || missing+=("$file")
+done < <(git ls-files --others --exclude-standard -- scripts templates 'tests/*.sh')
 
 if (( ${#missing[@]} )); then
   printf 'missing version marker (%s):\n' "$version" >&2

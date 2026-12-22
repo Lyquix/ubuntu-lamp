@@ -77,7 +77,8 @@ sec_next=$(line_of '#   STAGE 11 - BACKUPS')
 
 # No environment-variable overrides in production code. The launcher-to-installer handoff uses only the four
 # documented internal globals, sourced libraries check the non-environment entry-point marker LYQUIX_ENTRYPOINT,
-# and every other LYQUIX_* name is rejected.
+# and the updater chain uses the four documented internal LYQUIX_UPDATE_* variables; every other LYQUIX_* name is
+# rejected.
 launcher=$(<lamp-ubuntu.sh)
 for var in LYQUIX_ASSET_ROOT LYQUIX_TEMP_DIR LYQUIX_SETUP_VERSION LYQUIX_UBUNTU_RELEASE; do
   assert_contains "$launcher" "export $var="
@@ -85,7 +86,7 @@ done
 for f in lamp-ubuntu.sh scripts/sbin/24.04/*.sh scripts/lib/24.04/*.sh scripts/lib/24.04/setup/*.sh; do
   [[ -f "$f" ]] || continue
   if grep -nE 'LYQUIX_[A-Z]' "$f" \
-    | grep -vE 'LYQUIX_(ASSET_ROOT|TEMP_DIR|SETUP_VERSION|UBUNTU_RELEASE|ENTRYPOINT)([^A-Z0-9_]|$)'; then
+    | grep -vE 'LYQUIX_(ASSET_ROOT|TEMP_DIR|SETUP_VERSION|UBUNTU_RELEASE|ENTRYPOINT|UPDATE_(ARCHIVE_ROOT|TARGET_TAG|FROM_TAG|APT_DONE))([^A-Z0-9_]|$)'; then
     fail "environment-variable override remains in $f"
   fi
 done

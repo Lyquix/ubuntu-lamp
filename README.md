@@ -157,8 +157,10 @@ USE_TAILNET=0|1
 DEPLOY_ENABLED=0|1
 ```
 
-`SETUP_VERSION` records the setup release that was installed (the `v` prefix is dropped from the tag).
-`features.env` remains the runtime WordPress flag read by `site-setup.sh` and `secrets-update.sh`.
+`SETUP_VERSION` is the setup release that was installed (the `v` prefix is dropped from the tag). `site-update.sh`
+requires this file, refuses downgrades and advances `SETUP_VERSION` only after every step for a release succeeds.
+`features.env` remains the runtime WordPress flag read by `site-setup.sh` and `secrets-update.sh`; update cross-checks
+and repairs it against `CONFIGURE_WORDPRESS`.
 
 ### Firewall modes
 
@@ -203,40 +205,43 @@ EC2 Serial Console, logging in as root with the root password set during setup. 
 | --- | --- |
 | `/root/lamp-setup-*` | Generated files, credentials, logs and update site bundles of a run (root only, `0700`); copy what you need by hand |
 | `/usr/local/lib/lyquix` | Installed flattened library (`common.sh`, `tailnet.sh`, `firewall.sh`, `versioning.sh`, `release-tags.sh`, `release.sh`, `setupenv.sh`, `installer.sh`, `setup/*.sh`), templates under `templates/`; WordPress only: `wp-cron-detect.php`, `wp-cli-bootstrap.php` |
-| `/usr/local/sbin` | `site-setup.sh`, `secrets-update.sh` (WordPress only), `file-permissions.sh`, `daily-backup.sh`, `certbot-renew.sh`, `apache-bad-bot-blocker.sh`, `site-sync.sh`; WordPress only: `wp-cron.sh` |
+| `/usr/local/sbin` | `site-update.sh`, `site-setup.sh`, `secrets-update.sh` (WordPress only), `file-permissions.sh`, `daily-backup.sh`, `certbot-renew.sh`, `apache-bad-bot-blocker.sh`, `site-sync.sh`; WordPress only: `wp-cron.sh` |
 | `/var/www/.wp-cli/config.yml` | WordPress only: WP-CLI bootstrap config |
 | root crontab | Managed block rendered from `templates/24.04/cron/root-crontab.tpl` (installed as `/usr/local/lib/lyquix/templates/cron/root-crontab.tpl`; backup, WP-Cron, maintenance, bad-bot, certificate renewal) |
 | `/etc/lyquix` | `setup.env` (install profile and version marker, `0600`), `features.env` (the non-secret WordPress choice, `0600`), `tailnet.env`, `site-auth/<domain>.env` (WP-Cron credentials for staging/development only, `0600`), `maintenance.html` (generic 503 page); the Basic-auth `.htpasswd` stays in each site root |
 | `/etc/apache2/conf-available/maintenance.conf` | Static maintenance config, disabled as `maintenance.conf.disabled` until a production launch renames it into place; included by production site/vanity vhosts |
 | `/var/backups/lyquix` | Database and file backups (`root:root` `0700`, files `0600`); `site-sync/` holds pre-operation snapshots; `update/<session>/` holds per-update backups of replaced files |
 | `/var/lib/lyquix/site-sync` | Root-only (`0700`) partial-hold session state and original `deploy-config.php` |
+| `/var/lib/lyquix/site-update` | Root-only (`0700`) per-server update lock |
 | `/var/log/lyquix` | `wp-cron.log`, `apache-bad-bot-blocker.log` |
 
 ### Repository layout
 
   * `lamp-ubuntu.sh` — installer launcher. It is the only script in the repository root; it resolves the newest tag
     archive and hands off to the versioned installer.
-  * `scripts/sbin/24.04/` — command entry points installed to `/usr/local/sbin` (`site-setup.sh`,
+  * `scripts/sbin/24.04/` — command entry points installed to `/usr/local/sbin` (`site-update.sh`, `site-setup.sh`,
     `secrets-update.sh`, `file-permissions.sh`, `daily-backup.sh`, `certbot-renew.sh`, `apache-bad-bot-blocker.sh`,
     `site-sync.sh`, `wp-cron.sh`). A newer `scripts/sbin/<version>/` directory may override single files, but none
     exists today.
   * `scripts/lib/24.04/` — sourced shell libraries (`common.sh`, `tailnet.sh`, `firewall.sh`), version helpers
     (`versioning.sh`, `release-tags.sh`, `release.sh`), the strict `setupenv.sh` parser/writer, the versioned
-    installer (`installer.sh`), the shared setup modules under `setup/` (`engine.sh`, `merge.sh`,
-    `packages.sh`, `assets.sh`, `system.sh`, `apache.sh`, `php.sh`, `mysql.sh`, `modsecurity.sh`,
+    installer (`installer.sh`), the shared setup/update modules under `setup/` (`engine.sh`, `merge.sh`,
+    `update-run.sh`, `packages.sh`, `assets.sh`, `system.sh`, `apache.sh`, `php.sh`, `mysql.sh`, `modsecurity.sh`,
     `security.sh`, `cron.sh`, `sites.sh`) and the PHP helpers (`wp-cli-bootstrap.php`, `wp-cron-detect.php`).
   * `scripts/lib/26.04/` — release profile override (`release.sh`).
   * `templates/24.04/` — generated configuration templates, organized as `apache2/`, `public_html/`, `mysql/`,
     `cron/`, `imagemagick/` and `etc/maintenance.html`. `templates/26.04/` holds overrides only (the ImageMagick 7
     policy).
+  * `updates/<version>/update.sh` — optional per-release version delta scripts run by `site-update.sh` (none is
+    present in 6.0.0).
   * `tests/` — local test suite.
 
 The split is deliberate: `scripts/sbin/` holds executable commands with their own arguments and cron paths, while
 `scripts/lib/` holds code that is sourced with `.` and has no command-line interface. `common.sh` provides the shared
 prompts, validation, asset installation, log discovery, site-auth parsing, encryption, template rendering and site-file
 helpers used by every installed command; `tailnet.sh` and `firewall.sh` are self-contained stages of the installer.
-The shared `setup/` modules drive the fresh installer: each has a read-only `check` pass and an `apply` pass with
-rendered diffs, backups and rollback. Managed config files are replaced atomically through the
+The shared `setup/` modules drive both the fresh installer and `site-update.sh`: each has a read-only `check` pass and
+an `apply` pass with rendered diffs, backups and rollback. Managed config files are replaced atomically through the
 shared engine; the firewall and fail2ban steps also keep their own snapshot/restore logic. The libraries are installed read-only
 outside `PATH`, so they cannot be mistaken for commands. The structured `key=value` loggers in `daily-backup.sh`,
 `certbot-renew.sh` and `wp-cron.sh` remain local because those formats are contracts consumed by the monitoring
@@ -748,3 +753,5 @@ The root-run maintenance utilities are installed under `/usr/local/sbin`:
     between environments on the same server; uses existing vhosts/`wp-secrets.php`/`deploy-config.php`/`/root/.my.cnf`,
     optional `/etc/lyquix/site-sync.env` table/file rules and hooks, production maintenance mode, backups,
     plan/diff preview, CLI `deploy.php` deploys and end-of-run rollback. See [docs/site-sync.md](docs/site-sync.md).
+  * `site-update.sh` — check/update an existing server to the newest tagged release; version tag chain and delta
+    scripts, dry-run drift report, backups, per-module rollback and optional site bundle copy. See [docs/site-update.md](docs/site-update.md).
