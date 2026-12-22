@@ -13,7 +13,7 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
-. scripts/lib/common.sh
+. scripts/lib/24.04/common.sh
 
 command -v php >/dev/null || skip "php not installed"
 
@@ -47,8 +47,8 @@ secrets_args=(
 )
 for s in "${salt_names[@]}"; do secrets_args+=("$s=$(encrypt_value "salt-$s" "$key")"); done
 
-render_template templates/public_html/wp-secrets.php.tpl "$tmp/wp-secrets.php" 600 "${secrets_args[@]}"
-render_template templates/public_html/wp-config.php.tpl "$tmp/wp-config.php" 644
+render_template templates/24.04/public_html/wp-secrets.php.tpl "$tmp/wp-secrets.php" 600 "${secrets_args[@]}"
+render_template templates/24.04/public_html/wp-config.php.tpl "$tmp/wp-config.php" 644
 # Branch and repository values with quotes/backslashes must survive as PHP literals
 # These are embedded as PHP source (not as runtime secret lookups), so they go through php_literal. The values
 # deliberately mix quote styles: an apostrophe and a backslash in a shell variable is exactly the input that
@@ -56,7 +56,7 @@ render_template templates/public_html/wp-config.php.tpl "$tmp/wp-config.php" 644
 branch_prod="release/it's"
 branch_stg='stage\\x'
 git_addr="git@github.com:Lyquix/it's-a\\site.git"
-render_template templates/public_html/deploy-config.php.tpl "$tmp/deploy-config.php" 600 \
+render_template templates/24.04/public_html/deploy-config.php.tpl "$tmp/deploy-config.php" 600 \
   PRODUCTION_DOMAIN=example.com STAGING_DOMAIN=stg.example.com DEVELOPMENT_DOMAIN=dev.example.com \
   PRODUCTION_BRANCH_LITERAL="$(php_literal "$branch_prod")" STAGING_BRANCH_LITERAL="$(php_literal "$branch_stg")" \
   DEVELOPMENT_BRANCH_LITERAL="$(php_literal develop)" \
@@ -106,7 +106,7 @@ assert_eq localhost "$(secret DB_HOST "${secrets_env[@]}" WPCONFIG_ENVNAME=stagi
 assert_eq localhost "$(secret DB_HOST "${secrets_env[@]}" WPCONFIG_ENVNAME=development)" "development DB_HOST"
 # An external server: each environment's DB_HOST placeholder is rendered into the generated file, in clear text
 # (a host:port value for a non-default port), while the local environment keeps 127.0.0.1.
-render_template templates/public_html/wp-secrets.php.tpl "$tmp/wp-secrets-remote.php" 600 "${secrets_args[@]}" \
+render_template templates/24.04/public_html/wp-secrets.php.tpl "$tmp/wp-secrets-remote.php" 600 "${secrets_args[@]}" \
   PRODUCTION_DBHOST=db.example.com:3307 STAGING_DBHOST=db.example.com DEVELOPMENT_DBHOST=db-dev.example.com
 assert_exit_code 0 php -l "$tmp/wp-secrets-remote.php" >/dev/null
 remote_secret() { env "${secrets_env[@]}" "$2" php -r 'require $argv[1]; echo $_WP_SECRETS["DB_HOST"];' "$tmp/wp-secrets-remote.php"; }
@@ -191,7 +191,7 @@ assert_exit_code 255 env WPCONFIG_ENVNAME=production WPCONFIG_ENCKEY="$(openssl 
 legacy_cipher=$(printf '%s\n%s\n%s' "$key" "$legacy_iv" "legacy_db" | php -r '
 [$k, $i, $p] = explode("\n", stream_get_contents(STDIN));
 echo openssl_encrypt($p, "AES-256-CBC", hex2bin($k), 0, hex2bin($i));')
-render_template templates/public_html/wp-secrets.php.tpl "$tmp/wp-secrets-legacy.php" 600 "${secrets_args[@]}" "PRODUCTION_DBNAME=$legacy_cipher"
+render_template templates/24.04/public_html/wp-secrets.php.tpl "$tmp/wp-secrets-legacy.php" 600 "${secrets_args[@]}" "PRODUCTION_DBNAME=$legacy_cipher"
 assert_exit_code 0 php -l "$tmp/wp-secrets-legacy.php" >/dev/null
 assert_eq legacy_db "$(env WPCONFIG_ENVNAME=production WPCONFIG_ENCKEY="$key" WPCONFIG_ENCIV="$legacy_iv" \
   php -r 'require $argv[1]; echo $_WP_SECRETS["DB_NAME"];' "$tmp/wp-secrets-legacy.php")" "legacy fixed-IV value decrypts"
@@ -240,7 +240,7 @@ assert_exit_code 255 env -u WPCONFIG_ENVNAME WPCONFIG_ENCKEY="$key" php -r 'requ
 legacy_token=$(printf '%s\n%s\n%s' "$key" "$legacy_iv" "tok-legacy" | php -r '
 [$k, $i, $p] = explode("\n", stream_get_contents(STDIN));
 echo openssl_encrypt($p, "AES-256-CBC", hex2bin($k), 0, hex2bin($i));')
-render_template templates/public_html/deploy-config.php.tpl "$tmp/deploy-config-legacy.php" 600 \
+render_template templates/24.04/public_html/deploy-config.php.tpl "$tmp/deploy-config-legacy.php" 600 \
   PRODUCTION_DOMAIN=example.com STAGING_DOMAIN=stg.example.com DEVELOPMENT_DOMAIN=dev.example.com \
   PRODUCTION_BRANCH_LITERAL="$(php_literal main)" STAGING_BRANCH_LITERAL="$(php_literal staging)" \
   DEVELOPMENT_BRANCH_LITERAL="$(php_literal develop)" PRODUCTION_TOKEN="$legacy_token" \

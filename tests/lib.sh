@@ -10,6 +10,9 @@
 # `-Eeuo pipefail`, and sourcing this file must not silently change the shell options a suite chose.
 set -u
 
+# Test suites are authorized development entry points for the sourced production libraries.
+LYQUIX_ENTRYPOINT=1
+
 # Assertions exit on the first failure. Later assertions usually depend on earlier setup (a rendered file, a
 # decryptable value), so continuing after a failure would produce a cascade of misleading errors instead of
 # the root cause. The helper prints to stderr so redirected stdout cannot hide it.
@@ -73,4 +76,15 @@ skip() {
 skip_part() {
   if [[ "${LYQUIX_TEST_STRICT:-0}" == 1 ]]; then fail "skipped in strict mode (LYQUIX_TEST_STRICT=1): $*"; fi
   printf 'SKIP: %s\n' "$*"
+}
+
+# repo_asset AREA REL [UBUNTU=24.04] -> newest repo asset for the requested effective-Ubuntu release
+repo_asset() {
+  local area=$1 rel=$2 target=${3:-24.04} ver found=""
+  for ver in $(ls -d "$area"/*/ 2>/dev/null | awk -F/ '{print $(NF-1)}' | sort -V); do
+    [[ "$(printf '%s\n%s\n' "$ver" "$target" | sort -V | head -n 1)" == "$ver" ]] || continue
+    [[ -f "$area/$ver/$rel" ]] && found="$area/$ver/$rel"
+  done
+  [[ -n "$found" ]] || return 1
+  printf '%s\n' "$found"
 }

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Version: 6.0.0
-# Static structure checks for lamp-ubuntu.sh: the visible stage banners, the stage each
+# Static structure checks for scripts/lib/24.04/installer.sh: the visible stage banners, the stage each
 # feature prompt belongs to, the Apache package install location, and the absence of
 # environment-variable overrides in production code.
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
 
-script=$(<lamp-ubuntu.sh)
-common=$(<scripts/lib/common.sh)
+script=$(<scripts/lib/24.04/installer.sh)
+common=$(<scripts/lib/24.04/common.sh)
 
 starts=(
   'STAGE 1 - BOOTSTRAP AND SHARED ASSETS'
@@ -26,13 +26,13 @@ starts=(
   'STAGE 13 - WARNINGS AND FINAL STATUS'
 )
 
-line_of() { grep -nF -- "$1" lamp-ubuntu.sh | head -1 | cut -d: -f1 || true; }
+line_of() { grep -nF -- "$1" scripts/lib/24.04/installer.sh | head -1 | cut -d: -f1 || true; }
 
 prev=0
 for stage in "${starts[@]}"; do
   start=$(line_of "#   $stage")
   [[ -n "$start" ]] || fail "missing stage start banner: $stage"
-  [[ $(grep -cF -- "#   $stage" lamp-ubuntu.sh) -eq 1 ]] || fail "duplicate stage start banner: $stage"
+  [[ $(grep -cF -- "#   $stage" scripts/lib/24.04/installer.sh) -eq 1 ]] || fail "duplicate stage start banner: $stage"
   (( start > prev )) || fail "stage start is out of order: $stage"
   prev=$start
 done
@@ -73,10 +73,19 @@ sec_start=$(line_of '#   STAGE 10 - SECURITY')
 sec_next=$(line_of '#   STAGE 11 - BACKUPS')
 (( tailnet_prompt > sec_start && tailnet_prompt < sec_next )) || fail "tailnet prompt is outside the security stage"
 
-# No environment-variable overrides in production code.
-for f in lamp-ubuntu.sh scripts/lib/common.sh scripts/lib/firewall.sh scripts/lib/tailnet.sh \
-  scripts/sbin/*.sh; do
-  if grep -nE 'LYQUIX_[A-Z]' "$f"; then fail "environment-variable override remains in $f"; fi
+# No environment-variable overrides in production code. The launcher-to-installer handoff uses only the four
+# documented internal globals, sourced libraries check the non-environment entry-point marker LYQUIX_ENTRYPOINT,
+# and every other LYQUIX_* name is rejected.
+launcher=$(<lamp-ubuntu.sh)
+for var in LYQUIX_ASSET_ROOT LYQUIX_TEMP_DIR LYQUIX_SETUP_VERSION LYQUIX_UBUNTU_RELEASE; do
+  assert_contains "$launcher" "export $var="
+done
+for f in lamp-ubuntu.sh scripts/sbin/24.04/*.sh scripts/lib/24.04/*.sh scripts/lib/24.04/setup/*.sh; do
+  [[ -f "$f" ]] || continue
+  if grep -nE 'LYQUIX_[A-Z]' "$f" \
+    | grep -vE 'LYQUIX_(ASSET_ROOT|TEMP_DIR|SETUP_VERSION|UBUNTU_RELEASE|ENTRYPOINT)([^A-Z0-9_]|$)'; then
+    fail "environment-variable override remains in $f"
+  fi
 done
 
 # MySQL mode and host come from /root/.my.cnf, not a separate state file.
@@ -84,8 +93,8 @@ assert_not_contains "$script" 'mysql.env'
 assert_not_contains "$common" 'mysql.env'
 assert_contains "$common" 'mysql_cnf_host'
 assert_contains "$common" 'mysql_cnf_port'
-assert_contains "$(<scripts/sbin/site-setup.sh)" 'mysql_cnf_host'
-assert_contains "$(<scripts/sbin/secrets-update.sh)" 'mysql_cnf_host'
+assert_contains "$(<scripts/sbin/24.04/site-setup.sh)" 'mysql_cnf_host'
+assert_contains "$(<scripts/sbin/24.04/secrets-update.sh)" 'mysql_cnf_host'
 assert_not_contains "$script" 'write_mysql_env'
 assert_not_contains "$common" 'write_mysql_env'
 assert_not_contains "$common" 'load_mysql_env'
@@ -102,5 +111,11 @@ assert_contains "$script" 'ENC_IV=$(rand_hex 16)'
 # The WordPress choice is still reported to the maintenance scripts, but through a file, not the environment.
 assert_contains "$script" 'write_features_env'
 assert_contains "$common" '/etc/lyquix/features.env'
+
+# The installer loads the strict setup.env writer from the installed root-owned copy and records the final choices.
+assert_contains "$script" '. "$LIB_DIR/setupenv.sh"'
+assert_contains "$script" 'setup_env_write /etc/lyquix/setup.env "$LYQUIX_SETUP_VERSION"'
+assert_contains "$script" 'DEPLOY_ENABLED=0'
+assert_contains "$script" 'DEPLOY_ENABLED=1'
 
 echo "PASS: installer structure"

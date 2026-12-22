@@ -19,8 +19,8 @@ cd "$(dirname "$0")/.."
 
 # Static contract checks first: they run anywhere and catch regressions in the
 # security properties even when the behavioural part cannot run.
-script=$(<scripts/sbin/daily-backup.sh)
-bash -n scripts/sbin/daily-backup.sh
+script=$(<scripts/sbin/24.04/daily-backup.sh)
+bash -n scripts/sbin/24.04/daily-backup.sh
 
 assert_contains "$script" 'umask 077'
 assert_contains "$script" 'BACKUP_DIR="${BACKUP_DIR:-/var/backups/lyquix}"'
@@ -46,9 +46,9 @@ assert_contains "$script" 'lock_open_failed'
 assert_not_contains "$script" 'BACKUP_OWNER'
 # The backup is scheduled in every mode: the template always renders BACKUP_JOB and the installer sets it
 # unconditionally (there is no backup toggle).
-assert_contains "$(<templates/cron/root-crontab.tpl)" '{{BACKUP_JOB}}'
-assert_contains "$(<lamp-ubuntu.sh)" $'backup_job=$\'# Daily 00:30 - database and web backup\\n30 0 * * * /usr/local/sbin/daily-backup.sh\''
-assert_not_contains "$(<lamp-ubuntu.sh)" '(( CONFIGURE_WORDPRESS )) && backup_job='
+assert_contains "$(<templates/24.04/cron/root-crontab.tpl)" '{{BACKUP_JOB}}'
+assert_contains "$(<scripts/lib/24.04/installer.sh)" $'backup_job=$\'# Daily 00:30 - database and web backup\\n30 0 * * * /usr/local/sbin/daily-backup.sh\''
+assert_not_contains "$(<scripts/lib/24.04/installer.sh)" '(( CONFIGURE_WORDPRESS )) && backup_job='
 assert_not_contains "$script" 'ENV_OWNER'
 assert_not_contains "$script" '$WEB_DIR/daily.tar.gz'
 assert_not_contains "$script" '/srv/www/daily.tar.gz'
@@ -100,7 +100,7 @@ touch "$tmp/my.cnf"; chmod 600 "$tmp/my.cnf"
 # root:root (the script has no owner override).
 
 backup_script="$tmp/daily-backup.sh"
-sed -e "s#^LIB_DIR=.*#LIB_DIR=$PWD/scripts/lib#" -e "s#^LOG_FILE=.*#LOG_FILE=$tmp/backup.log#" scripts/sbin/daily-backup.sh >"$backup_script"
+sed -e "s#^LIB_DIR=.*#LIB_DIR=$PWD/scripts/lib/24.04#" -e "s#^LOG_FILE=.*#LOG_FILE=$tmp/backup.log#" scripts/sbin/24.04/daily-backup.sh >"$backup_script"
 run_backup() { # extra env assignments...
   # Every path is redirected into the temp tree; TMPDIR-style isolation keeps
   # the test from touching /var/backups, /etc or a real S3 mount.
@@ -144,7 +144,7 @@ assert_contains "$(<"$tmp/backup.log")" 'run_status=ok'
 assert_not_contains "$script" 'localhost'
 assert_not_contains "$script" '--host'
 assert_not_contains "$script" '--password'
-if grep -nE '(mysqladmin|mysqlcheck|mysqldump)[^#]* (-h|-u|-P|--user|--port)\b' scripts/sbin/daily-backup.sh; then fail "backup passes connection arguments"; fi
+if grep -nE '(mysqladmin|mysqlcheck|mysqldump)[^#]* (-h|-u|-P|--user|--port)\b' scripts/sbin/24.04/daily-backup.sh; then fail "backup passes connection arguments"; fi
 printf '[client]\nhost=db.example.com\nport=3307\nuser=admin\npassword="secret"\n' >"$tmp/remote.my.cnf"
 chmod 600 "$tmp/remote.my.cnf"; cp "$tmp/remote.my.cnf" "$tmp/remote.my.cnf.keep"
 run_backup MY_CNF="$tmp/remote.my.cnf"

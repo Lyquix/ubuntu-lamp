@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Version: 6.0.0
-# Tests set_php_ini (the ini editor in scripts/lib/common.sh) and the PHP hardening directives that
-# lamp-ubuntu.sh applies through it.
+# Tests set_php_ini (the ini editor in scripts/lib/24.04/common.sh) and the PHP hardening directives that
+# scripts/lib/24.04/installer.sh applies through it.
 #
 # What this proves: set_php_ini replaces active and commented-out directives in place, appends keys that are
 # absent, and is idempotent; the installer applies the documented hardening values to a managed FPM conf.d
@@ -13,7 +13,7 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
-. scripts/lib/common.sh
+. scripts/lib/24.04/common.sh
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -66,7 +66,7 @@ fi
 # The installer is checked as text on purpose: running it would reconfigure the machine. The literals include
 # ${PHP_VERSION} because that is how the path is written in the script, which also pins that the directive is
 # applied to the versioned PHP tree rather than a hard-coded version.
-script=$(<lamp-ubuntu.sh)
+script=$(<scripts/lib/24.04/installer.sh)
 assert_contains "$script" 'PHP_INI_FILE="/etc/php/${PHP_VERSION}/fpm/conf.d/99-lyquix.ini"'
 assert_not_contains "$script" 'set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini'
 assert_not_contains "$script" 'php.ini.orig'

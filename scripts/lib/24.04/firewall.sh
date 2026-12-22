@@ -2,7 +2,7 @@
 # shellcheck shell=bash
 # Version: 6.0.0
 # Firewall module: complete iptables/ip6tables rule sets, tested then applied atomically and persisted.
-# Sourced by lamp-ubuntu.sh after scripts/lib/common.sh and scripts/lib/tailnet.sh; entry point is firewall_setup.
+# Sourced by lamp-ubuntu.sh after scripts/lib/24.04/common.sh and scripts/lib/24.04/tailnet.sh; entry point is firewall_setup.
 # FIREWALL_MODE=tailnet (default): SSH (22) is reachable only from the tailnet CIDR arriving on tailscale0.
 # FIREWALL_MODE=public: SSH (22) is accepted from anywhere and no tailnet CIDR or interface is needed.
 # In both modes 80/443 are public and everything else is dropped.
@@ -12,7 +12,7 @@
 #
 # This file is sourced, never executed. It is installed as
 # /usr/local/lib/lyquix/firewall.sh (root:root 0644) and sourced by
-# lamp-ubuntu.sh after scripts/lib/common.sh and scripts/lib/tailnet.sh. It
+# lamp-ubuntu.sh after scripts/lib/24.04/common.sh and scripts/lib/24.04/tailnet.sh. It
 # uses common.sh for logging, prompts and validate_cidr, and reads the tailnet
 # CIDRs that tailnet_write_env stored; it never sources that env file.
 #

@@ -81,7 +81,7 @@
 #     dollars, malformed escapes and invalid IPs are rejected (read_entries).
 #
 # RELATED FILES
-#   scripts/lib/common.sh (logging, die, require_root),
+#   scripts/lib/24.04/common.sh (logging, die, require_root),
 #   lamp-ubuntu.sh (installs this script, includes the generated file,
 #   configures the 05:00 cron entry and logrotate),
 #   tests/test-bad-bot.sh (unit and real-Apache checks).

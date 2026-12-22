@@ -7,7 +7,7 @@
 # It also proves caching is left to the WordPress plugin (no mod_expires) and
 # that the obsolete X-XSS-Protection header is gone.
 #
-# No server is started: every assertion reads lamp-ubuntu.sh, so this suite is
+# No server is started: every assertion reads scripts/lib/24.04/installer.sh, so this suite is
 # fast and runs anywhere. Runtime behavior is covered by test-apache-runtime.sh.
 # External tools: bash, grep.
 
@@ -15,10 +15,10 @@ set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
 
-script=$(<lamp-ubuntu.sh)
-apache_security=$(<templates/apache2/security.conf.tpl)
-apache_tuning=$(<templates/apache2/tuning.conf.tpl)
-apache_srv_www=$(<templates/apache2/directory.conf.tpl)
+script=$(<scripts/lib/24.04/installer.sh)
+apache_security=$(<templates/24.04/apache2/security.conf.tpl)
+apache_tuning=$(<templates/24.04/apache2/tuning.conf.tpl)
+apache_srv_www=$(<templates/24.04/apache2/directory.conf.tpl)
 
 # TLS: the negative assertion matters because a plain "SSLProtocol TLSv1.2"
 # line would *replace* the default and silently drop TLS 1.3. The policy lives
@@ -31,8 +31,11 @@ assert_not_contains "$apache_security" 'SSLProtocol TLSv1.2'
 # Post-quantum hybrid key exchange is rendered on 26.04, where Apache uses OpenSSL 3.5. Ubuntu 24.04 links
 # OpenSSL 3.0 and would reject the group name, so the 24.04 profile passes an empty value.
 assert_contains "$apache_security" '{{PQ_TLS_GROUPS}}'
-assert_contains "$script" 'PQ_TLS_GROUPS='
-assert_contains "$script" 'SSLOpenSSLConfCmd Groups X25519MLKEM768:X25519:prime256v1:secp384r1'
+release24=$(<scripts/lib/24.04/release.sh)
+release26=$(<scripts/lib/26.04/release.sh)
+assert_contains "$release24" 'PQ_TLS_GROUPS='
+assert_not_contains "$release24" 'SSLOpenSSLConfCmd'
+assert_contains "$release26" 'SSLOpenSSLConfCmd Groups X25519MLKEM768:X25519:prime256v1:secp384r1'
 assert_contains "$script" 'PQ_TLS_GROUPS="$PQ_TLS_GROUPS"'
 
 # The managed settings are one conf-enabled drop-in, not edits to apache2.conf or the stock module conffiles.
@@ -81,12 +84,12 @@ done
 # Only the modules that implement these policies are enabled: reqtimeout for
 # the request limits, headers for the security headers. expires must stay off
 # because mod_expires would fight the WordPress caching plugin.
-a2enmod_line=$(grep -E '^a2enmod ' lamp-ubuntu.sh)
+a2enmod_line=$(grep -E '^a2enmod ' scripts/lib/24.04/installer.sh)
 assert_contains "$a2enmod_line" ' reqtimeout'
 assert_not_contains "$a2enmod_line" ' expires'
 assert_contains "$a2enmod_line" ' headers'
 
-if grep -nE 'Expires(Active|Default|ByType)' templates/apache2/security.conf.tpl templates/apache2/directory.conf.tpl; then
+if grep -nE 'Expires(Active|Default|ByType)' templates/24.04/apache2/security.conf.tpl templates/24.04/apache2/directory.conf.tpl; then
   fail "Apache Expires directives must not be present (caching is owned by the WordPress plugin)"
 fi
 

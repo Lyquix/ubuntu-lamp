@@ -12,9 +12,9 @@ set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
 
-script=$(<scripts/sbin/secrets-update.sh)
+script=$(<scripts/sbin/24.04/secrets-update.sh)
 
-assert_exit_code 0 bash -n scripts/sbin/secrets-update.sh
+assert_exit_code 0 bash -n scripts/sbin/24.04/secrets-update.sh
 
 # Shared library, error trap and shared logger (no local log_msg, no DEBUG trap). The library path must stay
 # overridable for tests and for a checkout, while defaulting to the installed location.
@@ -24,14 +24,14 @@ assert_contains "$script" 'trap trap_err ERR'
 
 assert_contains "$script" 'SETUP_DIR=$(setup_dir_create)'
 assert_not_contains "$script" '/srv/www/setup-'
-if grep -nE '^log_msg\(\)|LOGMSG|trap .* DEBUG' scripts/sbin/secrets-update.sh; then fail "old logger present"; fi
+if grep -nE '^log_msg\(\)|LOGMSG|trap .* DEBUG' scripts/sbin/24.04/secrets-update.sh; then fail "old logger present"; fi
 
 # Key and IV come from the root-only Apache include. Reading apache2.conf (world-readable, and no longer holds
 # these values) would either fail or pick up stale material.
 assert_contains "$script" 'SECRETS_CONF=/etc/apache2/conf-available/lyquix.conf'
 assert_contains "$script" "awk '\$1==\"SetEnv\" && \$2==\"WPCONFIG_ENCKEY\""
 assert_contains "$script" "awk '\$1==\"SetEnv\" && \$2==\"WPCONFIG_ENCIV\""
-if grep -n '/etc/apache2/apache2.conf' scripts/sbin/secrets-update.sh; then fail "reads apache2.conf"; fi
+if grep -n '/etc/apache2/apache2.conf' scripts/sbin/24.04/secrets-update.sh; then fail "reads apache2.conf"; fi
 
 # Plaintext is preserved before encryption and used by ALTER USER; no encrypted ALTER USER, no -p. MySQL needs the
 # actual password, and the rollback needs the previous one, so the plain values cannot be overwritten in place.
@@ -50,17 +50,17 @@ assert_contains "$script" 'alter_user "${dbusers_plain[$env]}" "${dbpasss_plain[
 assert_contains "$script" 'alter_user "${dbusers_plain[$env]}" "${old_dbpasss[$env]}"'
 # Exactly two call sites: the forward rotation and the rollback. A third call would mean a path that changes a
 # password without the matching file install (or vice versa).
-assert_eq 2 "$(grep -c 'alter_user "' scripts/sbin/secrets-update.sh)" "alter_user is only called to rotate and to roll back"
+assert_eq 2 "$(grep -c 'alter_user "' scripts/sbin/24.04/secrets-update.sh)" "alter_user is only called to rotate and to roll back"
 assert_contains "$script" 'MYSQL_CNF=/root/.my.cnf'
 assert_contains "$script" '--defaults-extra-file="$MYSQL_CNF"'
-if grep -nE 'mysql.* -p|mysqlrootpsw|MYSQL_PWD|ALTER USER.*(dbusers|dbpasss)\[' scripts/sbin/secrets-update.sh; then fail "root password or encrypted ALTER USER"; fi
-if grep -nE "openssl enc -aes-256-cbc|openssl rand -base64" scripts/sbin/secrets-update.sh; then fail "legacy encryption present"; fi
+if grep -nE 'mysql.* -p|mysqlrootpsw|MYSQL_PWD|ALTER USER.*(dbusers|dbpasss)\[' scripts/sbin/24.04/secrets-update.sh; then fail "root password or encrypted ALTER USER"; fi
+if grep -nE "openssl enc -aes-256-cbc|openssl rand -base64" scripts/sbin/24.04/secrets-update.sh; then fail "legacy encryption present"; fi
 
 # Order inside main: old credentials, then the whole bundle, then MySQL. The ordering is the safety property:
 # reading old credentials can fail without side effects, bundle generation is local and reversible, and MySQL is
 # the first irreversible change, so it must happen only after validation. A position helper compares the text
 # offsets because these are calls in one function, not separately runnable steps.
-main_body=$(sed -n '/^main() {$/,/^}$/p' scripts/sbin/secrets-update.sh)
+main_body=$(sed -n '/^main() {$/,/^}$/p' scripts/sbin/24.04/secrets-update.sh)
 pos() { local before=${main_body%%"$1"*}; printf '%s' "${#before}"; }
 for step in read_old_credentials generate_secret_files validate_bundle rotate_and_install; do assert_contains "$main_body" "$step"; done
 (( $(pos read_old_credentials) < $(pos generate_secret_files) )) || fail "old credentials must be read before the bundle"
@@ -71,7 +71,7 @@ for step in read_old_credentials generate_secret_files validate_bundle rotate_an
 for name in wp-secrets.php wp-config.php deploy-config.php htaccess.base htaccess.404 htaccess.redirects htaccess.development htaccess.staging htaccess.production; do
   assert_contains "$script" "$name.tpl"
 done
-if grep -nE "WP_SECRETS=|WP_CONFIG=|HTACCESS=|DEPLOYCONFIG=|<<'EOF'" scripts/sbin/secrets-update.sh; then fail "inline generated file present"; fi
+if grep -nE "WP_SECRETS=|WP_CONFIG=|HTACCESS=|DEPLOYCONFIG=|<<'EOF'" scripts/sbin/24.04/secrets-update.sh; then fail "inline generated file present"; fi
 assert_contains "$script" 'rand_hex 32'
 assert_contains "$script" 'HTPASS=review'
 assert_contains "$script" 'dev_domain="dev.$domain"'
@@ -81,8 +81,8 @@ assert_contains "$script" 'mktemp "$SETUP_DIR/deploy.php.XXXXXX"'
 assert_not_contains "$script" '-o "$SETUP_DIR/deploy.php"'
 
 # Nothing in the setup tree is chowned and no secrets are logged
-if grep -nE 'chown' scripts/sbin/secrets-update.sh; then fail "chown present"; fi
-if grep -nE 'log_(msg|error).*(ENC_KEY|ENC_IV|dbpass|dbuser|dbname|HTPASS|\$value|ACCESS_TOKEN|tokens\[|_plain|old_dbpasss|\$err)' scripts/sbin/secrets-update.sh; then fail "secret passed to the log"; fi
+if grep -nE 'chown' scripts/sbin/24.04/secrets-update.sh; then fail "chown present"; fi
+if grep -nE 'log_(msg|error).*(ENC_KEY|ENC_IV|dbpass|dbuser|dbname|HTPASS|\$value|ACCESS_TOKEN|tokens\[|_plain|old_dbpasss|\$err)' scripts/sbin/24.04/secrets-update.sh; then fail "secret passed to the log"; fi
 
 # ---- Behavior with stubbed network and MySQL tools ----
 # The script runs against throwaway tools so the assertions can see exactly what it downloaded, what it passed to
@@ -147,17 +147,17 @@ chmod +x "$tmp/bin"/*
 
 # Source the shared helpers, then define each function from the script without running its top-level code. This
 # keeps the real prompt/validation/rollback logic while every external tool comes from $tmp/bin.
-. scripts/lib/common.sh
+. scripts/lib/24.04/common.sh
 for fn in load_encryption_key ask_domains ask_credentials read_live_secret decrypt_value read_old_credentials alter_user site_dest preflight_site_files \
   install_site_env restore_site_env report_rotation rotate_and_install generate_secret_files validate_bundle main; do
-  eval "$(sed -n "/^$fn() {\$/,/^}\$/p" scripts/sbin/secrets-update.sh)"
+  eval "$(sed -n "/^$fn() {\$/,/^}\$/p" scripts/sbin/24.04/secrets-update.sh)"
 done
 
 # Globals the extracted functions expect. DIVIDER is the prompt separator, TEMPLATE_DIR the real templates, and
 # SITE_ROOT a throwaway tree. The owner/group overrides make install_site_files write as the test user, so modes
 # and ownership can be checked without root. MYSQL_CNF is a stand-in for /root/.my.cnf.
 DIVIDER="--"
-TEMPLATE_DIR="$PWD/templates"
+TEMPLATE_DIR="$PWD/templates/24.04"
 SITE_ROOT="$tmp/www"
 SITE_OWNER=$(id -un); SITE_GROUP=$(id -gn)
 MYSQL_CNF_OWNER=$(id -un):$(id -gn)
@@ -498,7 +498,7 @@ assert_eq localhost "$(read_live_secret "$SETUP_DIR/wp-secrets.php" DB_HOST deve
 
 # 7c. WordPress disabled in features.env: there is no wp-secrets.php to rotate, so main stops before the first prompt
 # is answered, before the setup directory, any generated file, MySQL or a site is touched.
-assert_contains "$(sed -n '/^main() {$/,/^}$/p' scripts/sbin/secrets-update.sh)" 'load_features_env || die'
+assert_contains "$(sed -n '/^main() {$/,/^}$/p' scripts/sbin/24.04/secrets-update.sh)" 'load_features_env || die'
 write_features_env "$FEATURES_ENV_FILE" 0
 make_world 22
 setup_before=$(ls -A "$SETUP_DIR")

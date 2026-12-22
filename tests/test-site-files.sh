@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Version: 6.0.0
-# Shared site-file helpers in scripts/lib/common.sh: install_site_files, restore_site_file_ownership, secure_site_logs,
+# Shared site-file helpers in scripts/lib/24.04/common.sh: install_site_files, restore_site_file_ownership, secure_site_logs,
 # write_site_auth, url_encode, the managed root crontab block; and file-permissions.sh, which must leave the
 # generated files root-owned.
 #
@@ -10,7 +10,7 @@ set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 repo=$PWD
 . tests/lib.sh
-. scripts/lib/common.sh
+. scripts/lib/24.04/common.sh
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -26,11 +26,11 @@ SITE_OWNER=$me SITE_GROUP=$grp WEB_USER=$me LOG_GROUP=$grp
 
 # Every script uses the one installer; no script installs site files as www-data. A second install path would
 # bypass the preflight/staging logic, and web-user ownership would let a compromised site rewrite its own config.
-for script in lamp-ubuntu.sh scripts/sbin/site-setup.sh scripts/sbin/secrets-update.sh; do
+for script in scripts/lib/24.04/installer.sh scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh; do
   assert_contains "$(<"$script")" 'install_site_files "$SETUP_DIR"'
   if grep -nE 'install( -m [0-7]+)? -o (www-data|"\$WEB_USER")' "$script"; then fail "$script installs files owned by the web user"; fi
 done
-if grep -nE 'chown -R www-data:www-data /srv/www *$' lamp-ubuntu.sh; then fail "recursive chown of /srv/www hands installed files back to www-data on a rerun"; fi
+if grep -nE 'chown -R www-data:www-data /srv/www *$' scripts/lib/24.04/installer.sh; then fail "recursive chown of /srv/www hands installed files back to www-data on a rerun"; fi
 
 # ---- install_site_files
 # make_setup writes the full set of generated config files (plus .htpasswd and any extra deploy files passed in),
@@ -100,17 +100,17 @@ secure_site_logs "$tmp/newsite"
 assert_file_mode "$tmp/newsite/logs" 750
 ln -s "$tmp" "$tmp/linksite-logs"; mkdir -p "$tmp/linksite"; ln -s "$tmp" "$tmp/linksite/logs"
 assert_exit_code 1 secure_site_logs "$tmp/linksite" 2>/dev/null
-for script in lamp-ubuntu.sh scripts/sbin/site-setup.sh; do assert_contains "$(<"$script")" 'secure_site_logs "/srv/www/'; done
+for script in scripts/lib/24.04/installer.sh scripts/sbin/24.04/site-setup.sh; do assert_contains "$(<"$script")" 'secure_site_logs "/srv/www/'; done
 
 # ---- Log rotation: site logs are created 0640, never world-readable. logrotate's `create` mode is part of the
 # generated stanza, so a future edit to 0644 would silently expose the rotated deploy logs.
-lamp=$(<lamp-ubuntu.sh)
-if grep -nE 'create 6[0-7][4-7]' lamp-ubuntu.sh; then fail "logrotate creates world-readable logs"; fi
+lamp=$(<scripts/lib/24.04/installer.sh)
+if grep -nE 'create 6[0-7][4-7]' scripts/lib/24.04/installer.sh; then fail "logrotate creates world-readable logs"; fi
 assert_contains "$lamp" $'/srv/www/*/logs/access.log {\n\tmonthly\n\tmissingok\n\trotate 12\n\tcompress\n\tnotifempty\n\tcreate 640 www-data adm\n}'
 # Extract the heredoc inside SITE_LOGROTATE="$(cat <<'EOF' ... EOF)" by dropping the assignment lines and the
 # final ")" line, then point the paths and owner at the temp tree. -d only parses; it does not rotate anything.
 if command -v logrotate >/dev/null; then
-  sed -n '/^SITE_LOGROTATE="\$($/,/^)"$/p' lamp-ubuntu.sh | sed '1,2d;$d' | sed '$d' | sed "s#/srv/www#$tmp/www#g; s#www-data adm#$me $grp#" >"$tmp/site.logrotate"
+  sed -n '/^SITE_LOGROTATE="\$($/,/^)"$/p' scripts/lib/24.04/installer.sh | sed '1,2d;$d' | sed '$d' | sed "s#/srv/www#$tmp/www#g; s#www-data adm#$me $grp#" >"$tmp/site.logrotate"
   assert_contains "$(<"$tmp/site.logrotate")" 'logs/error.log {'
   logrotate -d -s "$tmp/lr.state" "$tmp/site.logrotate" >"$tmp/lr.out" 2>&1 || fail "logrotate rejected the site stanzas: $(<"$tmp/lr.out")"
 fi
@@ -136,7 +136,7 @@ assert_eq "" "$(find "$auth" -name '.site-auth.*')" "no temporary files left"
 # of the function was left behind, and that tokens are hex rather than URL-unsafe base64.
 assert_eq 'feature%2Fa%20b%26c%3Fd%3De' "$(url_encode 'feature/a b&c?d=e')" "url_encode"
 assert_eq 'release-1.0_x~y' "$(url_encode 'release-1.0_x~y')" "url_encode safe chars"
-for script in lamp-ubuntu.sh scripts/sbin/site-setup.sh scripts/sbin/secrets-update.sh; do
+for script in scripts/lib/24.04/installer.sh scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh; do
   assert_contains "$(<"$script")" 'branch_q=$(url_encode "${branches[$env]}")'
   if grep -nE '^url_encode\(\)' "$script"; then fail "$script has its own url_encode"; fi
   if grep -n 'openssl rand -base64' "$script"; then fail "$script still makes base64 tokens"; fi
@@ -175,13 +175,13 @@ assert_not_contains "$cron" $'\n\n\n'
 assert_exit_code 1 crontab_install_block "$tmp/missing" 2>/dev/null
 # The installer's own block is the one installed
 assert_contains "$lamp" 'crontab_install_block "$CRON_BLOCK" || die "cannot install the root crontab"'
-if grep -nE 'crontab -l *>' lamp-ubuntu.sh; then fail "unguarded crontab -l"; fi
+if grep -nE 'crontab -l *>' scripts/lib/24.04/installer.sh; then fail "unguarded crontab -l"; fi
 
 # ---- file-permissions.sh: www-data gets the site, never the generated files. The script is run from a copy whose
 # The script copy points at $tmp/lib, and chown is stubbed to record its arguments: that log proves the generated files
 # are never handed to the web user even transiently, which a final mode check alone could not show.
-fp_lib="$tmp/lib"; mkdir -p "$fp_lib"; cp scripts/lib/common.sh "$fp_lib/common.sh"
-fp_script="$tmp/file-permissions.sh"; sed "s#^LIB_DIR=.*#LIB_DIR=$fp_lib#" scripts/sbin/file-permissions.sh >"$fp_script"
+fp_lib="$tmp/lib"; mkdir -p "$fp_lib"; cp scripts/lib/24.04/common.sh "$fp_lib/common.sh"
+fp_script="$tmp/file-permissions.sh"; sed "s#^LIB_DIR=.*#LIB_DIR=$fp_lib#" scripts/sbin/24.04/file-permissions.sh >"$fp_script"
 www="$tmp/www"; s1="$www/one.example.com"
 mkdir -p "$s1/public_html/wp-content/themes/t1/node_modules/.bin" "$s1/logs"
 for f in "${SITE_CONFIG_FILES[@]}" deploy-config.php deploy.php; do echo x >"$s1/public_html/$f"; chmod 666 "$s1/public_html/$f"; done
@@ -229,7 +229,7 @@ chmod 666 "$s1/public_html/wp-config.php"; : >"$CHOWN_LOG"
 fp 1
 assert_file_mode "$s1/public_html/wp-config.php" 440
 if grep -E "^www-data:www-data .*public_html/wp-config.php" "$CHOWN_LOG"; then fail "theme mode touched wp-config.php"; fi
-fpscript=$(<scripts/sbin/file-permissions.sh)
+fpscript=$(<scripts/sbin/24.04/file-permissions.sh)
 assert_not_contains "$fpscript" 'chown -R www-data:www-data /srv/www/*'
 assert_not_contains "$fpscript" 'chmod 440 /srv/www/'
 

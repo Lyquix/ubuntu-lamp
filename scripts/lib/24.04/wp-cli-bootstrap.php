@@ -37,8 +37,8 @@
  *     contains them.
  *
  * RELATED FILES
- *   templates/public_html/wp-secrets.php.tpl (consumes WPCONFIG_ENCKEY/WPCONFIG_ENCIV),
- *   scripts/sbin/secrets-update.sh (rewrites the env file on key rotation),
+ *   templates/24.04/public_html/wp-secrets.php.tpl (consumes WPCONFIG_ENCKEY/WPCONFIG_ENCIV),
+ *   scripts/sbin/24.04/secrets-update.sh (rewrites the env file on key rotation),
  *   lamp-ubuntu.sh (installs this file and writes the WP-CLI config.yml).
  */
 

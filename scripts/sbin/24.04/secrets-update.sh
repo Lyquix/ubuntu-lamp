@@ -48,8 +48,8 @@
 #   files are 0600 in /root and installed as root:www-data 0440/0640.
 #
 # Related files:
-#   scripts/lib/common.sh, templates/*.tpl, scripts/sbin/site-setup.sh,
-#   scripts/sbin/file-permissions.sh, scripts/sbin/wp-cron.sh.
+#   scripts/lib/24.04/common.sh, templates/24.04/*.tpl, scripts/sbin/24.04/site-setup.sh,
+#   scripts/sbin/24.04/file-permissions.sh, scripts/sbin/24.04/wp-cron.sh.
 
 # Fail fast: -e stops on an unchecked command, -u rejects unset variables, -o pipefail keeps the
 # status of a failing pipeline stage, and -E makes trap_err run inside functions and subshells too.

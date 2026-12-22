@@ -21,7 +21,7 @@ cd "$(dirname "$0")/.."
 # - wp-json/wp/v2/users and ?author=N are the two user-enumeration vectors
 # - the front-controller rule is present; the base is concatenated last so this is the final routing decision
 # The needles are single-quoted because they are regex text: escaping must match the template literally.
-base=$(<templates/public_html/htaccess.base.tpl)
+base=$(<templates/24.04/public_html/htaccess.base.tpl)
 for needle in 'debug\.log' 'wp-content/(uploads|cache|upgrade)/.*\.(php|phtml|php[0-9]|phps|pht|phar)' \
   'xmlrpc.php' 'readme\.html' 'license\.txt' 'wp-json/wp/v2/users' 'QUERY_STRING} (^|&)author=' \
   'QUERY_STRING} (^|&)rest_route=' 'RewriteRule ^(index\.php)?$ - [F,L]' \
@@ -38,7 +38,7 @@ assert_not_contains "$base" 'VirtualHost'
 
 # The same portability rule applies to every fragment, because deploy concatenates all of them into one file.
 # Checking the whole glob catches a new fragment that accidentally imports a server-only directive.
-for tpl in templates/public_html/htaccess.*.tpl; do
+for tpl in templates/24.04/public_html/htaccess.*.tpl; do
   assert_not_contains "$(<"$tpl")" 'Expires'
 done
 
@@ -48,7 +48,7 @@ done
 # goes last so its catch-all WordPress rewrite is the final routing rule. The test pins the literal `cat`
 # command in the deploy template; if the command is reshaped, it fails loudly rather than silently skipping
 # the order check.
-cmd=$(grep -F 'cat {$dir}/.htaccess.{$env}' templates/public_html/deploy-config.php.tpl) || fail "deploy concatenation command missing"
+cmd=$(grep -F 'cat {$dir}/.htaccess.{$env}' templates/24.04/public_html/deploy-config.php.tpl) || fail "deploy concatenation command missing"
 # Extract just the fragment tokens in the order they appear. The bare `.htaccess` is matched with a trailing
 # space to distinguish it from the dotted fragments, and `tr -d ' '` drops that separator before comparing.
 order=$(grep -o -E '\.htaccess(\.\{\$env\}|\.redirects|\.404| )' <<<"$cmd" | tr -d ' ')
@@ -59,19 +59,19 @@ assert_eq "$expected" "$order" "deploy concatenation order"
 # All three entry points (first install, per-site setup, secrets rotation) must render the base fragment into
 # the private setup directory at 0600; the shared installer later moves it into place. Missing it in any one
 # path would leave that path with no deny rules.
-for script in scripts/sbin/site-setup.sh lamp-ubuntu.sh scripts/sbin/secrets-update.sh; do
+for script in scripts/sbin/24.04/site-setup.sh scripts/lib/24.04/installer.sh scripts/sbin/24.04/secrets-update.sh; do
   assert_contains "$(<"$script")" '.htaccess'
   assert_contains "$(<"$script")" 'htaccess.base.tpl" "$SETUP_DIR/.htaccess" 0600'
 done
-# One shared installer (scripts/lib/common.sh): config files 0440 in public_html, .htpasswd 0640 in the site root
+# One shared installer (scripts/lib/24.04/common.sh): config files 0440 in public_html, .htpasswd 0640 in the site root
 # 0440 means Apache's group can read the config but neither the site nor a compromised process can rewrite its
 # own deny rules. .htpasswd lives in the site root, outside public_html, so it is readable by Apache but never
 # served as a document.
-assert_contains "$(<scripts/lib/common.sh)" 'dests+=("$site_dir/public_html/$name"); modes+=(0440)'
-assert_contains "$(<scripts/lib/common.sh)" 'dests+=("$site_dir/.htpasswd"); modes+=(0640)'
+assert_contains "$(<scripts/lib/24.04/common.sh)" 'dests+=("$site_dir/public_html/$name"); modes+=(0440)'
+assert_contains "$(<scripts/lib/24.04/common.sh)" 'dests+=("$site_dir/.htpasswd"); modes+=(0640)'
 # The three callers must delegate to that single implementation. Failing when a script grows its own installer
 # function prevents the copies from drifting and installing different modes or file sets.
-for script in scripts/sbin/site-setup.sh lamp-ubuntu.sh scripts/sbin/secrets-update.sh; do
+for script in scripts/sbin/24.04/site-setup.sh scripts/lib/24.04/installer.sh scripts/sbin/24.04/secrets-update.sh; do
   assert_contains "$(<"$script")" 'install_site_files "$SETUP_DIR" '
   if grep -nE '^(install_generated_files?|install_site_files)\(\)' "$script"; then fail "$script defines its own site file installer"; fi
 done
@@ -80,7 +80,7 @@ done
 # The denies are deliberately centralized in the site's .htaccess so they ship with the files and apply only to
 # the intended paths. A `Require all denied` in the vhost would apply to the whole document root and lock the
 # site out, so none of the installers may emit one.
-for script in lamp-ubuntu.sh scripts/sbin/site-setup.sh scripts/sbin/secrets-update.sh; do
+for script in scripts/lib/24.04/installer.sh scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh; do
   assert_not_contains "$(<"$script")" 'Require all denied'
 done
 

@@ -42,7 +42,7 @@
 #   - a new root-only /root/lamp-setup-* directory holding the rendered bundle, a 0600
 #     credentials.txt, the site-setup log and previous/ copies of replaced site files;
 #   - /etc/lyquix/site-auth/<staging|development domain>.env for wp-cron.sh;
-#   - the generated files are installed into every site by install_site_files() (scripts/lib).
+#   - the generated files are installed into every site by install_site_files() (scripts/lib/24.04).
 #     Without WordPress the run stops before any change if a target site still has
 #     public_html/wp-config.php, so a live WordPress site is never given the generic .htaccess.
 #
@@ -56,8 +56,8 @@
 #   where a compromised site can write.
 #
 # Related files:
-#   scripts/lib/common.sh, templates/*.tpl, lamp-ubuntu.sh, scripts/sbin/secrets-update.sh,
-#   scripts/sbin/file-permissions.sh, scripts/sbin/wp-cron.sh.
+#   scripts/lib/24.04/common.sh, templates/24.04/*.tpl, lamp-ubuntu.sh, scripts/sbin/24.04/secrets-update.sh,
+#   scripts/sbin/24.04/file-permissions.sh, scripts/sbin/24.04/wp-cron.sh.
 
 # Fail fast: -e stops on an unchecked command, -u rejects unset variables, -o pipefail keeps the
 # status of a failing pipeline stage, and -E makes trap_err run inside functions and subshells too.

@@ -13,7 +13,7 @@
 #
 # WHO RUNS IT / SCHEDULE
 #   Installed as /usr/local/sbin/wp-cron.sh (root:root 0750) and started every
-#   minute by the managed root-crontab block from templates/cron/root-crontab.tpl. The script needs root to
+#   minute by the managed root-crontab block from templates/24.04/cron/root-crontab.tpl. The script needs root to
 #   read the 0600 site-auth files and write the log; the HTTP request itself runs as
 #   www-data inside Apache, so WordPress never executes as root.
 #
@@ -72,9 +72,9 @@
 #     that cron ran.
 #
 # RELATED FILES
-#   scripts/lib/wp-cron-detect.php (static DISABLE_WP_CRON detection),
-#   scripts/lib/common.sh (write_site_auth and log helpers),
-#   templates/public_html/wp-config.php.tpl (defines DISABLE_WP_CRON),
+#   scripts/lib/24.04/wp-cron-detect.php (static DISABLE_WP_CRON detection),
+#   scripts/lib/24.04/common.sh (write_site_auth and log helpers),
+#   templates/24.04/public_html/wp-config.php.tpl (defines DISABLE_WP_CRON),
 #   lamp-ubuntu.sh (installs this script, the cron.d entry and logrotate),
 #   tests/test-wp-cron.sh and tests/test-wp-cron-runtime.sh.
 # --- Shell options -----------------------------------------------------------

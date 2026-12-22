@@ -13,7 +13,7 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
-. scripts/lib/common.sh
+. scripts/lib/24.04/common.sh
 
 command -v php >/dev/null || skip "php not installed"
 
@@ -43,8 +43,8 @@ done
 
 # wp-secrets.php holds decrypted credentials at runtime, so it is rendered 600. wp-config.php contains no
 # secrets itself (it only references $_WP_SECRETS) and is world-readable like a normal web file.
-render_template templates/public_html/wp-secrets.php.tpl "$tmp/wp-secrets.php" 600 "${secrets_args[@]}"
-render_template templates/public_html/wp-config.php.tpl "$tmp/wp-config.php" 644
+render_template templates/24.04/public_html/wp-secrets.php.tpl "$tmp/wp-secrets.php" 600 "${secrets_args[@]}"
+render_template templates/24.04/public_html/wp-config.php.tpl "$tmp/wp-config.php" 644
 
 # Syntax check with the real parser: catches escaping mistakes in the substituted ciphertexts that grep
 # assertions would miss. The placeholder grep is belt-and-braces: render_template already fails on unresolved
@@ -73,7 +73,7 @@ assert_contains "$config" "define('WP_DEBUG_LOG', !\$_WP_SECRETS['WP_DEBUG_DISPL
 # Non-WordPress mode installs an intentionally empty .htaccess fragment instead of the WordPress base. A
 # non-WordPress site has no wp-content or WordPress sensitive files to protect, so the fragment carries no rules at
 # all; the environment fragments and deploy configuration assemble around it.
-render_template templates/public_html/htaccess.nonwordpress.tpl "$tmp/htaccess.nonwordpress" 600
+render_template templates/24.04/public_html/htaccess.nonwordpress.tpl "$tmp/htaccess.nonwordpress" 600
 plain=$(<"$tmp/htaccess.nonwordpress")
 assert_contains "$plain" 'Base .htaccess fragment for sites without WordPress'
 for rule in 'RewriteRule' 'FilesMatch' 'Require all denied' 'wp-content' 'wp-config' 'wp-secrets' 'deploy-config'   'BEGIN WordPress' 'wp-json' 'rest_route' 'author=' 'xmlrpc' '/index.php'; do
@@ -83,14 +83,14 @@ done
 # The installer renders the WordPress files, WP-CLI bootstrap, WP-Cron setup and debug logrotate only when
 # CONFIGURE_WORDPRESS is 1, and picks the non-WordPress .htaccess otherwise. The checks look at the guarded code
 # so a stage added outside the guard is noticed; the end-to-end behaviour is in test-lamp-flow.sh.
-installer=$(<lamp-ubuntu.sh)
+installer=$(<scripts/lib/24.04/installer.sh)
 assert_contains "$installer" 'htaccess.nonwordpress.tpl'
 for marker in 'wp-secrets.php.tpl' 'wp-config.php.tpl' 'Configure WP-CLI bootstrap' 'lyquix-wp-cron' 'logrotate.d/wordpress'; do
-  line=$(grep -n -- "$marker" lamp-ubuntu.sh | grep -v '^[0-9]*:[[:space:]]*#' | head -1 | cut -d: -f1)
+  line=$(grep -n -- "$marker" scripts/lib/24.04/installer.sh | grep -v '^[0-9]*:[[:space:]]*#' | head -1 | cut -d: -f1)
   [[ -n "$line" ]] || fail "installer no longer mentions $marker"
-  guard=$(head -n "$line" lamp-ubuntu.sh | grep -n '^if (( CONFIGURE_WORDPRESS )); then' | tail -1 | cut -d: -f1)
+  guard=$(head -n "$line" scripts/lib/24.04/installer.sh | grep -n '^if (( CONFIGURE_WORDPRESS )); then' | tail -1 | cut -d: -f1)
   [[ -n "$guard" ]] || fail "$marker is not inside a CONFIGURE_WORDPRESS guard"
-  closed=$(sed -n "$((guard + 1)),$((line - 1))p" lamp-ubuntu.sh | grep -c '^fi$' || true)
+  closed=$(sed -n "$((guard + 1)),$((line - 1))p" scripts/lib/24.04/installer.sh | grep -c '^fi$' || true)
   assert_eq 0 "$closed" "$marker stays inside its CONFIGURE_WORDPRESS guard"
 done
 

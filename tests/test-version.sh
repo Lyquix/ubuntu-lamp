@@ -29,6 +29,14 @@ while IFS= read -r file; do
   done < <(grep -nE 'Version: [0-9]+\.[0-9]+\.[0-9]+' "$file" || true)
 done < <(git ls-files)
 
+# New files that are still untracked carry the same version marker requirement.
+for file in scripts/lib/24.04/installer.sh scripts/lib/24.04/release-tags.sh; do
+  [[ -f "$file" ]] || fail "missing $file"
+  if ! grep -qF "Version: $version" "$file"; then
+    missing+=("$file")
+  fi
+done
+
 if (( ${#missing[@]} )); then
   printf 'missing version marker (%s):\n' "$version" >&2
   printf '  %s\n' "${missing[@]}" >&2

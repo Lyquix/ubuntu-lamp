@@ -10,13 +10,13 @@ set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
 
-script=$(<lamp-ubuntu.sh)
+script=$(<scripts/lib/24.04/installer.sh)
 
 # Install lists: the first range starts at the utilities echo and ends at the Certbot section; the PHP packages
 # are installed later, in the web tier after Apache is configured. Both ranges cover the apt install commands
 # and only those.
-install_lists=$(sed -n '/^echo "Installing utilities/,/^# Install CertBot/p' lamp-ubuntu.sh
-  sed -n '/^echo "Installing PHP/,/^done/p' lamp-ubuntu.sh)
+install_lists=$(sed -n '/^echo "Installing utilities/,/^# Install CertBot/p' scripts/lib/24.04/installer.sh
+  sed -n '/^echo "Installing PHP/,/^done/p' scripts/lib/24.04/installer.sh)
 
 assert_contains "$install_lists" '"libapache2-mod-security2"'
 assert_contains "$install_lists" '"php${PHP_VERSION}-fpm"'
@@ -48,7 +48,7 @@ assert_not_contains "$script" 'MODSEC_RULE_ENGINE'
 # banner and the next section, rewrite /etc paths into $work, and run it with a minimal environment.
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-sed -n '/^echo "Configuring ModSecurity..."/,/^# Set up Bad Bots Blocker/p' lamp-ubuntu.sh | sed '$d' \
+sed -n '/^echo "Configuring ModSecurity..."/,/^# Set up Bad Bots Blocker/p' scripts/lib/24.04/installer.sh | sed '$d' \
   | sed -e "s#/etc/modsecurity#$work/modsecurity#g" -e "s#/etc/apache2#$work/apache2#g" >"$work/modsec.sh"
 
 # apachectl configtest is stubbed: CONFIGTEST lists the results of successive calls (default: always ok). The
@@ -100,7 +100,7 @@ assert_contains "$sec2" "IncludeOptional $work/modsecurity/rules/*.conf"
 order=$(grep -o 'IncludeOptional .*' <<<"$sec2" | sed "s#IncludeOptional $work/modsecurity/##")
 assert_eq $'owasp-crs-setup.conf\nplugins/*-config.conf\nplugins/*-before.conf\nrules/*.conf\nplugins/*-after.conf' "$order" "CRS include order"
 # The body limit matches Apache's LimitRequestBody, so uploads PHP accepts are not cut by ModSecurity
-assert_contains "$(<templates/apache2/security.conf.tpl)" 'LimitRequestBody 67108864'
+assert_contains "$(<templates/24.04/apache2/security.conf.tpl)" 'LimitRequestBody 67108864'
 # Apache checks the new configuration before it is reloaded; the backups are removed after success
 assert_eq $'apachectl configtest\nsystemctl reload apache2' "$(<"$work/calls")" "configtest before reload"
 
@@ -143,7 +143,7 @@ if run_modsec; then fail "missing recommended config accepted"; fi
 # Staging/development-only engine override: written outside the global config, included only by their vhosts. The
 # extraction ends at the development vhost echo so it includes the nonprod file creation and the three vhost
 # heredocs, but not the rest of the installer.
-sed -n '/^# ModSecurity mode for staging and development only/,/^echo -e "\$VIRTUALHOST" >\/etc\/apache2\/sites-available\/\$dev_domain.conf/p' lamp-ubuntu.sh \
+sed -n '/^# ModSecurity mode for staging and development only/,/^echo -e "\$VIRTUALHOST" >\/etc\/apache2\/sites-available\/\$dev_domain.conf/p' scripts/lib/24.04/installer.sh \
   | sed -e "s#/etc/modsecurity#$work/modsecurity#g" -e "s#/etc/apache2/sites-available#$work/sites#g" >"$work/vhosts.sh"
 [[ -s "$work/vhosts.sh" ]] || fail "could not extract the virtual host block"
 # The block reads the domain variables the installer sets after prompting; the fixture keeps production and the
@@ -176,7 +176,7 @@ assert_not_contains "$(<"$work/sites/prod.test.conf")" 'SecRuleEngine'
 if run_vhosts Off; then fail "invalid MODSEC_NONPROD_ENGINE accepted"; fi
 assert_contains "$(<"$work/err")" 'MODSEC_NONPROD_ENGINE must be On or DetectionOnly'
 # site-setup.sh regenerates the same vhosts and must keep the include
-site_setup=$(<scripts/sbin/site-setup.sh)
+site_setup=$(<scripts/sbin/24.04/site-setup.sh)
 assert_contains "$site_setup" 'SetEnv WPCONFIG_ENVNAME staging
 	IncludeOptional /etc/modsecurity/lyquix-nonprod.conf'
 assert_contains "$site_setup" 'SetEnv WPCONFIG_ENVNAME development

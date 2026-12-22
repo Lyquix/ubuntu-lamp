@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.."
 . tests/lib.sh
 
 # Read the installer once; the static assertions below inspect it without executing it.
-script=$(<lamp-ubuntu.sh)
+script=$(<scripts/lib/24.04/installer.sh)
 
 # The setup directory holds plaintext secrets during generation: it must be root-only (created under /root) and
 # outside the document root, and its log may not be readable by the web user.
@@ -25,19 +25,19 @@ assert_contains "$script" 'encrypt_value'
 
 # The old local log_msg, LOGMSG array and DEBUG trap are gone: they bypassed the shared logger, and a DEBUG trap
 # that echoed every command would print secrets. Both must stay out of the installer.
-if grep -nE '^log_msg\(\)|LOGMSG|trap .* DEBUG|trap_error' lamp-ubuntu.sh; then
+if grep -nE '^log_msg\(\)|LOGMSG|trap .* DEBUG|trap_error' scripts/lib/24.04/installer.sh; then
   fail "old log_msg/DEBUG trap still present"
 fi
 
 # No secret is ever passed to log_msg. Scanning call sites is exact enough here because every secret variable is
 # named: once a value reaches the log it persists in the setup directory and ends up in bug reports.
-if grep -nE 'log_msg.*(ENC_KEY|ENC_IV|ENCKEY|ENCIV|dbpass|HTPASS|HTPASSWD|ACCESS_TOKEN|tokens\[|\$value|\$salt|encrypted_|Encryption|dbname|dbuser|dbpass)' lamp-ubuntu.sh; then
+if grep -nE 'log_msg.*(ENC_KEY|ENC_IV|ENCKEY|ENCIV|dbpass|HTPASS|HTPASSWD|ACCESS_TOKEN|tokens\[|\$value|\$salt|encrypted_|Encryption|dbname|dbuser|dbpass)' scripts/lib/24.04/installer.sh; then
   fail "secret passed to log_msg"
 fi
 
 # No generated file or setup directory is handed to the web user: the web process could then rewrite its own
 # wp-config.php or read the plaintext bundle before it is installed.
-if grep -nE 'chown +(-R +)?www-data(:www-data)? +"?\$SETUP_DIR' lamp-ubuntu.sh; then
+if grep -nE 'chown +(-R +)?www-data(:www-data)? +"?\$SETUP_DIR' scripts/lib/24.04/installer.sh; then
   fail "setup directory chowned to www-data"
 fi
 
@@ -46,10 +46,10 @@ fi
 for name in wp-secrets.php wp-config.php deploy-config.php htaccess.base htaccess.404 htaccess.redirects htaccess.development htaccess.staging htaccess.production; do
   assert_contains "$script" "$name"
 done
-if grep -nE "WP_SECRETS=|WP_CONFIG=|HTACCESS=\"|DEPLOYCONFIG=" lamp-ubuntu.sh; then
+if grep -nE "WP_SECRETS=|WP_CONFIG=|HTACCESS=\"|DEPLOYCONFIG=" scripts/lib/24.04/installer.sh; then
   fail "inline generated-file heredoc still present"
 fi
-if grep -nE 'openssl enc -aes-256-cbc' lamp-ubuntu.sh; then
+if grep -nE 'openssl enc -aes-256-cbc' scripts/lib/24.04/installer.sh; then
   fail "legacy fixed-IV encryption still used"
 fi
 
@@ -65,29 +65,30 @@ assert_contains "$script" 'if ! hosts_has_entry 127.0.1.1 "$host"; then'
 assert_contains "$script" 'if ! hosts_has_entry ::1 "$host"; then'
 
 assert_exit_code 0 bash -n lamp-ubuntu.sh
+assert_exit_code 0 bash -n scripts/lib/24.04/installer.sh
 
 # Encryption key/IV live in the single 0600 root-only Apache conf, not in apache2.conf. apache2.conf and the vhosts
 # are world-readable, so hiding the SetEnv include is what keeps the key out of unprivileged processes.
-[[ -f templates/apache2/secrets.conf.tpl ]] || fail "missing templates/apache2/secrets.conf.tpl"
-assert_contains "$(<templates/apache2/secrets.conf.tpl)" 'SetEnv WPCONFIG_ENCKEY {{ENC_KEY}}'
-assert_contains "$(<templates/apache2/secrets.conf.tpl)" 'SetEnv WPCONFIG_ENCIV {{ENC_IV}}'
+[[ -f templates/24.04/apache2/secrets.conf.tpl ]] || fail "missing templates/24.04/apache2/secrets.conf.tpl"
+assert_contains "$(<templates/24.04/apache2/secrets.conf.tpl)" 'SetEnv WPCONFIG_ENCKEY {{ENC_KEY}}'
+assert_contains "$(<templates/24.04/apache2/secrets.conf.tpl)" 'SetEnv WPCONFIG_ENCIV {{ENC_IV}}'
 assert_contains "$script" 'APACHE_CONF=/etc/apache2/conf-available/lyquix.conf'
 assert_contains "$script" 'render_template "$TEMPLATE_DIR/apache2/secrets.conf.tpl" "$APACHE_CONF" 0600'
 assert_contains "$script" 'chmod 600 "$APACHE_CONF_NEW"'
 assert_contains "$script" 'a2enconf lyquix'
-if grep -nE 'SetEnv WPCONFIG_ENC(KEY|IV)|REPLACE=.*ENC_(KEY|IV)' lamp-ubuntu.sh; then
+if grep -nE 'SetEnv WPCONFIG_ENC(KEY|IV)|REPLACE=.*ENC_(KEY|IV)' scripts/lib/24.04/installer.sh; then
   fail "ENC key/IV still written into apache2.conf"
 fi
 # The include must be enabled before the first site: enabling a vhost whose SetEnv is not yet defined would make
 # configtest and the first requests run without an encryption key.
-a2en=$(grep -n 'a2enconf lyquix' lamp-ubuntu.sh | head -1 | cut -d: -f1)
-vhost=$(grep -n '^a2ensite ' lamp-ubuntu.sh | head -1 | cut -d: -f1)
+a2en=$(grep -n 'a2enconf lyquix' scripts/lib/24.04/installer.sh | head -1 | cut -d: -f1)
+vhost=$(grep -n '^a2ensite ' scripts/lib/24.04/installer.sh | head -1 | cut -d: -f1)
 (( a2en < vhost )) || fail "lyquix.conf must be enabled before the sites"
-assert_contains "$(<scripts/sbin/site-setup.sh)" '$2=="WPCONFIG_ENCKEY" {print $3; exit}'"'"
-assert_contains "$(<scripts/sbin/site-setup.sh)" '$2=="WPCONFIG_ENCIV" {print $3; exit}'"'"
-assert_contains "$(<scripts/sbin/site-setup.sh)" '/etc/apache2/conf-available/lyquix.conf'
-if grep -n "/etc/apache2/apache2.conf" scripts/sbin/site-setup.sh; then fail "site-setup.sh still reads apache2.conf"; fi
-for util in scripts/sbin/secrets-update.sh; do
+assert_contains "$(<scripts/sbin/24.04/site-setup.sh)" '$2=="WPCONFIG_ENCKEY" {print $3; exit}'"'"
+assert_contains "$(<scripts/sbin/24.04/site-setup.sh)" '$2=="WPCONFIG_ENCIV" {print $3; exit}'"'"
+assert_contains "$(<scripts/sbin/24.04/site-setup.sh)" '/etc/apache2/conf-available/lyquix.conf'
+if grep -n "/etc/apache2/apache2.conf" scripts/sbin/24.04/site-setup.sh; then fail "site-setup.sh still reads apache2.conf"; fi
+for util in scripts/sbin/24.04/secrets-update.sh; do
   assert_contains "$(<$util)" '$2=="WPCONFIG_ENCKEY" {print $3; exit}'"'"
   assert_contains "$(<$util)" '$2=="WPCONFIG_ENCIV" {print $3; exit}'"'"
   assert_contains "$(<$util)" 'SECRETS_CONF=/etc/apache2/conf-available/lyquix.conf'
@@ -101,7 +102,7 @@ assert_not_contains "$script" 'HTPASS=$(rand'
 # Validation only assigns an accepted staging/development domain; db names/users are not logged
 assert_contains "$script" 'ask_domain "Enter your staging domain: " stg_domain'
 assert_contains "$script" 'ask_domain "Enter your development domain: " dev_domain'
-if grep -nE 'validate_domain "\$(stg_domain|dev_domain)"' lamp-ubuntu.sh; then
+if grep -nE 'validate_domain "\$(stg_domain|dev_domain)"' scripts/lib/24.04/installer.sh; then
   fail "validating the variable that is already assigned"
 fi
 
@@ -116,12 +117,12 @@ assert_contains "$script" 'ENC_IV=$(rand_hex 16)'
 # closing brace at column 0, which is correct for these single-level functions and avoids running the installer.
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-. scripts/lib/common.sh
+. scripts/lib/24.04/common.sh
 
 # Extract the functions under test from the script
 for fn in read_enc_material hosts_has_entry; do
-  sed -n "/^$fn() {/,/^}/p" lamp-ubuntu.sh >"$work/$fn.sh"
-  [[ -s "$work/$fn.sh" ]] || fail "$fn not found in lamp-ubuntu.sh"
+  sed -n "/^$fn() {/,/^}/p" scripts/lib/24.04/installer.sh >"$work/$fn.sh"
+  [[ -s "$work/$fn.sh" ]] || fail "$fn not found in scripts/lib/24.04/installer.sh"
 done
 
 # ---- hosts_has_entry: hostname may be any alias, comments are ignored
@@ -142,7 +143,7 @@ if hosts_has_entry 127.0.1.1 commented "$work/hosts"; then fail "comment text ma
 if hosts_has_entry 127.0.1.1 localhost "$work/hosts"; then fail "name from another address matched"; fi
 if hosts_has_entry 127.0.1.1 myhos "$work/hosts"; then fail "partial name matched"; fi
 
-# ---- install_site_files (scripts/lib/common.sh), as lamp-ubuntu.sh calls it
+# ---- install_site_files (scripts/lib/24.04/common.sh), as scripts/lib/24.04/installer.sh calls it
 # This is the common all-or-nothing installer used by the installer, site-setup.sh and secrets-update.sh. The stub
 # replaces install(1) so the test runs unprivileged, remembers the requested mode and drops -o/-g; STUB_FAIL_ON
 # makes exactly the Nth copy fail, which is how a mid-bundle failure is simulated. run_install resets the counter
@@ -258,7 +259,7 @@ assert_eq keep "$(<"$work/target")" "symlink destination must not be written thr
 
 # ---- secrets.conf rendering is 0600 and holds the key/IV. The parser must read back exactly what was
 # rendered, because the installer checks the Apache include and the WP-CLI copy after writing them.
-render_template templates/apache2/secrets.conf.tpl "$work/rendered-secrets.conf" 0600 ENC_KEY=aa ENC_IV=bb
+render_template templates/24.04/apache2/secrets.conf.tpl "$work/rendered-secrets.conf" 0600 ENC_KEY=aa ENC_IV=bb
 assert_file_mode "$work/rendered-secrets.conf" 600
 grep -qx 'SetEnv WPCONFIG_ENCKEY aa' "$work/rendered-secrets.conf" || fail "rendered key line missing"
 grep -qx 'SetEnv WPCONFIG_ENCIV bb' "$work/rendered-secrets.conf" || fail "rendered IV line missing"
@@ -271,7 +272,7 @@ assert_eq "aa bb" "$(read_enc_material "$work/rendered-secrets.conf" apache WPCO
 if command -v php >/dev/null; then
   key=$(rand_hex 32)
   enc=$(encrypt_value 'secret-pass' "$key")
-  render_template templates/public_html/wp-secrets.php.tpl "$work/wp-secrets.php" 0600 \
+  render_template templates/24.04/public_html/wp-secrets.php.tpl "$work/wp-secrets.php" 0600 \
     PRODUCTION_DOMAIN=example.com STAGING_DOMAIN=stg.example.com DEVELOPMENT_DOMAIN=dev.example.com \
     PRODUCTION_DBHOST=localhost STAGING_DBHOST=localhost DEVELOPMENT_DBHOST=localhost \
     PRODUCTION_DBNAME="$enc" STAGING_DBNAME="$enc" DEVELOPMENT_DBNAME="$enc" \
@@ -285,7 +286,7 @@ if command -v php >/dev/null; then
 fi
 # An unresolved placeholder is an error: a config file shipped with "{{DOMAIN}}" would silently serve the wrong
 # host. No output file may be left behind for a later step to install.
-assert_exit_code 1 bash -c '. scripts/lib/common.sh; render_template templates/public_html/htaccess.production.tpl "$1" 0600' _ "$work/unresolved" 2>/dev/null
+assert_exit_code 1 bash -c '. scripts/lib/24.04/common.sh; render_template templates/24.04/public_html/htaccess.production.tpl "$1" 0600' _ "$work/unresolved" 2>/dev/null
 [[ ! -e "$work/unresolved" ]] || fail "unresolved render must not leave output"
 
 # ---- Expected non-zero commands may not abort the run under the ERR trap (see also test-lamp-flow.sh). Each of
@@ -293,8 +294,8 @@ assert_exit_code 1 bash -c '. scripts/lib/common.sh; render_template templates/p
 # stops the install at a step that is merely a no-op.
 assert_not_contains "$script" 'apache2-conf'
 assert_contains "$script" 'a2disconf security'
-if grep -nE '^[^#]*git clone ' lamp-ubuntu.sh | grep -v '|| '; then fail "deploy git clone is not guarded"; fi
-if grep -nE '^\s*crontab -l' lamp-ubuntu.sh; then fail "crontab -l fails on a fresh root"; fi
+if grep -nE '^[^#]*git clone ' scripts/lib/24.04/installer.sh | grep -v '|| '; then fail "deploy git clone is not guarded"; fi
+if grep -nE '^\s*crontab -l' scripts/lib/24.04/installer.sh; then fail "crontab -l fails on a fresh root"; fi
 # fail2ban 0.10+ has no sshd-ddos filter; its restart failure is reported, not fatal
 assert_not_contains "$script" '[sshd-ddos]'
 assert_contains "$script" 'if ! service fail2ban restart; then'

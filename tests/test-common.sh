@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Version: 6.0.0
-# Unit tests for scripts/lib/common.sh, the helper library every installer and updater sources.
+# Unit tests for scripts/lib/24.04/common.sh, the helper library every installer and updater sources.
 #
 # What this proves: the validation helpers reject injection-shaped values while accepting real ones; logging
 # and the ERR trap behave under errexit; values survive encryption/decryption and template substitution
@@ -15,7 +15,7 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
-. scripts/lib/common.sh
+. scripts/lib/24.04/common.sh
 
 # Validation pairs: each accepted real-world value is followed by the closest injection/typo variant that
 # must be rejected. Too-permissive validators let a value reach a filesystem path, an SQL statement or a
@@ -59,7 +59,7 @@ rm -f "$logfile"
 trapscript=$(mktemp)
 cat > "$trapscript" <<'EOF'
 set -Eeuo pipefail
-. scripts/lib/common.sh
+. scripts/lib/24.04/common.sh
 trap trap_err ERR
 false
 EOF

@@ -17,7 +17,7 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
-. scripts/lib/common.sh
+. scripts/lib/24.04/common.sh
 
 # Probe every dependency up front; a partial environment would produce a
 # confusing mid-test failure instead of one clear skip.
@@ -48,13 +48,13 @@ echo "index-php" >"$www/site/index.php"
 # Render the installer's templates and combine them into the same single conf file the installer produces.
 confdir="$srv/conf"
 mkdir -p "$confdir" "$srv/custom.d"
-render_template templates/apache2/secrets.conf.tpl "$confdir/secrets.conf" 0600 \
+render_template templates/24.04/apache2/secrets.conf.tpl "$confdir/secrets.conf" 0600 \
   ENC_KEY="$(printf 'ab%.0s' {1..32})" ENC_IV="$(printf 'cd%.0s' {1..16})"
-render_template templates/apache2/security.conf.tpl "$confdir/security.conf" 0600 \
+render_template templates/24.04/apache2/security.conf.tpl "$confdir/security.conf" 0600 \
   PQ_TLS_GROUPS=
-render_template templates/apache2/directory.conf.tpl "$confdir/directory.conf" 0600 \
+render_template templates/24.04/apache2/directory.conf.tpl "$confdir/directory.conf" 0600 \
   SRV_WWW_DIR="$www/" BAD_BOT_INCLUDE="$srv/custom.d/apache-bad-bot-blocker.conf"
-render_template templates/apache2/tuning.conf.tpl "$confdir/tuning.conf" 0600 \
+render_template templates/24.04/apache2/tuning.conf.tpl "$confdir/tuning.conf" 0600 \
   STARTSERVERS=2 SERVERLIMIT=2 MINSPARETHREADS=21 MAXSPARETHREADS=64 \
   THREADLIMIT=64 THREADSPERCHILD=32 MAXREQUESTWORKERS=64
 ( umask 077; {

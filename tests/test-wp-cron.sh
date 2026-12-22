@@ -23,8 +23,8 @@ repo=$PWD
 # Static contract checks: the fetcher must not follow redirects (a redirect is
 # treated as a failure), must fail on HTTP errors, must time out, must pass the
 # credential config on stdin (-K -), and must never put credentials in argv.
-script=$(<scripts/sbin/wp-cron.sh)
-bash -n scripts/sbin/wp-cron.sh
+script=$(<scripts/sbin/24.04/wp-cron.sh)
+bash -n scripts/sbin/24.04/wp-cron.sh
 assert_contains "$script" 'flock -n 9'
 assert_contains "$script" 'flock -n 8'
 assert_contains "$script" '--resolve "$req_host:$port:127.0.0.1"'
@@ -40,8 +40,8 @@ assert_not_contains "$script" '--location'
 # detector installed beside the script, DISABLE_WP_CRON set in the WordPress
 # template, and the same site-auth writer used by site-setup (so fresh installs
 # create the staging credentials this script expects).
-lamp=$(<lamp-ubuntu.sh)
-cron_template=$(<templates/cron/root-crontab.tpl)
+lamp=$(<scripts/lib/24.04/installer.sh)
+cron_template=$(<templates/24.04/cron/root-crontab.tpl)
 assert_contains "$cron_template" '{{WP_CRON_JOB}}'
 assert_not_contains "$cron_template" 'wp-cron.sh'
 assert_contains "$lamp" '* * * * * /usr/local/sbin/wp-cron.sh'
@@ -50,11 +50,12 @@ assert_not_contains "$lamp" "sed -i -e '/WordPress cron/d'"
 assert_contains "$lamp" 'render_template "$TEMPLATE_DIR/cron/root-crontab.tpl"'
 assert_contains "$lamp" '/etc/logrotate.d/lyquix-wp-cron'
 assert_contains "$lamp" '/var/log/lyquix/wp-cron.log {'
-assert_contains "$lamp" 'install_asset "$asset" "$LIB_DIR/$(basename "$asset")" 0644'
-assert_contains "$(<templates/public_html/wp-config.php.tpl)" "define('DISABLE_WP_CRON', true);"
+assert_contains "$lamp" 'done < <(resolved_assets "$LYQUIX_ASSET_ROOT" "$LYQUIX_UBUNTU_RELEASE")'
+assert_contains "$lamp" 'install_asset "$src" "$dest" "$mode"'
+assert_contains "$(<templates/24.04/public_html/wp-config.php.tpl)" "define('DISABLE_WP_CRON', true);"
 # A fresh install writes the staging/development Basic auth that this script reads
 assert_contains "$lamp" 'write_site_auth "$SITE_AUTH_DIR" "${domains[$env]}" "$HTUSER" "$HTPASS"'
-site_setup=$(<scripts/sbin/site-setup.sh)
+site_setup=$(<scripts/sbin/24.04/site-setup.sh)
 assert_contains "$site_setup" 'write_site_auth "$SITE_AUTH_DIR" "${domains[$env]}" "$HTUSER" "$HTPASS"'
 assert_not_contains "$site_setup" 'prodsecret'
 
@@ -65,9 +66,9 @@ php -r 'exit(function_exists("token_get_all") ? 0 : 1);' || skip "php tokenizer 
 
 tmp=$(mktemp -d)
 cron_script="$tmp/wp-cron.sh"
-sed -e "s#^LIB_DIR=.*#LIB_DIR=$repo/scripts/lib#" -e "s#^LOG_FILE=.*#LOG_FILE=$tmp/wp-cron.log#" "$repo/scripts/sbin/wp-cron.sh" >"$cron_script"
+sed -e "s#^LIB_DIR=.*#LIB_DIR=$repo/scripts/lib/24.04#" -e "s#^LOG_FILE=.*#LOG_FILE=$tmp/wp-cron.log#" "$repo/scripts/sbin/24.04/wp-cron.sh" >"$cron_script"
 second_script="$tmp/wp-cron-second.sh"
-sed -e "s#^LIB_DIR=.*#LIB_DIR=$repo/scripts/lib#" -e "s#^LOG_FILE=.*#LOG_FILE=$tmp/second.log#" "$repo/scripts/sbin/wp-cron.sh" >"$second_script"
+sed -e "s#^LIB_DIR=.*#LIB_DIR=$repo/scripts/lib/24.04#" -e "s#^LOG_FILE=.*#LOG_FILE=$tmp/second.log#" "$repo/scripts/sbin/24.04/wp-cron.sh" >"$second_script"
 chmod 755 "$cron_script" "$second_script"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/bin" "$tmp/sites" "$tmp/auth" "$tmp/locks" "$tmp/www"
@@ -146,7 +147,7 @@ run() { # run [args...] -> output in $out, rc in $rc
   : >"$tmp/curl.log"; : >"$tmp/wp-cron.log"; rm -f "$tmp"/curl.stdin.*
   out=$(env SITES_ENABLED_DIR="$tmp/sites" SITE_AUTH_DIR="$tmp/auth" LOCK_DIR="$tmp/locks" WEB_ROOT="$tmp/www" \
     \
-    FAKE_CURL_REDIRECT="${FAKE_CURL_REDIRECT:-}" DETECT_PHP="$repo/scripts/lib/wp-cron-detect.php" CURL_BIN="$tmp/bin/curl" TMPDIR="$tmp" \
+    FAKE_CURL_REDIRECT="${FAKE_CURL_REDIRECT:-}" DETECT_PHP="$repo/scripts/lib/24.04/wp-cron-detect.php" CURL_BIN="$tmp/bin/curl" TMPDIR="$tmp" \
     FAKE_CURL_LOG="$tmp/curl.log" FAKE_CURL_STDIN="$tmp/curl.stdin" FAKE_CURL_FAIL="${FAKE_CURL_FAIL:-}" FAKE_CURL_SLOW="${FAKE_CURL_SLOW:-}" \
     "$cron_script" "$@" 2>&1) && rc=0 || rc=$?
   curl_log=$(<"$tmp/curl.log")
@@ -303,7 +304,7 @@ assert_eq 1 "$(requests)" "the second name runs once the lock is free"
 FAKE_CURL_SLOW=dev.example.com run --once dev.example.com &
 sleep 0.5
 second=$(env SITES_ENABLED_DIR="$tmp/sites" SITE_AUTH_DIR="$tmp/auth" LOCK_DIR="$tmp/locks" WEB_ROOT="$tmp/www" FAKE_CURL_REDIRECT= \
-  DETECT_PHP="$repo/scripts/lib/wp-cron-detect.php" CURL_BIN="$tmp/bin/curl" TMPDIR="$tmp" FAKE_CURL_LOG="$tmp/second-curl.log" \
+  DETECT_PHP="$repo/scripts/lib/24.04/wp-cron-detect.php" CURL_BIN="$tmp/bin/curl" TMPDIR="$tmp" FAKE_CURL_LOG="$tmp/second-curl.log" \
   FAKE_CURL_STDIN="$tmp/second-stdin" FAKE_CURL_FAIL= FAKE_CURL_SLOW= "$second_script" --once shared.example.com 2>&1 || true)
 wait
 assert_contains "$(<"$tmp/second.log")" 'site=shared.example.com env=development status=skipped reason=site-locked'
@@ -367,7 +368,7 @@ rm -f "$tmp/locks"/*
 FAKE_CURL_SLOW=dev.example.com run &
 sleep 0.5
 second=$(env SITES_ENABLED_DIR="$tmp/sites" SITE_AUTH_DIR="$tmp/auth" LOCK_DIR="$tmp/locks" WEB_ROOT="$tmp/www" FAKE_CURL_REDIRECT= \
-  DETECT_PHP="$repo/scripts/lib/wp-cron-detect.php" CURL_BIN="$tmp/bin/curl" TMPDIR="$tmp" FAKE_CURL_LOG="$tmp/second-curl.log" \
+  DETECT_PHP="$repo/scripts/lib/24.04/wp-cron-detect.php" CURL_BIN="$tmp/bin/curl" TMPDIR="$tmp" FAKE_CURL_LOG="$tmp/second-curl.log" \
   FAKE_CURL_STDIN="$tmp/second-stdin" FAKE_CURL_FAIL= FAKE_CURL_SLOW= "$second_script" 2>&1 || true)
 wait
 assert_contains "$(<"$tmp/second.log")" 'reason=previous-run-still-active'
@@ -382,7 +383,7 @@ assert_not_contains "$(cat "$tmp/curl.stdin."* 2>/dev/null || true)" 'prodsecret
 # installer and run through logrotate's debug parser with a temp state file.
 # "size 100M" (not weekly) and "rotate 8" are the intended retention policy.
 if command -v logrotate >/dev/null; then
-  sed -n "/^[[:space:]]*cat >\/etc\/logrotate.d\/lyquix-wp-cron/,/^EOT/p" lamp-ubuntu.sh | sed '1d;$d' >"$tmp/lyquix-wp-cron.logrotate"
+  sed -n "/^[[:space:]]*cat >\/etc\/logrotate.d\/lyquix-wp-cron/,/^EOT/p" scripts/lib/24.04/installer.sh | sed '1d;$d' >"$tmp/lyquix-wp-cron.logrotate"
   assert_contains "$(<"$tmp/lyquix-wp-cron.logrotate")" 'rotate 8'
   assert_contains "$(<"$tmp/lyquix-wp-cron.logrotate")" 'size 100M'
   assert_not_contains "$(<"$tmp/lyquix-wp-cron.logrotate")" 'weekly'

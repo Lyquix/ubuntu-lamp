@@ -15,21 +15,21 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
-. scripts/lib/common.sh
+. scripts/lib/24.04/common.sh
 
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 
 # Render each fragment with representative inputs. Production is rendered twice (www canonical and bare) because
 # the canonical choice changes both the redirect target and the host-negation condition. my.cnf gets fixed
 # sizing values so the rendered formatting is deterministic.
-render_template templates/public_html/htaccess.base.tpl "$tmp/base" 644
-render_template templates/public_html/htaccess.404.tpl "$tmp/404" 644
-render_template templates/public_html/htaccess.redirects.tpl "$tmp/redirects" 644
-render_template templates/public_html/htaccess.production.tpl "$tmp/production" 644 PRODUCTION_CANONICAL=www.example.com
-render_template templates/public_html/htaccess.production.tpl "$tmp/production-bare" 644 PRODUCTION_CANONICAL=example.com
-render_template templates/public_html/htaccess.staging.tpl "$tmp/staging" 644 STAGING_DOMAIN=stg.example.com
-render_template templates/public_html/htaccess.development.tpl "$tmp/development" 644 DEVELOPMENT_DOMAIN=dev.example.com
-render_template templates/mysql/zz-lyquix.cnf.tpl "$tmp/my.cnf" 644 \
+render_template templates/24.04/public_html/htaccess.base.tpl "$tmp/base" 644
+render_template templates/24.04/public_html/htaccess.404.tpl "$tmp/404" 644
+render_template templates/24.04/public_html/htaccess.redirects.tpl "$tmp/redirects" 644
+render_template templates/24.04/public_html/htaccess.production.tpl "$tmp/production" 644 PRODUCTION_CANONICAL=www.example.com
+render_template templates/24.04/public_html/htaccess.production.tpl "$tmp/production-bare" 644 PRODUCTION_CANONICAL=example.com
+render_template templates/24.04/public_html/htaccess.staging.tpl "$tmp/staging" 644 STAGING_DOMAIN=stg.example.com
+render_template templates/24.04/public_html/htaccess.development.tpl "$tmp/development" 644 DEVELOPMENT_DOMAIN=dev.example.com
+render_template templates/24.04/mysql/zz-lyquix.cnf.tpl "$tmp/my.cnf" 644 \
   INNODB_BUFFER_POOL_SIZE_MB=2867 INNODB_BUFFER_POOL_INSTANCES=2 \
   INNODB_REDO_LOG_CAPACITY_BYTES=1501560832 MAX_CONNECTIONS=70
 

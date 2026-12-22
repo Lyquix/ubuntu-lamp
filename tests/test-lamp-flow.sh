@@ -18,13 +18,15 @@ repo=$PWD
 UBUNTU_VERSION=${UBUNTU_VERSION:-24.04}
 FLOW_MATRIX=${FLOW_MATRIX:-full}
 case "$UBUNTU_VERSION" in
-24.04) test_php=8.3; test_imagemagick=ImageMagick-6; test_policy=policy-6.xml.tpl; test_codename=noble ;;
-26.04) test_php=8.5; test_imagemagick=ImageMagick-7; test_policy=policy-7.xml.tpl; test_codename=resolute ;;
+24.04) test_php=8.3; test_imagemagick=ImageMagick-6; test_codename=noble ;;
+26.04) test_php=8.5; test_imagemagick=ImageMagick-7; test_codename=resolute ;;
 *) fail "unsupported test fixture version: $UBUNTU_VERSION" ;;
 esac
+fake_tag=v6.1.0
+fake_version=${fake_tag#v}
 
 # --- Static stage order: each stage banner appears once, in the documented sequence --------------------------
-order() { grep -nF "$1" lamp-ubuntu.sh | head -1 | cut -d: -f1 || true; }
+order() { grep -nF "$1" scripts/lib/24.04/installer.sh | head -1 | cut -d: -f1 || true; }
 starts=(
   '#   STAGE 1 - BOOTSTRAP AND SHARED ASSETS'
   '#   STAGE 2 - ENCRYPTION KEY'
@@ -45,7 +47,7 @@ for marker in "${starts[@]}"; do
   line=$(order "$marker")
   [[ -n "$line" ]] || fail "missing stage marker: $marker"
   (( line > last )) || fail "stage out of order: $marker"
-  [[ $(grep -cF "$marker" lamp-ubuntu.sh) -eq 1 ]] || fail "stage marker is not unique: $marker"
+  [[ $(grep -cF "$marker" scripts/lib/24.04/installer.sh) -eq 1 ]] || fail "stage marker is not unique: $marker"
   last=$line
 done
 
@@ -54,7 +56,7 @@ done
 in_order() { # in_order DESCRIPTION PATTERN... : the first match of each pattern follows the previous one
   local desc=$1 prev=0 pattern n; shift
   for pattern in "$@"; do
-    n=$(grep -nF -- "$pattern" lamp-ubuntu.sh | head -1 | cut -d: -f1 || true)
+    n=$(grep -nF -- "$pattern" scripts/lib/24.04/installer.sh | head -1 | cut -d: -f1 || true)
     [[ -n "$n" ]] || fail "$desc: missing '$pattern'"
     (( n > prev )) || fail "$desc: '$pattern' is out of order"
     prev=$n
@@ -79,7 +81,7 @@ command -v perl >/dev/null || skip "lamp flow test (perl not installed)"
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 R="$W/root"; B="$W/bin"; S="$W/state"; A="$W/assets"
-mkdir -p "$R" "$B" "$S" "$A/scripts/lib" "$A/scripts/sbin"
+mkdir -p "$R" "$B" "$S" "$A/scripts/lib/24.04" "$A/scripts/sbin/24.04" "$A/templates/24.04"
 
 # --- Sandboxed copy of the repository: absolute paths point into the fake root -------------------------------
 # Rewrite the paths the installer would touch to live under $ROOT. The negative lookbehind avoids retargeting
@@ -90,34 +92,44 @@ mkdir -p "$R" "$B" "$S" "$A/scripts/lib" "$A/scripts/sbin"
 retarget() {
   ROOT="$R" perl -pe 's{(?<![\w.\$\}/-])/(etc|srv|usr/local|var|root|snap)(?=/)}{$ENV{ROOT}/$1}g; s{(?<![\w.\$\}/-])/usr/bin/certbot}{$ENV{ROOT}/usr/bin/certbot}g; s{(?<![\w.\$\}/-])/usr/sbin/apache-bad-bot-blocker}{$ENV{ROOT}/usr/sbin/apache-bad-bot-blocker}g; s{(?<=\\n)/(etc|srv|usr/local|var|root|snap)(?=/)}{$ENV{ROOT}/$1}g' "$1"
 }
-# Assemble the asset tree the curl stub packs into the master archive, so the standalone installer exercises its
-# real download/extract path without network access.
-cp -r templates "$A/templates"
-cp scripts/lib/wp-cli-bootstrap.php scripts/lib/wp-cron-detect.php "$A/scripts/lib/"
-cp scripts/sbin/site-setup.sh scripts/sbin/secrets-update.sh scripts/sbin/file-permissions.sh scripts/sbin/daily-backup.sh   scripts/sbin/certbot-renew.sh scripts/sbin/wp-cron.sh "$A/scripts/sbin/"
+# Assemble the versioned asset tree the curl stub packs into a fake vX.Y.Z tag archive, so the launcher exercises
+# its real tag download/extract/resolve path without network access.
+cp -r templates/24.04/. "$A/templates/24.04/"
+cp scripts/lib/24.04/* "$A/scripts/lib/24.04/"
+cp scripts/sbin/24.04/* "$A/scripts/sbin/24.04/"
+if [[ $UBUNTU_VERSION == 26.04 ]]; then
+  mkdir -p "$A/scripts/lib/26.04" "$A/templates/26.04/imagemagick"
+  cp scripts/lib/26.04/release.sh "$A/scripts/lib/26.04/"
+  cp templates/26.04/imagemagick/policy.xml.tpl "$A/templates/26.04/imagemagick/"
+fi
+# Retarget every script asset so the installer edits and sources files under the fake root.
+while IFS= read -r -d '' asset; do
+  retarget "$asset" >"$asset.tmp"
+  mv "$asset.tmp" "$asset"
+done < <(find "$A/scripts" -type f -print0)
 # Replace only the root guard so the test can run unprivileged; the grep proves the substitution matched, because
 # a silently unchanged guard would make the whole run abort for the wrong reason.
-retarget lamp-ubuntu.sh | sed 's/^if \[\[ \$EUID -ne 0 \]\]; then$/if false; then/' >"$A/lamp-ubuntu.sh"
-grep -q '^if false; then$' "$A/lamp-ubuntu.sh" || fail "could not neutralise the root check"
+retarget lamp-ubuntu.sh | sed 's/^\[\[ \$EUID -eq 0 \]\] ||/true ||/' >"$A/lamp-ubuntu.sh"
+grep -q '^true ||' "$A/lamp-ubuntu.sh" || fail "could not neutralise the root check"
 {
-  retarget scripts/lib/common.sh
+  retarget scripts/lib/24.04/common.sh
   # Downloads are replaced by local archives with the expected layout (checksums are tested in test-supply-chain.sh)
   printf '%s\n' 'download_verified() { cp "$FAKE_DL/$(basename "$1")" "$2"; }'
-} >"$A/scripts/lib/common.sh"
+} >"$A/scripts/lib/24.04/common.sh"
 # The tailnet and firewall steps are deliberately only half-working: tailnet reports CIDRs but firewall_setup
 # fails, and the bad-bot blocker exits 1. The run must survive all three and list them in the final warnings;
 # that is what the assertions after the run check.
-cat >"$A/scripts/lib/tailnet.sh" <<'EOF'
+cat >"$A/scripts/lib/24.04/tailnet.sh" <<'EOF'
 tailnet_setup() { TAILNET_CIDR4=192.0.2.0/24; TAILNET_CIDR6=2001:db8::/48; echo "tailnet stub" >>"$FAKE_LOG"; }
 EOF
-cat >"$A/scripts/lib/firewall.sh" <<'EOF'
+cat >"$A/scripts/lib/24.04/firewall.sh" <<'EOF'
 firewall_setup() { echo "firewall stub mode=$FIREWALL_MODE" >>"$FAKE_LOG"; return 1; }
 firewall_fail2ban_ignoreip() {
   if [[ "$FIREWALL_MODE" == public ]]; then printf 'ignoreip = 127.0.0.1/8 ::1\n'; return 0; fi
   printf 'ignoreip = 127.0.0.1/8 ::1 %s %s\n' "$TAILNET_CIDR4" "$TAILNET_CIDR6"
 }
 EOF
-printf '#!/bin/bash\necho "bad-bot stub" >>"$FAKE_LOG"; exit 1\n' >"$A/scripts/sbin/apache-bad-bot-blocker.sh"
+printf '#!/bin/bash\necho "bad-bot stub" >>"$FAKE_LOG"; exit 1\n' >"$A/scripts/sbin/24.04/apache-bad-bot-blocker.sh"
 
 # Fake downloads: CRS and the WordPress plugin, with the layout the installer checks. Real archives are used so
 # extraction, path checks and the plugin include-order assertions exercise the same code as production.
@@ -187,11 +199,15 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 case "$url" in
-  *archive/refs/heads/master.tar.gz)
+  *api.github.com/repos/Lyquix/ubuntu-lamp/tags*)
+    printf "{\"name\":\"v6.0.0\"}\n{\"name\":\"%s\"}\n" "$FAKE_TAG" >"$out"
+    exit 0 ;;
+  *archive/refs/tags/*.tar.gz)
     tmp=$(mktemp -d) || exit 1
-    mkdir -p "$tmp/ubuntu-lamp-master"
-    cp -a "$FAKE_ASSET_ROOT/." "$tmp/ubuntu-lamp-master/"
-    tar -czf "$out" -C "$tmp" ubuntu-lamp-master
+    root="ubuntu-lamp-${FAKE_TAG#v}"
+    mkdir -p "$tmp/$root"
+    cp -a "$FAKE_ASSET_ROOT/." "$tmp/$root/"
+    tar -czf "$out" -C "$tmp" "$root"
     rm -rf "$tmp"
     exit 0 ;;
   *deploy.php)
@@ -267,7 +283,7 @@ run_lamp() { # run_lamp DEPLOY [args...] -> rc, out
   local deploy=$1; shift
   : >"$S/log"
   answers "$deploy" >"$S/answers"
-  out=$(env PATH="$B:$PATH" FAKE_LOG="$S/log" FAKE_STATE="$S" FAKE_DL="$W/dl" FAKE_ASSET_ROOT="$A" \
+  out=$(env PATH="$B:$PATH" FAKE_LOG="$S/log" FAKE_STATE="$S" FAKE_DL="$W/dl" FAKE_ASSET_ROOT="$A" FAKE_TAG="$fake_tag" \
     bash "$A/lamp-ubuntu.sh" "$@" <"$S/answers" 2>&1) && rc=0 || rc=$?
   printf "%s\n" "$out" >"$S/out"
 }
@@ -279,13 +295,21 @@ run_setup_dir() { sed -n 's/^Generated files and credentials are in \(.*\) (root
 # follow from the three choices (WordPress files and cron, local or client-only MySQL and its /root/.my.cnf facts, tailnet
 # setup against the public-SSH firewall mode and the fail2ban ignore list) so each run proves its label, whichever
 # way the selections were entered. It reads the state of the run that just finished ($S/log, $S/crontab, $R).
-assert_combo() { # assert_combo LABEL WORDPRESS(1|0) MYSQL(local|external) TAILNET(1|0)
-  local label=$1 wp=$2 db=$3 ts=$4 lg cron_now jail site apache_conf
+assert_combo() { # assert_combo LABEL WORDPRESS(1|0) MYSQL(local|external) TAILNET(1|0) DEPLOY(1|0)
+  local label=$1 wp=$2 db=$3 ts=$4 deploy=${5:-0} lg cron_now jail site apache_conf expected_env
   lg=$(<"$S/log"); cron_now=$(<"$S/crontab"); jail=$(<"$R/etc/fail2ban/jail.local")
   site="$R/srv/www/example.com/public_html"
   apache_conf=$(<"$R/etc/apache2/conf-available/lyquix.conf")
   assert_eq "CONFIGURE_WORDPRESS=$wp" "$(<"$R/etc/lyquix/features.env")" "[$label] features.env"
   assert_file_mode "$R/etc/lyquix/features.env" 600
+  expected_env=$(printf 'SETUP_VERSION=%s\nCONFIGURE_WORDPRESS=%s\nMYSQL_MODE=%s\nUSE_TAILNET=%s\nDEPLOY_ENABLED=%s' \
+    "$fake_version" "$wp" "$db" "$ts" "$deploy")
+  assert_eq "$expected_env" "$(<"$R/etc/lyquix/setup.env")" "[$label] setup.env"
+  assert_file_mode "$R/etc/lyquix/setup.env" 600
+  # Assets are installed from the tag archive flattened under /usr/local, without version directories.
+  [[ -f "$R/usr/local/lib/lyquix/installer.sh" && -f "$R/usr/local/lib/lyquix/setupenv.sh" ]] \
+    || fail "[$label] versioned assets were not installed flattened"
+  [[ ! -e "$R/usr/local/lib/lyquix/24.04" ]] || fail "[$label] version directory was installed"
   # Swappiness is a managed drop-in, not an edit to the distribution's /etc/sysctl.conf.
   assert_contains "$lg" "sysctl -p $R/etc/sysctl.d/99-lyquix.conf"
   assert_contains "$(<"$R/etc/sysctl.d/99-lyquix.conf")" 'vm.swappiness = 10'
@@ -373,7 +397,7 @@ assert_contains "$out" 'the firewall step did not complete'
 assert_contains "$(<"$S/log")" 'tailnet stub'
 assert_contains "$(<"$S/log")" 'firewall stub mode=tailnet'
 assert_contains "$(<"$R/etc/fail2ban/jail.local")" 'ignoreip = 127.0.0.1/8 ::1 192.0.2.0/24 2001:db8::/48'
-assert_combo 'WordPress+local+tailnet' 1 local 1
+assert_combo 'WordPress+local+tailnet' 1 local 1 1
 # Production uses the default www canonical name; the site directory stays on the bare domain, which is why
 # ServerName (www) and DocumentRoot (/srv/www/example.com) intentionally differ here.
 assert_contains "$(<"$R/etc/apache2/sites-available/example.com.conf")" 'ServerName www.example.com'
@@ -385,14 +409,14 @@ assert_contains "$(<"$S/log")" 'a2disconf security'
 assert_not_contains "$(<"$S/log")" 'apache2-conf'
 # Web tier order: Apache is configured before PHP is installed, and the php-fpm Apache conf is enabled only after
 # the PHP-FPM package exists. Bad-bot is optional, so no placeholder is written and Apache never needs it.
-installer=$(<"$A/lamp-ubuntu.sh")
+installer=$(<"$A/scripts/lib/24.04/installer.sh")
 assert_not_contains "$installer" 'BAD_BOT_PLACEHOLDER'
-php_line=$(grep -n 'Installing PHP' "$A/lamp-ubuntu.sh" | head -1 | cut -d: -f1)
-fpm_line=$(grep -n 'a2enconf php${PHP_VERSION}-fpm' "$A/lamp-ubuntu.sh" | cut -d: -f1)
-apache_line=$(grep -n 'a2enmod headers' "$A/lamp-ubuntu.sh" | head -1 | cut -d: -f1)
+php_line=$(grep -n 'Installing PHP' "$A/scripts/lib/24.04/installer.sh" | head -1 | cut -d: -f1)
+fpm_line=$(grep -n 'a2enconf php${PHP_VERSION}-fpm' "$A/scripts/lib/24.04/installer.sh" | cut -d: -f1)
+apache_line=$(grep -n 'a2enmod headers' "$A/scripts/lib/24.04/installer.sh" | head -1 | cut -d: -f1)
 (( php_line < fpm_line )) || fail "PHP must be installed before enabling FPM"
 (( apache_line < php_line )) || fail "Apache must be configured before PHP is installed"
-assert_eq 1 "$(grep -cF 'a2enconf php${PHP_VERSION}-fpm' "$A/lamp-ubuntu.sh")" "FPM conf enabled once"
+assert_eq 1 "$(grep -cF 'a2enconf php${PHP_VERSION}-fpm' "$A/scripts/lib/24.04/installer.sh")" "FPM conf enabled once"
 log_first=$(<"$S/log")
 fpm_pkg=$(grep -n "apt-get .*install php${test_php}-fpm" <<<"$log_first" | head -1 | cut -d: -f1)
 fpm_conf=$(grep -n "^a2enconf php${test_php}-fpm" <<<"$log_first" | head -1 | cut -d: -f1)
@@ -400,8 +424,8 @@ fpm_conf=$(grep -n "^a2enconf php${test_php}-fpm" <<<"$log_first" | head -1 | cu
 (( fpm_pkg < fpm_conf )) || fail "a2enconf php${test_php}-fpm ran before the PHP-FPM package was installed"
 # Certbot is installed after the whole web tier so the certificate client's snap does not interleave with the
 # Apache/PHP apt installs; first-time issuance stays manual, only the client and its renewal job are installed.
-apache_line=$(grep -n 'systemctl restart apache2' "$A/lamp-ubuntu.sh" | tail -1 | cut -d: -f1)
-certbot_line=$(grep -n 'snap install --classic certbot' "$A/lamp-ubuntu.sh" | cut -d: -f1)
+apache_line=$(grep -n 'systemctl restart apache2' "$A/scripts/lib/24.04/installer.sh" | tail -1 | cut -d: -f1)
+certbot_line=$(grep -n 'snap install --classic certbot' "$A/scripts/lib/24.04/installer.sh" | cut -d: -f1)
 (( apache_line < certbot_line )) || fail "Certbot must be installed after Apache/PHP"
 (( php_line < certbot_line )) || fail "Certbot must be installed after PHP"
 snap_line=$(grep -n '^snap install --classic certbot' <<<"$log_first" | head -1 | cut -d: -f1)
@@ -540,7 +564,7 @@ assert_not_contains "$out" 'failed at'
 # Public mode: sshd still allows password login (the stub's stock policy), which is reported, not changed
 assert_contains "$out" 'public mode does not enforce key-only SSH and sshd currently allows: passwordauthentication yes'
 assert_not_contains "$(<"$S/log")" 'PasswordAuthentication'
-assert_combo 'WordPress+external+no tailnet' 1 external 0
+assert_combo 'WordPress+external+no tailnet' 1 external 0 0
 ext_log=$(<"$S/log")
 assert_contains "$ext_log" 'apt-get -y -q --no-install-recommends install mysql-client'
 assert_not_contains "$ext_log" 'mysql-server'
@@ -623,7 +647,7 @@ assert_file_mode "$nwp/deploy-config.php" 440
 assert_file_mode "$R/etc/lyquix/site-auth/stg.example.com.env" 600
 assert_file_mode "$R/srv/www/example.com/.htpasswd" 640
 assert_eq 6 "$(grep -c '^\(db\|user\) ' "$S/objects")" "databases and users created without WordPress"
-assert_combo 'no WordPress+local+tailnet' 0 local 1
+assert_combo 'no WordPress+local+tailnet' 0 local 1 1
 
 # Matrix 4/4: no WordPress + external MySQL + no tailnet. The remote server is reset to a fresh one and the local
 # server's files are dropped; none of the WordPress artifacts may appear, and the deploy files are still generated.
@@ -639,7 +663,7 @@ unset FAKE_SSHD_PASSWORD FAKE_SSHD_ROOT
 [[ $rc -eq 0 ]] || { printf '%s\n' "$out" | tail -n 30 >&2; fail "non-WordPress external public run aborted (exit $rc)"; }
 assert_not_contains "$out" 'failed at'
 assert_not_contains "$out" 'public mode does not enforce key-only SSH'
-assert_combo 'no WordPress+external+no tailnet' 0 external 0
+assert_combo 'no WordPress+external+no tailnet' 0 external 0 1
 for f in deploy-config.php deploy.php .htaccess.production; do
   [[ -f "$nwp/$f" ]] || fail "$f missing without WordPress on an external server"
 done

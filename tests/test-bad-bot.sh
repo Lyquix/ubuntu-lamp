@@ -11,7 +11,7 @@
 # Fakes: curl (serves tests/fixtures/bad-bot by URL basename, records downloads
 # and can fail), apachectl (records configtest, captures the candidate config
 # and the live file at -t time, can reject either test), service and crontab.
-# Installer snippets are extracted verbatim from lamp-ubuntu.sh and run
+# Installer snippets are extracted verbatim from scripts/lib/24.04/installer.sh and run
 # against a temp Apache tree, so the wiring is tested, not reimplemented.
 # External tools: bash, sed, grep, awk, find, flock, curl. The final runtime
 # phases need a real Apache (mod_setenvif), a non-loopback address and a free
@@ -20,7 +20,7 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
-. scripts/lib/common.sh
+. scripts/lib/24.04/common.sh
 
 repo=$PWD
 fixtures=$repo/tests/fixtures/bad-bot
@@ -28,7 +28,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/lib"
 script=$work/apache-bad-bot-blocker.sh
-sed "s#^LIB_DIR=.*#LIB_DIR=$work/lib#" "$repo/scripts/sbin/apache-bad-bot-blocker.sh" >"$script"
+sed "s#^LIB_DIR=.*#LIB_DIR=$work/lib#" "$repo/scripts/sbin/24.04/apache-bad-bot-blocker.sh" >"$script"
 
 assert_exit_code 0 bash -n "$script"
 
@@ -37,7 +37,7 @@ assert_exit_code 0 bash -n "$script"
 # URL to a fixture by basename, which keeps the expected content stable while
 # still asserting which URLs were requested.
 mkdir -p "$work/lib" "$work/bin" "$work/etc"
-cp scripts/lib/common.sh "$work/lib/common.sh"
+cp scripts/lib/24.04/common.sh "$work/lib/common.sh"
 cat >"$work/bin/curl" <<'FAKE'
 #!/bin/bash
 out=""; url=""
@@ -443,7 +443,7 @@ fi
 # produces the same single block with one optional bad-bot include.
 mkdir -p "$work/conf" "$work/custom.d"
 srv_conf="$work/conf/directory.conf"
-render_template templates/apache2/directory.conf.tpl "$srv_conf" 0644 \
+render_template templates/24.04/apache2/directory.conf.tpl "$srv_conf" 0644 \
   SRV_WWW_DIR=/srv/www/ BAD_BOT_INCLUDE="$work/custom.d/apache-bad-bot-blocker.conf"
 count() { grep -cE "$1" "$srv_conf" || true; }
 check_single_block() {
@@ -456,14 +456,14 @@ check_single_block
 # The include is optional: the installer no longer seeds the blocker file, so Apache must not depend on it.
 [[ ! -e "$work/custom.d/apache-bad-bot-blocker.conf" ]] || fail "installer must not create a bad-bot placeholder"
 cp "$srv_conf" "$work/after-first.conf"
-render_template templates/apache2/directory.conf.tpl "$srv_conf" 0644 \
+render_template templates/24.04/apache2/directory.conf.tpl "$srv_conf" 0644 \
   SRV_WWW_DIR=/srv/www/ BAD_BOT_INCLUDE="$work/custom.d/apache-bad-bot-blocker.conf"
 check_single_block
 cmp -s "$work/after-first.conf" "$srv_conf" || fail "rerun changed the managed /srv/www configuration"
 
 # --- installer: the bad-bot cron job is scheduled exactly once -----------------------------------
 # Fake crontab reads/writes a file. The installer snippet is extracted from
-# lamp-ubuntu.sh and sourced twice: the 05:00 entry must be installed once, not
+# scripts/lib/24.04/installer.sh and sourced twice: the 05:00 entry must be installed once, not
 # duplicated, and unrelated jobs must survive untouched.
 mkdir -p "$work/cron"
 cat >"$work/bin/crontab" <<'FAKE'
@@ -471,13 +471,13 @@ cat >"$work/bin/crontab" <<'FAKE'
 if [[ "$1" == -l ]]; then cat "$FAKE_CRONTAB"; else cp "$1" "$FAKE_CRONTAB"; fi
 FAKE
 chmod +x "$work/bin/crontab"
-sed -n '/^CRON_BLOCK=/,/^rm -f "\$CRON_BLOCK"/p' lamp-ubuntu.sh >"$work/cron.sh"
+sed -n '/^CRON_BLOCK=/,/^rm -f "\$CRON_BLOCK"/p' scripts/lib/24.04/installer.sh >"$work/cron.sh"
 grep -q 'crontab_install_block "$CRON_BLOCK"' "$work/cron.sh" || fail "could not extract the installer's cron step"
 export FAKE_CRONTAB=$work/crontab.txt
 printf '%s\n' '0 1 * * * /usr/bin/other-job' >"$FAKE_CRONTAB"
 repo_dir=$PWD
 for _ in 1 2; do
-  (cd "$work/cron" && PATH="$work/bin:$PATH" SETUP_DIR="$work/cron" TEMPLATE_DIR="$repo_dir/templates" bash -c '. "$1/scripts/lib/common.sh"; . "$2"' _ "$repo_dir" "$work/cron.sh" >/dev/null) \
+  (cd "$work/cron" && PATH="$work/bin:$PATH" SETUP_DIR="$work/cron" TEMPLATE_DIR="$repo_dir/templates/24.04" bash -c '. "$1/scripts/lib/24.04/common.sh"; . "$2"' _ "$repo_dir" "$work/cron.sh" >/dev/null) \
     || fail "installer cron step failed"
 done
 assert_eq 1 "$(grep -c 'apache-bad-bot-blocker.sh' "$FAKE_CRONTAB")" "bad-bot cron entries"
@@ -487,9 +487,9 @@ assert_eq 1 "$(grep -c 'other-job' "$FAKE_CRONTAB")" "unrelated cron entry kept"
 # --- installer wiring ----------------------------------------------------------------------------
 # Static checks on the final installer: the generator is installed and included,
 # a failed run produces an end-of-run warning, the cron entry is present, and the log has a rotation rule.
-installer=$(<lamp-ubuntu.sh)
-srv_www=$(<templates/apache2/directory.conf.tpl)
-cron_template=$(<templates/cron/root-crontab.tpl)
+installer=$(<scripts/lib/24.04/installer.sh)
+srv_www=$(<templates/24.04/apache2/directory.conf.tpl)
+cron_template=$(<templates/24.04/cron/root-crontab.tpl)
 assert_contains "$installer" 'apache-bad-bot-blocker.sh'
 assert_contains "$srv_www" 'IncludeOptional {{BAD_BOT_INCLUDE}}'
 # Until the generator writes the file, the stock "Require all denied" would 403 every site, so the template grants

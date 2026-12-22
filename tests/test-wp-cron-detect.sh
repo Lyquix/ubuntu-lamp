@@ -26,7 +26,7 @@ trap 'rm -rf "$tmp"' EXIT
 # check compares it to the expected boolean.
 detect() { # detect BODY -> prints detector output for a wp-config with that body
   printf '<?php\n%s\n' "$1" >"$tmp/wp-config.php"
-  php scripts/lib/wp-cron-detect.php "$tmp/wp-config.php"
+  php scripts/lib/24.04/wp-cron-detect.php "$tmp/wp-config.php"
 }
 check() { assert_eq "$1" "$(detect "$2")" "$2"; }
 
@@ -78,7 +78,7 @@ check 0 "\$x = \"define('DISABLE_WP_CRON', true);\";"
 check 0 "\$x = 'define(\\'DISABLE_WP_CRON\\', true);';"
 check 0 $'$x = <<<EOT\ndefine(\'DISABLE_WP_CRON\', true);\nEOT;\n'
 printf 'define("DISABLE_WP_CRON", true);\n<?php define("DISABLE_WP_CRON", false);\n' >"$tmp/html.php"
-assert_eq 0 "$(php scripts/lib/wp-cron-detect.php "$tmp/html.php")" "inline html is ignored"
+assert_eq 0 "$(php scripts/lib/24.04/wp-cron-detect.php "$tmp/html.php")" "inline html is ignored"
 
 # The first definition wins, as in PHP: a later define is a no-op at runtime,
 # so the detector must follow the first one even when it is false.
@@ -115,23 +115,23 @@ check 0 "\$x && define('DISABLE_WP_CRON', false);"
 # The generated template is detected: first just the define line, then the whole
 # template appended after <?php. The second call ignores the detector's exit
 # status so the stdout assertion runs; the value must still be 1.
-sed -n '/^define(.DISABLE_WP_CRON/p' templates/public_html/wp-config.php.tpl >"$tmp/body.txt"
+sed -n '/^define(.DISABLE_WP_CRON/p' templates/24.04/public_html/wp-config.php.tpl >"$tmp/body.txt"
 assert_eq 1 "$(detect "$(<"$tmp/body.txt")")" "wp-config template"
-printf '<?php\n' >"$tmp/tpl.php"; cat templates/public_html/wp-config.php.tpl >>"$tmp/tpl.php"
-assert_eq 1 "$(php scripts/lib/wp-cron-detect.php "$tmp/tpl.php" 2>/dev/null || true)" "full template"
+printf '<?php\n' >"$tmp/tpl.php"; cat templates/24.04/public_html/wp-config.php.tpl >>"$tmp/tpl.php"
+assert_eq 1 "$(php scripts/lib/24.04/wp-cron-detect.php "$tmp/tpl.php" 2>/dev/null || true)" "full template"
 
 # Detection never executes the file. The fixture would create $tmp/executed if
 # it were included/required; after detection that file must not exist.
 printf '<?php\ntouch(%s);\ndefine("DISABLE_WP_CRON", true);\n' "'$tmp/executed'" >"$tmp/exec.php"
-assert_eq 1 "$(php scripts/lib/wp-cron-detect.php "$tmp/exec.php")" "exec fixture"
+assert_eq 1 "$(php scripts/lib/24.04/wp-cron-detect.php "$tmp/exec.php")" "exec fixture"
 [[ ! -e "$tmp/executed" ]] || fail "detector executed the file"
 
 # Usage errors still print 0, so a caller using command substitution cannot
 # mistake an error for "cron enabled"; the exit status stays 2 for diagnosis.
-out=$(php scripts/lib/wp-cron-detect.php "$tmp/missing.php" 2>/dev/null) && rc=0 || rc=$?
+out=$(php scripts/lib/24.04/wp-cron-detect.php "$tmp/missing.php" 2>/dev/null) && rc=0 || rc=$?
 assert_eq 0 "$out" "missing file output"
 assert_eq 2 "$rc" "missing file exit"
-out=$(php scripts/lib/wp-cron-detect.php 2>/dev/null) && rc=0 || rc=$?
+out=$(php scripts/lib/24.04/wp-cron-detect.php 2>/dev/null) && rc=0 || rc=$?
 assert_eq 0 "$out" "no argument output"
 assert_eq 2 "$rc" "no argument exit"
 

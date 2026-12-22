@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Version: 6.0.0
 # Supply-chain suite: proves the installer pins the OWASP CRS and the WordPress
-# rule-exclusions plugin to an exact version and SHA-256, allows only the two
-# trusted mutable "master" downloads (deploy.php and the ubuntu-lamp asset
-# archive), and swaps the CRS tree atomically: old rules/setup are backed up,
-# new ones become active, and a failed download or rename leaves or restores
-# the old set.
+# rule-exclusions plugin to an exact version and SHA-256, allows only the
+# trusted mutable "master" deploy.php download while the launcher pulls tagged
+# ubuntu-lamp archives, and swaps the CRS tree atomically: old rules/setup are
+# backed up, new ones become active, and a failed download or rename leaves or
+# restores the old set.
 #
 # The downloader is faked to copy local tarballs laid out like the real
 # releases, and the installer's CRS block is extracted verbatim and retargeted
@@ -18,9 +18,14 @@ cd "$(dirname "$0")/.."
 
 # Static checks first: these depend only on the installer source and catch a
 # reverted pin even when the behavioural section cannot run.
-script=$(<lamp-ubuntu.sh)
+script=$(<scripts/lib/24.04/installer.sh)
+launcher=$(<lamp-ubuntu.sh)
 
-assert_contains "$script" 'https://github.com/Lyquix/ubuntu-lamp/archive/refs/heads/master.tar.gz'
+# Assets come from tagged releases, never the mutable master branch archive.
+assert_contains "$launcher" 'https://api.github.com/repos/Lyquix/ubuntu-lamp/tags'
+assert_contains "$launcher" 'archive/refs/tags/$LATEST_TAG.tar.gz'
+assert_not_contains "$launcher" 'archive/refs/heads/master.tar.gz'
+assert_not_contains "$script" 'archive/refs/heads/master.tar.gz'
 assert_not_contains "$script" 'Lyquix/ubuntu-lamp/releases'
 assert_not_contains "$script" 'SHA256SUMS'
 
@@ -43,11 +48,13 @@ assert_not_contains "$script" 'wget '
 assert_not_contains "$script" '/tmp/coreruleset'
 assert_not_contains "$script" 'rm -rf /etc/modsecurity/rules"'
 
-# Only the trusted php-git-deploy script and the latest Lyquix asset archive
-# may be fetched from master. Every other /master/ URL would be an unpinned
-# moving dependency, so the allowlist is asserted across all network-using scripts.
-unexpected=$(grep -nE 'https?://[^ ]*/master/' lamp-ubuntu.sh scripts/sbin/site-setup.sh scripts/sbin/secrets-update.sh \
-  | grep -vE 'Lyquix/php-git-deploy/master/deploy\.php|Lyquix/ubuntu-lamp/archive/refs/heads/master\.tar\.gz' || true)
+# Only the trusted php-git-deploy script may be fetched from master; the
+# launcher's ubuntu-lamp archive comes from a validated vX.Y.Z tag. Every other
+# /master/ URL would be an unpinned moving dependency, so the allowlist is
+# asserted across all network-using scripts.
+unexpected=$(grep -nE 'https?://[^ ]*/master/' lamp-ubuntu.sh scripts/lib/24.04/installer.sh \
+  scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh \
+  | grep -vE 'Lyquix/php-git-deploy/master/deploy\.php|Lyquix/ubuntu-lamp/archive/refs/tags/' || true)
 [[ -z "$unexpected" ]] || fail "unpinned master download: $unexpected"
 
 # Behavioural check of the CRS install block against a fake /etc/modsecurity.
@@ -56,7 +63,7 @@ unexpected=$(grep -nE 'https?://[^ ]*/master/' lamp-ubuntu.sh scripts/sbin/site-
 # running the real code keeps backup/restore behaviour in sync with the installer.
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-sed -n '/^CRS_VERSION=/,/^echo "Configuring ModSecurity\.\.\."/p' lamp-ubuntu.sh | sed '$d' \
+sed -n '/^CRS_VERSION=/,/^echo "Configuring ModSecurity\.\.\."/p' scripts/lib/24.04/installer.sh | sed '$d' \
   | sed "s#/etc/modsecurity#$work/etc#g" >"$work/crs.sh"
 
 # Release-shaped fixtures: the CRS tarball must contain the versioned top

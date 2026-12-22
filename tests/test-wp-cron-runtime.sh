@@ -17,7 +17,7 @@ set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 repo=$PWD
 . tests/lib.sh
-. scripts/lib/common.sh
+. scripts/lib/24.04/common.sh
 
 # Probe everything up front so a missing tool produces one clear skip instead of
 # a confusing failure halfway through the Apache setup.
@@ -34,7 +34,7 @@ for tool in curl openssl php python3 flock; do command -v "$tool" >/dev/null || 
 # live under 0700 subdirectories where needed.
 tmp=$(mktemp -d)
 cron_script="$tmp/wp-cron.sh"
-sed -e "s#^LIB_DIR=.*#LIB_DIR=$repo/scripts/lib#" -e "s#^LOG_FILE=.*#LOG_FILE=$tmp/wp-cron.log#" "$repo/scripts/sbin/wp-cron.sh" >"$cron_script"
+sed -e "s#^LIB_DIR=.*#LIB_DIR=$repo/scripts/lib/24.04#" -e "s#^LOG_FILE=.*#LOG_FILE=$tmp/wp-cron.log#" "$repo/scripts/sbin/24.04/wp-cron.sh" >"$cron_script"
 chmod 755 "$cron_script"; chmod 755 "$tmp"
 srv="$tmp/srv"; www="$tmp/www"; mkdir -p "$srv/logs" "$srv/run" "$srv/sites" "$tmp/locks" "$tmp/auth" "$tmp/bin"
 chmod 700 "$tmp/auth"
@@ -67,10 +67,10 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=$domain" -extension
 # .htaccess keeps the redirect/canonical behavior under test in sync with what
 # the installer actually deploys.
 root="$www/$domain/public_html"; mkdir -p "$root"
-render_template templates/public_html/htaccess.production.tpl "$tmp/production" 0644 PRODUCTION_CANONICAL="www.$domain"
-render_template templates/public_html/htaccess.redirects.tpl "$tmp/redirects" 0644
-render_template templates/public_html/htaccess.404.tpl "$tmp/404" 0644
-render_template templates/public_html/htaccess.base.tpl "$tmp/base" 0644
+render_template templates/24.04/public_html/htaccess.production.tpl "$tmp/production" 0644 PRODUCTION_CANONICAL="www.$domain"
+render_template templates/24.04/public_html/htaccess.redirects.tpl "$tmp/redirects" 0644
+render_template templates/24.04/public_html/htaccess.404.tpl "$tmp/404" 0644
+render_template templates/24.04/public_html/htaccess.base.tpl "$tmp/base" 0644
 cat "$tmp/production" <(echo) "$tmp/redirects" <(echo) "$tmp/404" <(echo) "$tmp/base" >"$root/.htaccess"
 printf "<?php\ndefine('DISABLE_WP_CRON', true);\n" >"$root/wp-config.php"
 echo "cron ran" >"$root/wp-cron.php"
@@ -145,7 +145,7 @@ chmod +x "$tmp/bin/curl"
 
 run_cron() {
   env SITES_ENABLED_DIR="$srv/sites" SITE_AUTH_DIR="$tmp/auth" LOCK_DIR="$tmp/locks" \
-    WEB_ROOT="$www" DETECT_PHP="$repo/scripts/lib/wp-cron-detect.php" CURL_BIN="$tmp/bin/curl" TMPDIR="$tmp" "$cron_script" "$@"
+    WEB_ROOT="$www" DETECT_PHP="$repo/scripts/lib/24.04/wp-cron-detect.php" CURL_BIN="$tmp/bin/curl" TMPDIR="$tmp" "$cron_script" "$@"
 }
 # The assertions cover both sides: the log says success AND the curl argv proves
 # the request actually used the www alias with --resolve (not a lucky redirect

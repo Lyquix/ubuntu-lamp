@@ -10,26 +10,29 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
-. scripts/lib/common.sh
+. scripts/lib/24.04/common.sh
 
-script=$(<lamp-ubuntu.sh)
-template6=$(<templates/imagemagick/policy-6.xml.tpl)
-template7=$(<templates/imagemagick/policy-7.xml.tpl)
+script=$(<scripts/lib/24.04/installer.sh)
+template6=$(<templates/24.04/imagemagick/policy.xml.tpl)
+template7=$(<templates/26.04/imagemagick/policy.xml.tpl)
+release24=$(<scripts/lib/24.04/release.sh)
+release26=$(<scripts/lib/26.04/release.sh)
 
 # The policy is security configuration, so it belongs to the security stage rather than the PHP package setup.
-# The release profile selects the ImageMagick 6 (24.04) or 7 (26.04) path and template. The stock file is backed up
-# once, the managed copy is 0644, and PHP-FPM reloads so new workers load it.
-assert_contains "$script" 'IMAGEMAGICK_POLICY=/etc/ImageMagick-6/policy.xml'
-assert_contains "$script" 'IMAGEMAGICK_POLICY=/etc/ImageMagick-7/policy.xml'
-assert_contains "$script" 'IMAGEMAGICK_TEMPLATE=policy-6.xml.tpl'
-assert_contains "$script" 'IMAGEMAGICK_TEMPLATE=policy-7.xml.tpl'
+# The release profile selects the ImageMagick 6 (24.04) or 7 (26.04) path and the resolved template path. The stock
+# file is backed up once, the managed copy is 0644, and PHP-FPM reloads so new workers load it.
+assert_contains "$release24" 'IMAGEMAGICK_POLICY=/etc/ImageMagick-6/policy.xml'
+assert_contains "$release26" 'IMAGEMAGICK_POLICY=/etc/ImageMagick-7/policy.xml'
+assert_contains "$release24" 'IMAGEMAGICK_TEMPLATE=imagemagick/policy.xml.tpl'
+assert_not_contains "$release26" 'IMAGEMAGICK_TEMPLATE='
+assert_contains "$script" 'IMAGEMAGICK_POLICY_TEMPLATE="$TEMPLATE_DIR/$IMAGEMAGICK_TEMPLATE"'
 assert_contains "$script" 'render_template "$IMAGEMAGICK_POLICY_TEMPLATE" "$IM_POLICY" 0644'
 assert_contains "$script" 'cp -a "$IM_POLICY" "$IM_POLICY.orig"'
 assert_contains "$script" 'chown root:root "$IM_POLICY"'
-security_start=$(grep -n '#   STAGE 10 - SECURITY' lamp-ubuntu.sh | cut -d: -f1)
-security_end=$(grep -n '#   STAGE 11 - BACKUPS' lamp-ubuntu.sh | cut -d: -f1)
-policy_line=$(grep -n 'IM_POLICY=$IMAGEMAGICK_POLICY' lamp-ubuntu.sh | head -1 | cut -d: -f1)
-fpm_reload=$(grep -n 'service php${PHP_VERSION}-fpm reload' lamp-ubuntu.sh | head -1 | cut -d: -f1)
+security_start=$(grep -n '#   STAGE 10 - SECURITY' scripts/lib/24.04/installer.sh | cut -d: -f1)
+security_end=$(grep -n '#   STAGE 11 - BACKUPS' scripts/lib/24.04/installer.sh | cut -d: -f1)
+policy_line=$(grep -n 'IM_POLICY=$IMAGEMAGICK_POLICY' scripts/lib/24.04/installer.sh | head -1 | cut -d: -f1)
+fpm_reload=$(grep -n 'service php${PHP_VERSION}-fpm reload' scripts/lib/24.04/installer.sh | head -1 | cut -d: -f1)
 [[ -n "$security_start" && -n "$security_end" && -n "$policy_line" && -n "$fpm_reload" ]] \
   || fail "ImageMagick policy or its FPM reload is missing"
 (( security_start < policy_line && policy_line < fpm_reload && fpm_reload < security_end )) \
@@ -37,7 +40,7 @@ fpm_reload=$(grep -n 'service php${PHP_VERSION}-fpm reload' lamp-ubuntu.sh | hea
 
 # Deny-all rules must come before the allowlist: ImageMagick applies the last matching policy. The common rules are
 # checked in both templates; the module deny is ImageMagick 7 only.
-for policy_tpl in templates/imagemagick/policy-6.xml.tpl templates/imagemagick/policy-7.xml.tpl; do
+for policy_tpl in templates/24.04/imagemagick/policy.xml.tpl templates/26.04/imagemagick/policy.xml.tpl; do
   deny_line=$(grep -nF '<policy domain="coder" rights="none" pattern="*"/>' "$policy_tpl" | cut -d: -f1)
   allow_line=$(grep -nF 'domain="coder" rights="read|write"' "$policy_tpl" | cut -d: -f1)
   [[ -n "$deny_line" && -n "$allow_line" ]] || fail "coder deny/allow rules missing from $policy_tpl"
@@ -71,9 +74,9 @@ done
 # every SVG/script coder stay out. ImageMagick 6 has no module policy domain; ImageMagick 7 denies its scripting,
 # URL and video modules as well.
 allowlist6=$(perl -0777 -ne 'print $1 if /domain="coder" rights="read\|write"\s+pattern="\{([^}]*)\}"/' \
-  templates/imagemagick/policy-6.xml.tpl)
+  templates/24.04/imagemagick/policy.xml.tpl)
 allowlist7=$(perl -0777 -ne 'print $1 if /domain="coder" rights="read\|write"\s+pattern="\{([^}]*)\}"/' \
-  templates/imagemagick/policy-7.xml.tpl)
+  templates/26.04/imagemagick/policy.xml.tpl)
 [[ -n "$allowlist6" && "$allowlist6" == "$allowlist7" ]] || fail "the two policies must share one coder allowlist"
 for coder in GIF JPEG JPG JPE PNG WEBP AVIF HEIC HEIF ICO BMP TIFF; do
   assert_contains ",$allowlist6," ",$coder,"
@@ -91,9 +94,9 @@ trap 'rm -rf "$work"' EXIT
 command -v convert >/dev/null || skip "ImageMagick convert not installed"
 im_major=$(convert -version 2>/dev/null | sed -n 's/.*ImageMagick \([0-9][0-9]*\).*/\1/p' | head -1)
 if [[ "$im_major" == 7 ]]; then
-  policy_tpl=templates/imagemagick/policy-7.xml.tpl
+  policy_tpl=templates/26.04/imagemagick/policy.xml.tpl
 else
-  policy_tpl=templates/imagemagick/policy-6.xml.tpl
+  policy_tpl=templates/24.04/imagemagick/policy.xml.tpl
 fi
 render_template "$policy_tpl" "$work/policy.xml" 644
 if grep -q '{{' "$work/policy.xml"; then fail "unresolved placeholder in policy.xml"; fi

@@ -34,9 +34,9 @@
 #   access logs carry deploy webhook tokens.
 #
 # Related files:
-#   scripts/lib/common.sh (SITE_CONFIG_FILES, SITE_DEPLOY_FILES, secure_site_logs,
-#   restore_site_file_ownership), scripts/sbin/site-setup.sh, scripts/sbin/secrets-update.sh,
-#   scripts/sbin/wp-cron.sh.
+#   scripts/lib/24.04/common.sh (SITE_CONFIG_FILES, SITE_DEPLOY_FILES, secure_site_logs,
+#   restore_site_file_ownership), scripts/sbin/24.04/site-setup.sh, scripts/sbin/24.04/secrets-update.sh,
+#   scripts/sbin/24.04/wp-cron.sh.
 
 # --- Bootstrap and shared paths --------------------------------------------------------------
 # This script intentionally does not use set -e: it is a repair tool, and one unreadable path or

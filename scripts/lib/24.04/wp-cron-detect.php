@@ -50,7 +50,7 @@
  *     prints 0 and exits 2 so wp-cron.sh skips the site instead of guessing.
  *
  * RELATED FILES
- *   scripts/sbin/wp-cron.sh (caller), templates/public_html/wp-config.php.tpl (sets the
+ *   scripts/sbin/24.04/wp-cron.sh (caller), templates/24.04/public_html/wp-config.php.tpl (sets the
  *   constant), tests/test-wp-cron-detect.sh (behaviour and documented limits).
  */
 

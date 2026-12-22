@@ -1,53 +1,67 @@
 #!/usr/bin/env bash
 # Version: 6.0.0
-# Proves the installer is standalone-only: lamp-ubuntu.sh always stages assets from the master archive,
-# installs them root-owned outside /srv/www, and aborts cleanly when the bundle cannot be downloaded, is not an
-# archive, or lacks an asset directory.
+# Proves the fresh-install entry is a thin tag-based launcher: it selects the newest vX.Y.Z tag from the GitHub API,
+# downloads that tag's archive, resolves effective-Ubuntu assets, validates the archive, hands the environment to the
+# versioned installer.sh, installs assets flattened outside /srv/www, and aborts cleanly on every failure before
+# sourcing or installing anything.
 #
-# Needs: bash and tar. The bootstrap block is extracted and run with curl/install stubbed, so nothing touches the
-# real system and no root is required.
+# Needs: bash and tar. The launcher is run with curl/install stubbed against a fixture archive, so nothing touches
+# the real system and no root is required.
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
 
-# Read the installer once; every static assertion below inspects this text instead of executing the script.
-script=$(<lamp-ubuntu.sh)
+[[ -f scripts/lib/24.04/installer.sh ]] || fail "missing scripts/lib/24.04/installer.sh"
+launcher=$(<lamp-ubuntu.sh)
+installer=$(<scripts/lib/24.04/installer.sh)
+versioning=$(<scripts/lib/24.04/versioning.sh)
+script="$launcher"$'\n'"$installer"$'\n'"$versioning"
 
-# Production mode is standalone only: assets always come from the master archive, and the destination variables
-# are set before anything is installed.
-assert_not_contains "$script" 'if [[ -r "$SCRIPT_DIR/scripts/lib/common.sh"'
-assert_not_contains "$script" 'LYQUIX_ASSET_ROOT'
-assert_contains "$script" 'LIB_DIR=/usr/local/lib/lyquix'
-assert_contains "$script" 'SBIN_DIR=/usr/local/sbin'
-assert_contains "$script" 'TEMPLATE_DIR="$LIB_DIR/templates"'
-assert_contains "$script" 'for asset in "$ASSET_ROOT"/scripts/lib/*; do'
-assert_contains "$script" 'for asset in "$ASSET_ROOT"/scripts/sbin/*; do'
-assert_contains "$script" 'find "$ASSET_ROOT/templates" -type f -print0'
-assert_contains "$script" '. "$ASSET_ROOT/scripts/lib/common.sh"'
-assert_contains "$script" 'trap trap_err ERR'
-assert_contains "$script" 'https://github.com/Lyquix/ubuntu-lamp/archive/refs/heads/master.tar.gz'
-assert_contains "$script" 'ASSET_ROOT="$ASSET_DIR/ubuntu-lamp-master"'
-# The archive check also requires the library that is sourced next.
-assert_contains "$script" '[[ -d "$1/scripts/lib" && -d "$1/scripts/sbin" && -d "$1/templates" && -f "$1/scripts/lib/common.sh" && -r "$1/scripts/lib/common.sh" ]]'
-assert_eq 1 "$(grep -c 'asset_root_ok "$ASSET_ROOT" ||' lamp-ubuntu.sh)" "the archive is validated"
+# The launcher selects releases from tags and the versioned tree, never the old master archive.
+assert_contains "$script" 'https://api.github.com/repos/Lyquix/ubuntu-lamp/tags'
+assert_contains "$script" 'archive/refs/tags/$LATEST_TAG.tar.gz'
+assert_contains "$script" 'asset_version_dirs'
+assert_contains "$script" 'resolved_assets'
+assert_not_contains "$script" 'archive/refs/heads/master.tar.gz'
+assert_contains "$script" 'scripts/lib/24.04/versioning.sh'
+assert_not_contains "$launcher" 'if [[ -r "$SCRIPT_DIR/scripts/lib/common.sh"'
+assert_not_contains "$launcher" 'for asset in "$ASSET_ROOT"/scripts/lib/*; do'
+assert_not_contains "$installer" 'for asset in "$ASSET_ROOT"/scripts/lib/*; do'
 
-# The assets intentionally track the tip of master: no release tags, pinned refs, bundle manifest or hard-coded
-# checksum may creep back in, or the bundle the behavioural checks below exercise is no longer the one shipped.
-assert_not_contains "$script" 'LYQUIX_REF'
-assert_not_contains "$script" 'LYQUIX_LAMP_SHA256'
-assert_not_contains "$script" 'SHA256SUMS'
-assert_not_contains "$script" 'Lyquix/ubuntu-lamp/releases'
-assert_not_contains "$script" 'LYQUIX_BUNDLE_CLEANUP'
-assert_not_contains "$script" 'raw.githubusercontent.com/Lyquix/ubuntu-lamp'
+# Launcher contract: validate the archive, resolve the versioned libraries, export the handoff variables and call the
+# installer entry once.
+assert_contains "$launcher" 'validate_asset_root "$ASSET_ROOT" "$VERSION_ID"'
+assert_contains "$launcher" '. "$VERSIONING"'
+assert_contains "$launcher" 'resolve_asset "$ASSET_ROOT" scripts/lib common.sh "$VERSION_ID"'
+assert_contains "$launcher" 'resolve_asset "$ASSET_ROOT" scripts/lib release.sh "$VERSION_ID"'
+assert_contains "$launcher" 'resolve_asset "$ASSET_ROOT" scripts/lib installer.sh "$VERSION_ID"'
+assert_contains "$launcher" 'export LYQUIX_ASSET_ROOT=$ASSET_ROOT'
+assert_contains "$launcher" 'export LYQUIX_TEMP_DIR=$ASSET_DIR'
+assert_contains "$launcher" 'export LYQUIX_SETUP_VERSION=${LATEST_TAG#v}'
+assert_contains "$launcher" 'export LYQUIX_UBUNTU_RELEASE=$VERSION_ID'
+assert_eq 1 "$(grep -c '^installer_main$' lamp-ubuntu.sh)" "launcher calls installer_main once"
+assert_not_contains "$launcher" 'STAGE 2 - ENCRYPTION KEY'
+assert_contains "$launcher" 'Unsupported Ubuntu release'
 
-# Installed assets live under /usr/local, not in a document root: the library, PHP helpers and templates are
-# 0644 data, while the sbin utilities are 0750 so only root can execute them. The three loops install every file
-# in each asset directory, so a helper added later cannot be silently left out of a standalone install.
-assert_contains "$script" 'install -d -m 755 -o root -g root "$LIB_DIR" "$TEMPLATE_DIR" "$SBIN_DIR"'
-assert_contains "$script" 'install_asset "$asset" "$LIB_DIR/$(basename "$asset")" 0644'
-assert_contains "$script" 'install_asset "$asset" "$SBIN_DIR/$(basename "$asset")" 0750'
-assert_contains "$script" 'install_asset "$asset" "$TEMPLATE_DIR/$rel" 0644'
-assert_contains "$script" '  - /usr/local/lib/lyquix/wp-cli-bootstrap.php'
+# Installer contract: the versioned body installs the resolved assets flattened under root-owned system paths.
+assert_contains "$installer" 'installer_main() {'
+assert_contains "$installer" 'LIB_DIR=/usr/local/lib/lyquix'
+assert_contains "$installer" 'SBIN_DIR=/usr/local/sbin'
+assert_contains "$installer" 'TEMPLATE_DIR="$LIB_DIR/templates"'
+assert_contains "$installer" 'scripts/lib/*)  dest="$LIB_DIR/${key#scripts/lib/}"; mode=0644 ;;'
+assert_contains "$installer" 'scripts/sbin/*) dest="$SBIN_DIR/${key#scripts/sbin/}"; mode=0750 ;;'
+assert_contains "$installer" 'templates/*)    dest="$TEMPLATE_DIR/${key#templates/}"; mode=0644 ;;'
+assert_contains "$installer" 'install_asset "$src" "$dest" "$mode"'
+assert_contains "$installer" 'done < <(resolved_assets "$LYQUIX_ASSET_ROOT" "$LYQUIX_UBUNTU_RELEASE")'
+assert_contains "$installer" '. "$LIB_DIR/setupenv.sh"'
+assert_contains "$installer" 'setup_env_write /etc/lyquix/setup.env "$LYQUIX_SETUP_VERSION"'
+assert_contains "$installer" '  - /usr/local/lib/lyquix/wp-cli-bootstrap.php'
+
+# The legacy mutable bootstrap and pinned-ref experiments must not creep back in.
+for forbidden in 'LYQUIX_REF' 'LYQUIX_LAMP_SHA256' 'SHA256SUMS' 'Lyquix/ubuntu-lamp/releases' \
+  'LYQUIX_BUNDLE_CLEANUP' 'raw.githubusercontent.com/Lyquix/ubuntu-lamp'; do
+  assert_not_contains "$script" "$forbidden"
+done
 
 # Root-run utilities and PHP helpers must never live under /srv/www or be fetched from raw.githubusercontent at
 # run time: either would put executable code in a web-served tree or make the install depend on a second download.
@@ -57,138 +71,227 @@ for utility in site-setup.sh secrets-update.sh file-permissions.sh daily-backup.
 done
 
 # The installer must never chown these utilities to www-data; a web-writable script executed by root is a
-# privilege escalation path.
-if grep -nE 'chown +www-data(:www-data)? +/srv/www/[a-z-]+\.(sh|php)' lamp-ubuntu.sh; then
+# privilege-escalation path.
+if grep -nE 'chown +www-data(:www-data)? +/srv/www/[a-z-]+\.(sh|php)' lamp-ubuntu.sh scripts/lib/24.04/installer.sh; then
   fail "root-run utility chowned to www-data under /srv/www"
 fi
 
-# The local checkout must actually contain every file the installer copies; a missing asset would only show up
-# on a fresh machine, where the download fallback would silently mask the gap.
-for asset in scripts/sbin/site-setup.sh scripts/sbin/secrets-update.sh scripts/sbin/file-permissions.sh \
-  scripts/sbin/daily-backup.sh scripts/sbin/certbot-renew.sh scripts/sbin/apache-bad-bot-blocker.sh scripts/sbin/wp-cron.sh \
-  scripts/sbin/site-sync.sh \
-  scripts/lib/common.sh scripts/lib/tailnet.sh scripts/lib/firewall.sh scripts/lib/wp-cli-bootstrap.php scripts/lib/wp-cron-detect.php; do
+# The local checkout must actually contain every file the installer ships; a missing asset would only show up on a
+# fresh machine, where the tag download would silently mask the gap.
+for asset in \
+  scripts/lib/24.04/installer.sh scripts/lib/24.04/release-tags.sh scripts/lib/24.04/release.sh \
+  scripts/lib/24.04/versioning.sh scripts/lib/24.04/setupenv.sh scripts/lib/26.04/release.sh \
+  scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh scripts/sbin/24.04/file-permissions.sh \
+  scripts/sbin/24.04/daily-backup.sh scripts/sbin/24.04/certbot-renew.sh scripts/sbin/24.04/apache-bad-bot-blocker.sh \
+  scripts/sbin/24.04/wp-cron.sh scripts/sbin/24.04/site-sync.sh \
+  scripts/lib/24.04/common.sh scripts/lib/24.04/tailnet.sh scripts/lib/24.04/firewall.sh \
+  scripts/lib/24.04/wp-cli-bootstrap.php scripts/lib/24.04/wp-cron-detect.php; do
   [[ -f "$asset" ]] || fail "missing asset: $asset"
 done
 find templates -type f | grep -q . || fail "missing templates"
 
-# Syntax-check the installer and every shipped shell asset before relying on any of them.
+# Syntax-check the launcher, installer and every shipped shell asset before relying on any of them.
 assert_exit_code 0 bash -n lamp-ubuntu.sh
-for script_file in scripts/sbin/*.sh scripts/lib/*.sh; do
+for script_file in scripts/sbin/24.04/*.sh scripts/lib/24.04/*.sh scripts/lib/26.04/*.sh scripts/lib/24.04/setup/*.sh; do
+  [[ -f "$script_file" ]] || continue
   assert_exit_code 0 bash -n "$script_file"
 done
 
-# Every install in the bootstrap section must set both owner and group: inheriting the caller's identity would
-# leave root-run files owned by whoever launched the script (or by www-data after a sudo -u mistake).
-if sed -n '/^ASSET_DIR=/,/^DIVIDER=/p' lamp-ubuntu.sh | grep -E '^ *install -m [0-9]+ '; then
-  fail "raw install in the bootstrap; use install_asset"
+# Every install in the asset stage must set both owner and group: inheriting the caller's identity would leave
+# root-run files owned by whoever launched the script (or by www-data after a sudo -u mistake).
+if sed -n '/^#   STAGE 1 - BOOTSTRAP AND SHARED ASSETS/,/^DIVIDER=/p' scripts/lib/24.04/installer.sh \
+  | grep -E '^ *install -m [0-9]+ '; then
+  fail "raw install in the asset stage; use install_asset"
 fi
-assert_contains "$(<scripts/lib/common.sh)" 'local src=$1 dest=$2 mode=$3 owner=${4:-root} group=${5:-root}'
-assert_contains "$(<scripts/lib/common.sh)" 'install -D -m "$mode" -o "$owner" -g "$group" "$src" "$dest"'
+assert_contains "$(<scripts/lib/24.04/common.sh)" 'local src=$1 dest=$2 mode=$3 owner=${4:-root} group=${5:-root}'
+assert_contains "$(<scripts/lib/24.04/common.sh)" 'install -D -m "$mode" -o "$owner" -g "$group" "$src" "$dest"'
 
 # Generated setup files contain secrets (DB passwords, salts, webhook tokens); the web user must not be able to
 # read or replace them, even recursively.
-if grep -nE 'chown +(-R +)?www-data(:www-data)? +\$SETUP_DIR' lamp-ubuntu.sh; then
+if grep -nE 'chown +(-R +)?www-data(:www-data)? +\$SETUP_DIR' lamp-ubuntu.sh scripts/lib/24.04/installer.sh; then
   fail "generated setup files chowned to www-data"
 fi
 
-# Behavioural checks of the bootstrap block with stubbed externals. The block is cut out of the installer and run
-# in a temp directory so the real download/extract/install path is exercised without root or network.
+# --- Behavioural checks with stubbed externals ---------------------------------------------------------------
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-sed -n '/^ASSET_DIR=/,/^DIVIDER=/p' lamp-ubuntu.sh | sed '$d' >"$work/block.sh"
 
-# Build a tarball shaped like the GitHub master archive: the asset root is ubuntu-lamp-master/, so the installer's
-# ASSET_ROOT="$ASSET_DIR/ubuntu-lamp-master" check has something real to find. "missing-lib" omits the whole
-# scripts/lib directory to prove the layout check rejects a bundle that has the other asset directories.
-make_bundle() { # make_bundle DIR [missing-lib|missing-common]
-  local root="$1/ubuntu-lamp-master"
-  mkdir -p "$root/scripts/sbin" "$root/templates"
-  if [[ "${2:-}" == missing-common ]]; then
-    mkdir -p "$root/scripts/lib"; echo '<?php' >"$root/scripts/lib/wp-cron-detect.php"
-  elif [[ "${2:-}" != missing-lib ]]; then
-    mkdir -p "$root/scripts/lib"
-    printf '%s\n' 'trap_err() { exit 1; }' 'install_asset() { install -D -m "$3" -o "${4:-root}" -g "${5:-root}" "$1" "$2"; }' 'echo sourced >>"$LOG.sourced"' >"$root/scripts/lib/common.sh"
+# Build a tag archive fixture whose root is ubuntu-lamp-6.1.0 (or the requested root name). The fixture carries
+# real versioning.sh and release.sh plus a stub common.sh/installer.sh: the latter records the exported handoff
+# variables and installs the resolved assets with the same flattened mapping the real installer uses.
+make_fixture() { # make_fixture DIR KIND [ROOT_NAME]
+  local dir=$1 kind=$2 root_name=${3:-ubuntu-lamp-6.1.0}
+  local root="$dir/src/$root_name"
+  mkdir -p "$root"
+  if [[ "$kind" != missing-tree ]]; then
+    mkdir -p "$root/scripts/lib/24.04" "$root/scripts/lib/26.04" \
+      "$root/scripts/sbin/24.04" "$root/templates/24.04/apache2" "$root/templates/26.04/apache2"
+    cp scripts/lib/24.04/versioning.sh "$root/scripts/lib/24.04/"
+    cp scripts/lib/24.04/release.sh "$root/scripts/lib/24.04/"
+    echo lib24 >"$root/scripts/lib/24.04/only24.sh"
+    echo lib26 >"$root/scripts/lib/26.04/override.sh"
+    echo command >"$root/scripts/sbin/24.04/site-setup.sh"
+    echo tpl24 >"$root/templates/24.04/apache2/a.tpl"
+    echo tpl26 >"$root/templates/26.04/apache2/a.tpl"
+    if [[ "$kind" != missing-common ]]; then
+      cat >"$root/scripts/lib/24.04/common.sh" <<'EOF'
+echo "common-sourced" >>"$LOG"
+trap_err() { exit 1; }
+install_asset() { printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$LOG"; }
+EOF
+      cat >"$root/scripts/lib/24.04/installer.sh" <<'EOF'
+echo "installer-sourced" >>"$LOG"
+installer_main() {
+  printf 'version=%s\n' "$LYQUIX_SETUP_VERSION" >>"$LOG"
+  printf 'release=%s\n' "$LYQUIX_UBUNTU_RELEASE" >>"$LOG"
+  printf 'asset_root=%s\n' "$LYQUIX_ASSET_ROOT" >>"$LOG"
+  printf 'temp_dir=%s\n' "$LYQUIX_TEMP_DIR" >>"$LOG"
+  while IFS=$'\t' read -r key src; do
+    case "$key" in
+      scripts/lib/*)  dest="/usr/local/lib/lyquix/${key#scripts/lib/}"; mode=0644 ;;
+      scripts/sbin/*) dest="/usr/local/sbin/${key#scripts/sbin/}"; mode=0750 ;;
+      templates/*)    dest="/usr/local/lib/lyquix/templates/${key#templates/}"; mode=0644 ;;
+      *) continue ;;
+    esac
+    install_asset "$src" "$dest" "$mode"
+  done < <(resolved_assets "$LYQUIX_ASSET_ROOT" "$LYQUIX_UBUNTU_RELEASE")
+  echo "installer-ran" >>"$LOG"
+}
+EOF
+    fi
   fi
-  mkdir -p "$root/templates/apache2"
-  echo template >"$root/templates/a.tpl"
-  echo template >"$root/templates/apache2/a.tpl"
-  echo command >"$root/scripts/sbin/site-setup.sh"
-  tar -czf "$1/bundle.tar.gz" -C "$1" ubuntu-lamp-master
+  tar -czf "$dir/bundle.tar.gz" -C "$dir/src" "$root_name"
 }
 
-# Run the extracted block with curl and install stubbed; the stubs only record their argv, so the caller can
-# inspect what would have been downloaded and installed. MODE simulates the three download failure classes:
-# dlfail (network error), badarchive (a response that is not a tar file) and ok (success). A sourced common.sh
-# leaves a marker, which proves the block only sources from a validated asset root.
-run_block() { # run_block DIR MODE -> rc; logs in DIR/install.log, .curl, .sourced
-  local dir=$1 mode=$2
-  rm -f "$dir/install.log"*; : >"$dir/install.log"
-  mkdir -p "$dir/sandbox"
-  cp "$work/block.sh" "$dir/sandbox/run.sh"
+# Run the launcher copy with a fake /etc/os-release and stubbed curl. MODE controls the failure class: ok, apifail,
+# malformed-tag, badarchive. The log and output are left in DIR for the assertions.
+run_launcher() { # run_launcher DIR MODE [OS_VERSION]
+  local dir=$1 mode=$2 os_version=${3:-24.04}
+  printf 'ID=ubuntu\nVERSION_ID="%s"\nPRETTY_NAME="Ubuntu %s LTS"\n' \
+    "$os_version" "$os_version" >"$dir/os-release"
+  mkdir -p "$dir/tmp"
+  : >"$dir/install.log"
+  : >"$dir/curl.log"
+  sed -e 's/^\[\[ \$EUID -eq 0 \]\] ||/true ||/' \
+    -e "s#/etc/os-release#$dir/os-release#g" lamp-ubuntu.sh >"$dir/launcher.sh"
+  grep -q '^true ||' "$dir/launcher.sh" || fail "could not neutralise the root check"
   (
     cd "$dir"
-    export LOG="$dir/install.log" BUNDLE="$dir/bundle.tar.gz" MODE="$mode"
+    export LOG="$dir/install.log" MODE="$mode" BUNDLE="$dir/bundle.tar.gz" TMPDIR="$dir/tmp"
+    TAGS_JSON='[{"name":"v6.0.0"},{"name":"v6.1.0"}]'
     curl() {
-      printf '%s\n' "$*" >>"$LOG.curl"
-      [[ "$MODE" != dlfail ]] || return 1
-      local out=""
-      while [[ $# -gt 0 ]]; do [[ "$1" == -o ]] && out=$2; shift; done
-      if [[ "$MODE" == badarchive ]]; then printf 'not a tar archive\n' >"$out"; else cp "$BUNDLE" "$out"; fi
+      printf '%s\n' "$*" >>"$dir/curl.log"
+      [[ "$MODE" != apifail ]] || return 1
+      local out="" url=""
+      while [[ $# -gt 0 ]]; do
+        case "$1" in -o) out=$2; shift ;; -*) ;; *) url=$1 ;; esac
+        shift
+      done
+      case "$url" in
+        *api.github.com/repos/Lyquix/ubuntu-lamp/tags*)
+          if [[ "$MODE" == malformed-tag ]]; then
+            printf '%s\n' '[{"name":"v6"},{"name":"6.1.0"},{"name":"v6.1.0-rc1"}]' >"$out"
+          else
+            printf '%s\n' "$TAGS_JSON" >"$out"
+          fi ;;
+        *archive/refs/tags/*.tar.gz)
+          if [[ "$MODE" == badarchive ]]; then printf 'not a tar archive\n' >"$out"; else cp "$BUNDLE" "$out"; fi ;;
+        *) return 1 ;;
+      esac
     }
-    install() { printf '%s\n' "$*" >>"$LOG"; }
-    export -f curl install
-    . ./sandbox/run.sh
-  ) >/dev/null 2>&1
+    . ./launcher.sh
+  ) >"$dir/out" 2>&1
 }
 
-# Assemble one bundle and run the block against it, leaving the scenario directory in $scenario_dir so the
-# assertions can read the recorded logs. Each scenario gets its own directory to keep the runs independent.
-scenario() { # scenario NAME BUNDLE_MODE MODE
+scenario() { # scenario NAME KIND MODE [ROOT_NAME] [OS_VERSION]
   local dir="$work/$1"
-  make_bundle "$dir" "$2"
-  run_block "$dir" "$3" && rc=0 || rc=$?
+  make_fixture "$dir" "$2" "${4:-ubuntu-lamp-6.1.0}"
+  run_launcher "$dir" "$3" "${5:-24.04}" && rc=0 || rc=$?
   scenario_dir=$dir
 }
 
-# Happy path: the library keeps its readable 0644 mode, the utility its root-only 0750 mode, the downloaded
-# common.sh is sourced, and the installer uses the master archive rather than a pinned ref.
-scenario good none ok
-assert_eq 0 "$rc" "good bundle exit"
-grep -q -- '-D -m 0644 -o root -g root .*scripts/lib/common.sh /usr/local/lib/lyquix/common.sh' "$scenario_dir/install.log" \
-  || fail "good bundle did not install the library"
-grep -q -- '-D -m 0750 -o root -g root .*scripts/sbin/site-setup.sh /usr/local/sbin/site-setup.sh' "$scenario_dir/install.log" \
-  || fail "good bundle did not install the utilities"
-grep -q -- '-D -m 0644 -o root -g root .*templates/apache2/a.tpl /usr/local/lib/lyquix/templates/apache2/a.tpl' "$scenario_dir/install.log" \
-  || fail "good bundle did not preserve the template subdirectory"
-[[ -s "$scenario_dir/install.log.sourced" ]] || fail "bundled common.sh was not sourced"
-grep -q 'archive/refs/heads/master.tar.gz' "$scenario_dir/install.log.curl" || fail "latest master archive URL not used"
-# The extraction directory is recovered from the curl -o argument: it must be gone afterwards, or every install
-# would leave a root-owned copy of the bundle (and its secrets-handling code) behind in /tmp.
-bundle_dir=$(sed -n 's#.* -o \(/tmp/lyquix\.[A-Za-z0-9]*\)/bundle\.tar\.gz.*#\1#p' "$scenario_dir/install.log.curl")
-[[ -n "$bundle_dir" && ! -e "$bundle_dir" ]] || fail "temporary bundle directory was not removed: $bundle_dir"
+assert_no_install() { # assert_no_install DIR
+  [[ ! -s "$1/install.log" ]] || fail "installer was sourced or ran: $(<"$1/install.log")"
+}
 
-# A structurally valid archive that lacks scripts/lib must be rejected before anything is installed or sourced;
-# otherwise a partial checkout would run with the wrong (or no) shared helpers.
-scenario missinglib missing-lib ok
-[[ $rc -ne 0 ]] || fail "a bundle without scripts/lib must abort"
-[[ ! -s "$scenario_dir/install.log" ]] || fail "install ran without scripts/lib"
-[[ ! -e "$scenario_dir/install.log.sourced" ]] || fail "common.sh sourced without scripts/lib"
+assert_temp_cleaned() { # assert_temp_cleaned DIR
+  local temp
+  temp=$(grep -oE -- '-o [^ ]+/(tags\.json|bundle\.tar\.gz)' "$1/curl.log" | head -1 \
+    | sed -e 's#^-o ##' -e 's#/[^/]*$##')
+  [[ -n "$temp" && ! -e "$temp" ]] || fail "temporary asset directory was not removed: $temp"
+}
 
-# scripts/lib exists but holds no common.sh: the archive must be rejected before anything is installed, rather
-# than failing later when the missing library is sourced.
+# Happy path: v6.1.0 is the newest valid tag; the 24.04 tree is chosen, assets are flattened, the handoff variables
+# are exported, and the temporary extraction directory is removed on exit.
+scenario good ok ok
+assert_eq 0 "$rc" "good launcher exit"
+assert_contains "$(<"$scenario_dir/curl.log")" 'https://api.github.com/repos/Lyquix/ubuntu-lamp/tags?per_page=100'
+assert_contains "$(<"$scenario_dir/curl.log")" 'archive/refs/tags/v6.1.0.tar.gz'
+good_log=$(<"$scenario_dir/install.log")
+assert_contains "$good_log" 'common-sourced'
+assert_contains "$good_log" 'installer-sourced'
+assert_contains "$good_log" 'installer-ran'
+assert_contains "$good_log" 'version=6.1.0'
+assert_contains "$good_log" 'release=24.04'
+grep -qE '^asset_root=.*/ubuntu-lamp-6\.1\.0$' <<<"$good_log" || fail "asset root is not the tag archive root"
+grep -q $'/scripts/lib/24.04/common.sh\t/usr/local/lib/lyquix/common.sh\t0644$' <<<"$good_log" \
+  || fail "common.sh not installed flattened from 24.04"
+grep -q $'/scripts/lib/24.04/only24.sh\t/usr/local/lib/lyquix/only24.sh\t0644$' <<<"$good_log" \
+  || fail "24.04-only library not installed"
+grep -q $'/scripts/sbin/24.04/site-setup.sh\t/usr/local/sbin/site-setup.sh\t0750$' <<<"$good_log" \
+  || fail "sbin utility not installed flattened with 0750"
+grep -q $'/templates/24.04/apache2/a.tpl\t/usr/local/lib/lyquix/templates/apache2/a.tpl\t0644$' <<<"$good_log" \
+  || fail "template not installed flattened from 24.04"
+assert_not_contains "$good_log" '26.04/'
+temp_dir=$(sed -n 's/^temp_dir=//p' <<<"$good_log")
+[[ -n "$temp_dir" && ! -e "$temp_dir" ]] || fail "temporary asset directory was not removed: $temp_dir"
+assert_temp_cleaned "$scenario_dir"
+
+# 26.04: the override tree wins for files it provides while the 24.04 tree is inherited for the rest.
+scenario good26 ok ok ubuntu-lamp-6.1.0 26.04
+assert_eq 0 "$rc" "26.04 launcher exit"
+log26=$(<"$scenario_dir/install.log")
+assert_contains "$log26" 'version=6.1.0'
+assert_contains "$log26" 'release=26.04'
+grep -q $'/scripts/lib/26.04/override.sh\t/usr/local/lib/lyquix/override.sh\t0644$' <<<"$log26" \
+  || fail "26.04 library override not installed"
+grep -q $'/templates/26.04/apache2/a.tpl\t/usr/local/lib/lyquix/templates/apache2/a.tpl\t0644$' <<<"$log26" \
+  || fail "26.04 template override not installed"
+grep -q $'/scripts/lib/24.04/common.sh\t/usr/local/lib/lyquix/common.sh\t0644$' <<<"$log26" \
+  || fail "24.04 library not inherited on 26.04"
+
+# Failure classes: each exits non-zero before the installer is sourced or anything is installed.
+scenario apifail ok apifail
+[[ $rc -ne 0 ]] || fail "API failure must abort"
+assert_no_install "$scenario_dir"
+
+scenario malformed ok malformed-tag
+[[ $rc -ne 0 ]] || fail "malformed-only tag response must abort"
+assert_no_install "$scenario_dir"
+assert_not_contains "$(<"$scenario_dir/curl.log")" 'archive/refs/tags/'
+
+scenario oldubuntu ok ok ubuntu-lamp-6.1.0 22.04
+[[ $rc -ne 0 ]] || fail "Ubuntu < 24.04 must abort"
+assert_contains "$(<"$scenario_dir/out")" 'Unsupported Ubuntu release: Ubuntu 22.04 LTS'
+assert_contains "$(<"$scenario_dir/out")" 'This installer supports Ubuntu 24.04 and newer.'
+assert_no_install "$scenario_dir"
+[[ ! -s "$scenario_dir/curl.log" ]] || fail "unsupported release queried GitHub tags"
+
+scenario missingtree missing-tree ok
+[[ $rc -ne 0 ]] || fail "archive without a versioned asset tree must abort"
+assert_no_install "$scenario_dir"
+
 scenario missingcommon missing-common ok
-[[ $rc -ne 0 ]] || fail "a bundle without scripts/lib/common.sh must abort"
-[[ ! -s "$scenario_dir/install.log" ]] || fail "install ran without scripts/lib/common.sh"
+[[ $rc -ne 0 ]] || fail "archive without common.sh must abort"
+assert_no_install "$scenario_dir"
 
-# A 200 response that is not a tar file must fail at extraction, not be installed as if it were the bundle.
-scenario badarchive none badarchive
+scenario badarchive ok badarchive
 [[ $rc -ne 0 ]] || fail "an invalid archive must abort"
-[[ ! -s "$scenario_dir/install.log" ]] || fail "install ran after an invalid archive"
-[[ ! -e "$scenario_dir/install.log.sourced" ]] || fail "common.sh sourced after an invalid archive"
+assert_no_install "$scenario_dir"
+assert_temp_cleaned "$scenario_dir"
 
-# A failed download must stop the install, not silently continue with whatever was already on disk.
-scenario dlfail none dlfail
-[[ $rc -ne 0 ]] || fail "download failure must abort"
-[[ ! -s "$scenario_dir/install.log" ]] || fail "install ran after download failure"
-[[ ! -e "$scenario_dir/install.log.sourced" ]] || fail "common.sh sourced after download failure"
+scenario wrongroot ok ok not-lamp-6.1.0
+[[ $rc -ne 0 ]] || fail "archive without an ubuntu-lamp-* root must abort"
+assert_no_install "$scenario_dir"
+
+echo "PASS: install layout"

@@ -29,7 +29,7 @@
 # hooks run.
 #
 # Full maintenance is used only for a launch into production. It works by renaming the static
-# templates/apache2/maintenance.conf.tpl file between maintenance.conf.disabled and maintenance.conf
+# templates/24.04/apache2/maintenance.conf.tpl file between maintenance.conf.disabled and maintenance.conf
 # (IncludeOptional in the production vhost), validating Apache, and reloading gracefully. Static
 # assets remain available; PHP and dynamic routes receive the generic 503 maintenance page.
 # Staging/development launches and all sync operations do not enter maintenance.

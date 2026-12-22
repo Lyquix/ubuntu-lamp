@@ -10,9 +10,9 @@ set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
 
-script=$(<scripts/sbin/site-setup.sh)
+script=$(<scripts/sbin/24.04/site-setup.sh)
 
-assert_exit_code 0 bash -n scripts/sbin/site-setup.sh
+assert_exit_code 0 bash -n scripts/sbin/24.04/site-setup.sh
 # The canonical name is resolved once and reused by the vhost, the WordPress config and the generated redirects;
 # hard-coding a host in any of those would make the www/bare-domain choice inconsistent between them.
 assert_contains "$script" 'resolve_canonical_hosts "$domain"'
@@ -30,7 +30,7 @@ assert_contains "$script" 'trap trap_err ERR'
 
 assert_contains "$script" 'SETUP_DIR=$(setup_dir_create)'
 assert_not_contains "$script" '/srv/www/setup-'
-if grep -nE '^log_msg\(\)|LOGMSG|trap .* DEBUG' scripts/sbin/site-setup.sh; then fail "old logger present"; fi
+if grep -nE '^log_msg\(\)|LOGMSG|trap .* DEBUG' scripts/sbin/24.04/site-setup.sh; then fail "old logger present"; fi
 
 # Key guard: generate only when the key and IV exist (or were entered), never when they are missing. The old code
 # had this test inverted and silently generated a new key when the configured one was absent, which would make
@@ -40,7 +40,7 @@ assert_contains "$script" 'if [[ -z "$ENC_KEY" || -z "$ENC_IV" ]]; then'
 assert_contains "$script" 'if [[ $SKIP_FILES -eq 0 ]]; then'
 assert_contains "$script" '[[ "$ENC_KEY" =~ ^[0-9a-fA-F]{64}$ ]] || die "invalid ENC_KEY"'
 assert_contains "$script" '[[ "$ENC_IV" =~ ^[0-9a-fA-F]{32}$ ]] || die "invalid ENC_IV"'
-if grep -nE 'if \[ -z "\$ENC_KEY" \] \|\| \[ -z "\$ENC_IV" \]; then' scripts/sbin/site-setup.sh; then fail "inverted key guard present"; fi
+if grep -nE 'if \[ -z "\$ENC_KEY" \] \|\| \[ -z "\$ENC_IV" \]; then' scripts/sbin/24.04/site-setup.sh; then fail "inverted key guard present"; fi
 assert_contains "$script" "awk '\$1==\"SetEnv\" && \$2==\"WPCONFIG_ENCKEY\""
 
 # Generated files come from the templates
@@ -48,7 +48,7 @@ for name in wp-secrets.php wp-config.php deploy-config.php htaccess.base htacces
   assert_contains "$script" "$name.tpl"
 done
 assert_contains "$script" '"$SETUP_DIR/.htaccess" 0600'
-if grep -nE "WP_SECRETS=|WP_CONFIG=|HTACCESS=|DEPLOYCONFIG=|openssl enc -aes-256-cbc|openssl rand -base64" scripts/sbin/site-setup.sh; then fail "inline generated file or legacy encryption present"; fi
+if grep -nE "WP_SECRETS=|WP_CONFIG=|HTACCESS=|DEPLOYCONFIG=|openssl enc -aes-256-cbc|openssl rand -base64" scripts/sbin/24.04/site-setup.sh; then fail "inline generated file or legacy encryption present"; fi
 assert_contains "$script" 'rand_hex 32'
 
 # Development vhost uses $dev_domain, not dev.$domain: the operator may have chosen a completely different dev
@@ -60,9 +60,9 @@ assert_contains "$script" 'ServerName $dev_domain'
 assert_contains "$script" 'DocumentRoot /srv/www/$dev_domain/public_html/'
 
 # Nothing generated is handed to www-data, no recursive chown of /srv/www, no secrets in logs
-if grep -nE 'chown .*(SETUP_DIR|\.htaccess|\.htpasswd|wp-secrets|wp-config|deploy)' scripts/sbin/site-setup.sh; then fail "generated file chowned"; fi
-if grep -nE 'chown +-R' scripts/sbin/site-setup.sh; then fail "recursive chown present"; fi
-if grep -nE 'log_msg.*(ENC_KEY|ENC_IV|dbpass|HTPASS|\$value|ACCESS_TOKEN|tokens\[)' scripts/sbin/site-setup.sh; then fail "secret passed to log_msg"; fi
+if grep -nE 'chown .*(SETUP_DIR|\.htaccess|\.htpasswd|wp-secrets|wp-config|deploy)' scripts/sbin/24.04/site-setup.sh; then fail "generated file chowned"; fi
+if grep -nE 'chown +-R' scripts/sbin/24.04/site-setup.sh; then fail "recursive chown present"; fi
+if grep -nE 'log_msg.*(ENC_KEY|ENC_IV|dbpass|HTPASS|\$value|ACCESS_TOKEN|tokens\[)' scripts/sbin/24.04/site-setup.sh; then fail "secret passed to log_msg"; fi
 
 # Behavior: run generate_site_files with stubbed network tools. curl returns deploy.php or the eight salt defines
 # depending on whether -o is present; htpasswd reads the password from stdin and records it in the file, so the
@@ -94,16 +94,16 @@ chmod +x "$tmp/bin/curl" "$tmp/bin/htpasswd"
 
 # Source the shared helpers and define the functions under test without running the script's top level. sed stops
 # at the first closing brace in column 0, which matches these functions' style.
-source_lib=scripts/lib/common.sh
+source_lib=scripts/lib/24.04/common.sh
 . "$source_lib"
 MYSQL_CNF_OWNER=$(id -un):$(id -gn)
 # The WordPress choice comes from features.env; without the file WordPress is on, as on servers installed before it.
 FEATURES_ENV_FILE="$tmp/features.env"
 load_features_env
 assert_eq 1 "$CONFIGURE_WORDPRESS" "missing features.env means WordPress"
-eval "$(sed -n '/^generate_site_files() {$/,/^}$/p' scripts/sbin/site-setup.sh)"
+eval "$(sed -n '/^generate_site_files() {$/,/^}$/p' scripts/sbin/24.04/site-setup.sh)"
 for fn in provision_database install_all_site_files setup_site_files refuse_live_wordpress; do
-  eval "$(sed -n "/^$fn() {\$/,/^}\$/p" scripts/sbin/site-setup.sh)"
+  eval "$(sed -n "/^$fn() {\$/,/^}\$/p" scripts/sbin/24.04/site-setup.sh)"
 done
 
 # A bad domain must be re-prompted rather than accepted: the first answer is invalid, the second is mixed case and
@@ -114,7 +114,7 @@ assert_eq example.com "$picked" "ask_domain assigns the validated value"
 # Globals the extracted functions expect, matching what setup_site_files would have set after the prompts. The
 # production domain is the site being added; staging and development get their own domains and credentials.
 DIVIDER="--"
-TEMPLATE_DIR="$PWD/templates"
+TEMPLATE_DIR="$PWD/templates/24.04"
 SETUP_DIR="$tmp/setup"; mkdir -m 700 "$SETUP_DIR"
 SITE_AUTH_DIR="$tmp/site-auth"
 LOG_FILE="$tmp/site-setup.log"
@@ -199,8 +199,8 @@ assert_exit_code 1 dup example.com www.example.com dev.example.com
 assert_exit_code 1 dup example.com stg.example.com www.example.com
 # The check must run before the first vhost write: otherwise a collision is detected only after one site has been
 # partially created, leaving a stray vhost/file behind and a rerun with different names.
-dup_line=$(grep -n '^check_unique_domains$' scripts/sbin/site-setup.sh | cut -d: -f1)
-first_write=$(grep -n 'sites-available/\$domain.conf"' scripts/sbin/site-setup.sh | head -1 | cut -d: -f1)
+dup_line=$(grep -n '^check_unique_domains$' scripts/sbin/24.04/site-setup.sh | cut -d: -f1)
+first_write=$(grep -n 'sites-available/\$domain.conf"' scripts/sbin/24.04/site-setup.sh | head -1 | cut -d: -f1)
 (( dup_line < first_write )) || fail "duplicate check must run before any vhost is written"
 
 # Connection facts: derived from /root/.my.cnf, used for the account host and DB_HOST, and the restart is local-only.
@@ -210,7 +210,7 @@ assert_contains "$script" "@'\$MYSQL_ACCOUNT_HOST'"
 assert_not_contains "$script" "@'localhost'"
 for env_name in PRODUCTION STAGING DEVELOPMENT; do assert_contains "$script" "${env_name}_DBHOST=\"\$(mysql_db_host_value \"\$MYSQL_HOST\" \"\$MYSQL_PORT\")\""; done
 assert_contains "$script" 'if [[ "$MYSQL_MODE" == local ]]; then'
-assert_eq 'if [[ "$MYSQL_MODE" == local ]]; then' "$(grep -B2 '^	service mysql restart' scripts/sbin/site-setup.sh | head -1)" "restart only for a local server"
+assert_eq 'if [[ "$MYSQL_MODE" == local ]]; then' "$(grep -B2 '^	service mysql restart' scripts/sbin/24.04/site-setup.sh | head -1)" "restart only for a local server"
 # wp-secrets.php: localhost for a local server (the bundle generated above), the external host otherwise
 assert_contains "$(<"$SETUP_DIR/wp-secrets.php")" "'production' => 'localhost'"
 MYSQL_MODE=external; MYSQL_HOST=db.example.com; MYSQL_PORT=3307; MYSQL_ACCOUNT_HOST=%
@@ -247,8 +247,8 @@ create_line=${sql%%ALTER USER*}; assert_contains "$create_line" 'CREATE USER'
 # directories. The test user stands in for root:www-data because the suite runs unprivileged; the real defaults
 # are asserted separately, and test-site-files.sh covers the installer in depth.
 SITE_ROOT="$tmp/www"; SITE_OWNER=$(id -un); SITE_GROUP=$(id -gn)
-assert_contains "$(<scripts/lib/common.sh)" 'SITE_OWNER=root'
-assert_contains "$(<scripts/lib/common.sh)" 'SITE_GROUP=www-data'
+assert_contains "$(<scripts/lib/24.04/common.sh)" 'SITE_OWNER=root'
+assert_contains "$(<scripts/lib/24.04/common.sh)" 'SITE_GROUP=www-data'
 assert_not_contains "$script" 'WEB_USER'
 assert_contains "$script" 'install_site_files "$SETUP_DIR" "$site" --force --backup "$SETUP_DIR/previous/${domains[$env]}"'
 declare -A domains=([production]=example.com [staging]=stg.example.com [development]=dev.example.org)
@@ -286,7 +286,7 @@ rm -f "$SITE_ROOT/example.com/public_html/wp-config.php"
 assert_contains "$script" 'load_features_env || die'
 assert_contains "$script" 'SITE_CONFIG_FILES=("${SITE_NONWP_CONFIG_FILES[@]}")'
 assert_contains "$script" 'htaccess.nonwordpress.tpl'
-guard_line=$(grep -n '^refuse_live_wordpress$' scripts/sbin/site-setup.sh | cut -d: -f1)
+guard_line=$(grep -n '^refuse_live_wordpress$' scripts/sbin/24.04/site-setup.sh | cut -d: -f1)
 [[ -n "$guard_line" ]] && (( guard_line < first_write )) || fail "the live WordPress check must run before any vhost is written"
 write_features_env "$FEATURES_ENV_FILE" 0
 assert_file_mode "$FEATURES_ENV_FILE" 600
