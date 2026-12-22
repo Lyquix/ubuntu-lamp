@@ -43,16 +43,19 @@ assert_eq 1 "$(grep -c '^installer_main$' lamp-ubuntu.sh)" "launcher calls insta
 assert_not_contains "$launcher" 'STAGE 2 - ENCRYPTION KEY'
 assert_contains "$launcher" 'Unsupported Ubuntu release'
 
-# Installer contract: the versioned body installs the resolved assets flattened under root-owned system paths.
+# Installer contract: the versioned body installs the resolved assets flattened under root-owned system paths via
+# the shared assets module.
+assets_sh=$(<scripts/lib/24.04/setup/assets.sh)
 assert_contains "$installer" 'installer_main() {'
 assert_contains "$installer" 'LIB_DIR=/usr/local/lib/lyquix'
 assert_contains "$installer" 'SBIN_DIR=/usr/local/sbin'
 assert_contains "$installer" 'TEMPLATE_DIR="$LIB_DIR/templates"'
-assert_contains "$installer" 'scripts/lib/*)  dest="$LIB_DIR/${key#scripts/lib/}"; mode=0644 ;;'
-assert_contains "$installer" 'scripts/sbin/*) dest="$SBIN_DIR/${key#scripts/sbin/}"; mode=0750 ;;'
-assert_contains "$installer" 'templates/*)    dest="$TEMPLATE_DIR/${key#templates/}"; mode=0644 ;;'
-assert_contains "$installer" 'install_asset "$src" "$dest" "$mode"'
-assert_contains "$installer" 'done < <(resolved_assets "$LYQUIX_ASSET_ROOT" "$LYQUIX_UBUNTU_RELEASE")'
+assert_contains "$installer" 'assets_apply'
+assert_contains "$assets_sh" 'scripts/lib/*)  dest="$LIB_DIR/${key#scripts/lib/}"; mode=0644 ;;'
+assert_contains "$assets_sh" 'scripts/sbin/*) dest="$SBIN_DIR/${key#scripts/sbin/}"; mode=0750 ;;'
+assert_contains "$assets_sh" 'templates/*)    dest="$TEMPLATE_DIR/${key#templates/}"; mode=0644 ;;'
+assert_contains "$assets_sh" 'install_asset "$src" "$dest" "$mode"'
+assert_contains "$assets_sh" 'resolved_assets "$LYQUIX_ASSET_ROOT" "$LYQUIX_UBUNTU_RELEASE"'
 assert_contains "$installer" '. "$LIB_DIR/setupenv.sh"'
 assert_contains "$installer" 'setup_env_write /etc/lyquix/setup.env "$LYQUIX_SETUP_VERSION"'
 assert_contains "$installer" '  - /usr/local/lib/lyquix/wp-cli-bootstrap.php'
@@ -85,7 +88,11 @@ for asset in \
   scripts/sbin/24.04/daily-backup.sh scripts/sbin/24.04/certbot-renew.sh scripts/sbin/24.04/apache-bad-bot-blocker.sh \
   scripts/sbin/24.04/wp-cron.sh scripts/sbin/24.04/site-sync.sh \
   scripts/lib/24.04/common.sh scripts/lib/24.04/tailnet.sh scripts/lib/24.04/firewall.sh \
-  scripts/lib/24.04/wp-cli-bootstrap.php scripts/lib/24.04/wp-cron-detect.php; do
+  scripts/lib/24.04/wp-cli-bootstrap.php scripts/lib/24.04/wp-cron-detect.php \
+  scripts/lib/24.04/setup/packages.sh scripts/lib/24.04/setup/assets.sh scripts/lib/24.04/setup/system.sh \
+  scripts/lib/24.04/setup/apache.sh scripts/lib/24.04/setup/php.sh scripts/lib/24.04/setup/mysql.sh \
+  scripts/lib/24.04/setup/modsecurity.sh scripts/lib/24.04/setup/security.sh \
+  scripts/lib/24.04/setup/cron.sh scripts/lib/24.04/setup/sites.sh; do
   [[ -f "$asset" ]] || fail "missing asset: $asset"
 done
 find templates -type f | grep -q . || fail "missing templates"

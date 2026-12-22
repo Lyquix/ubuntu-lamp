@@ -54,26 +54,30 @@ done
 # Moved blocks sit in their stage: www-data with the base system, tailnet/SSH and the bad-bot/ModSecurity blocks
 # in Security before the firewall and fail2ban, the crontab after the backups and the summary last.
 in_order() { # in_order DESCRIPTION PATTERN... : the first match of each pattern follows the previous one
-  local desc=$1 prev=0 pattern n; shift
+  local desc=$1 prev=0 pattern n file=${IN_ORDER_FILE:-scripts/lib/24.04/installer.sh}; shift
   for pattern in "$@"; do
-    n=$(grep -nF -- "$pattern" scripts/lib/24.04/installer.sh | head -1 | cut -d: -f1 || true)
+    n=$(grep -nF -- "$pattern" "$file" | head -1 | cut -d: -f1 || true)
     [[ -n "$n" ]] || fail "$desc: missing '$pattern'"
     (( n > prev )) || fail "$desc: '$pattern' is out of order"
     prev=$n
   done
 }
-in_order "base system" '#   STAGE 3 - BASE SYSTEM' 'passwd -l www-data' '#   STAGE 4 - UTILITIES AND UNATTENDED UPGRADES'
-in_order "security" '#   STAGE 10 - SECURITY' 'echo "Restricting ImageMagick to the web raster formats..."' \
-  'echo "Configuring ModSecurity..."' 'apache-bad-bot-blocker.sh; then' \
-  'Backing up original SSH configuration file' $'\ttailnet_setup' 'firewall_setup ||' 'echo "Setting up fail2ban jails rules..."' '#   STAGE 11 - BACKUPS'
-in_order "backups and crontab" '#   STAGE 11 - BACKUPS' '/etc/logrotate.d/daily-backup' '#   STAGE 12 - ROOT CRONTAB' \
-  'crontab_install_block "$CRON_BLOCK"' '#   STAGE 13 - WARNINGS AND FINAL STATUS'
-in_order "wordpress stage" '#   STAGE 9 - WORDPRESS AND DEPLOY' 'install_site_files "$SETUP_DIR"' '/etc/logrotate.d/wordpress' \
-  'cat >/var/www/.wp-cli/config.yml' '/etc/logrotate.d/lyquix-wp-cron' '#   STAGE 10 - SECURITY'
+in_order "base system" '#   STAGE 3 - BASE SYSTEM' 'system_apply --fresh' '#   STAGE 4 - UTILITIES AND UNATTENDED UPGRADES'
+in_order "security" '#   STAGE 10 - SECURITY' 'security_apply_image_policy' 'modsecurity_apply_fresh' \
+  'echo "TAILNET AND SSH"' 'ask_yes_no "Use the Headscale tailnet for SSH?"' 'security_apply_fresh || die "failed to apply security configuration"' '#   STAGE 11 - BACKUPS'
+in_order "backups and crontab" '#   STAGE 11 - BACKUPS' 'cron_apply_logrotate' '#   STAGE 12 - ROOT CRONTAB' \
+  'cron_apply_crontab' '#   STAGE 13 - WARNINGS AND FINAL STATUS'
+cron_module=$(<scripts/lib/24.04/setup/cron.sh)
+assert_contains "$cron_module" '/var/backups/lyquix/daily.sql {'
+assert_contains "$cron_module" 'root-crontab.tpl'
+assert_contains "$cron_module" 'crontab_install_block "$block"'
+in_order "wordpress stage" '#   STAGE 9 - WORDPRESS AND DEPLOY' 'sites_bundle_render "$SETUP_DIR" --fresh' \
+  'install_site_files "$SETUP_DIR/$domain"' 'Configure WP-CLI bootstrap' '#   STAGE 10 - SECURITY'
 # SSH: the forwarding edit is validated and reloaded before the tailnet step (both modes), and the public-mode
-# authentication check runs after the firewall and fail2ban.
-in_order "ssh" "-e 's/^[#[:space:]]*X11Forwarding.*/X11Forwarding no/'" 'sshd -t -f /etc/ssh/sshd_config' 'systemctl reload ssh' \
-  '. /usr/local/lib/lyquix/tailnet.sh' 'firewall_setup ||' 'service fail2ban restart' 'sshd -T -f /etc/ssh/sshd_config' '#   STAGE 11 - BACKUPS'
+# authentication check runs after the firewall and fail2ban, inside the shared security module.
+IN_ORDER_FILE=scripts/lib/24.04/setup/security.sh in_order "ssh" \
+  "-e 's/^[#[:space:]]*X11Forwarding.*/X11Forwarding no/'" 'sshd -t -f "$SECURITY_SSHD_CONFIG"' 'systemctl reload ssh' \
+  '. "$SECURITY_TAILNET_LIB"' 'firewall_setup ||' 'service fail2ban restart' 'sshd -T -f "$SECURITY_SSHD_CONFIG"'
 
 command -v php >/dev/null || skip "lamp flow test (php not installed)"
 command -v perl >/dev/null || skip "lamp flow test (perl not installed)"
@@ -179,6 +183,9 @@ done
 # a2disconf fails for a conf that does not exist, like the real one
 stub a2disconf 'echo "a2disconf $*" >>"$FAKE_LOG"
 for c in "$@"; do case "$c" in security|serve-cgi-bin|charset|other-vhosts-access-log|localized-error-pages) ;; *) echo "ERROR: Conf $c does not exist!" >&2; exit 1 ;; esac; done'
+# dpkg-query reports every package as not installed so packages_install_missing always exercises apt-get.
+stub dpkg-query 'echo "dpkg-query $*" >>"$FAKE_LOG"
+printf "unknown ok not-installed\n"'
 # install without owners (the test is not root)
 stub install 'args=(); while [[ $# -gt 0 ]]; do case "$1" in -o|-g) shift ;; *) args+=("$1") ;; esac; shift; done; exec /usr/bin/install "${args[@]}"'
 stub getent "[[ \"\$1 \$2\" == 'passwd www-data' ]] && echo 'www-data:x:33:33:www-data:$R/var/www:/usr/sbin/nologin'"
@@ -352,7 +359,8 @@ assert_combo() { # assert_combo LABEL WORDPRESS(1|0) MYSQL(local|external) TAILN
   fi
   [[ -f "$site/.htaccess" && -f "$R/srv/www/example.com/.htpasswd" ]] || fail "[$label] generated site files missing"
   if [[ $db == local ]]; then
-    assert_contains "$lg" 'install mysql-server mysql-client'
+    assert_contains "$lg" 'install mysql-server'
+    assert_contains "$lg" 'install mysql-client'
     assert_contains "$cron_now" 'service mysql restart'
     assert_contains "$(<"$R/etc/systemd/system/mysql.service.d/override.conf")" 'LimitNOFILE=65535'
     [[ -f "$R/etc/mysql/mysql.conf.d/zz-lyquix.cnf" ]] || fail "[$label] local MySQL drop-in missing"
@@ -410,24 +418,30 @@ assert_not_contains "$(<"$S/log")" 'apache2-conf'
 # Web tier order: Apache is configured before PHP is installed, and the php-fpm Apache conf is enabled only after
 # the PHP-FPM package exists. Bad-bot is optional, so no placeholder is written and Apache never needs it.
 installer=$(<"$A/scripts/lib/24.04/installer.sh")
+apache_module=$(<"$A/scripts/lib/24.04/setup/apache.sh")
+php_module=$(<"$A/scripts/lib/24.04/setup/php.sh")
 assert_not_contains "$installer" 'BAD_BOT_PLACEHOLDER'
 php_line=$(grep -n 'Installing PHP' "$A/scripts/lib/24.04/installer.sh" | head -1 | cut -d: -f1)
-fpm_line=$(grep -n 'a2enconf php${PHP_VERSION}-fpm' "$A/scripts/lib/24.04/installer.sh" | cut -d: -f1)
-apache_line=$(grep -n 'a2enmod headers' "$A/scripts/lib/24.04/installer.sh" | head -1 | cut -d: -f1)
-(( php_line < fpm_line )) || fail "PHP must be installed before enabling FPM"
-(( apache_line < php_line )) || fail "Apache must be configured before PHP is installed"
-assert_eq 1 "$(grep -cF 'a2enconf php${PHP_VERSION}-fpm' "$A/scripts/lib/24.04/installer.sh")" "FPM conf enabled once"
+apache_call=$(grep -n 'apache_apply_fresh' "$A/scripts/lib/24.04/installer.sh" | head -1 | cut -d: -f1)
+php_call=$(grep -n 'php_apply_fresh' "$A/scripts/lib/24.04/installer.sh" | head -1 | cut -d: -f1)
+(( php_line < php_call )) || fail "PHP package install must precede php_apply_fresh"
+(( apache_call < php_line )) || fail "Apache must be configured before PHP is installed"
+assert_contains "$apache_module" 'a2enmod "${APACHE_MODULES_ENABLE[@]}"'
+assert_contains "$php_module" 'PHP_FPM_CONF_NAME:=php${PHP_VERSION}-fpm'
+assert_contains "$php_module" 'a2enconf "$PHP_FPM_CONF_NAME"'
 log_first=$(<"$S/log")
-fpm_pkg=$(grep -n "apt-get .*install php${test_php}-fpm" <<<"$log_first" | head -1 | cut -d: -f1)
+fpm_pkg=$(grep -n "apt-get .*install .*php${test_php}-fpm" <<<"$log_first" | head -1 | cut -d: -f1)
 fpm_conf=$(grep -n "^a2enconf php${test_php}-fpm" <<<"$log_first" | head -1 | cut -d: -f1)
 [[ -n "$fpm_pkg" && -n "$fpm_conf" ]] || fail "expected php${test_php}-fpm install and a2enconf in the run log"
+assert_eq 1 "$(grep -c "^a2enconf php${test_php}-fpm" <<<"$log_first")" "FPM conf enabled once in a fresh run"
 (( fpm_pkg < fpm_conf )) || fail "a2enconf php${test_php}-fpm ran before the PHP-FPM package was installed"
 # Certbot is installed after the whole web tier so the certificate client's snap does not interleave with the
 # Apache/PHP apt installs; first-time issuance stays manual, only the client and its renewal job are installed.
-apache_line=$(grep -n 'systemctl restart apache2' "$A/scripts/lib/24.04/installer.sh" | tail -1 | cut -d: -f1)
+apache_line=$(grep -n 'apache_apply_fresh' "$A/scripts/lib/24.04/installer.sh" | head -1 | cut -d: -f1)
 certbot_line=$(grep -n 'snap install --classic certbot' "$A/scripts/lib/24.04/installer.sh" | cut -d: -f1)
 (( apache_line < certbot_line )) || fail "Certbot must be installed after Apache/PHP"
-(( php_line < certbot_line )) || fail "Certbot must be installed after PHP"
+(( php_call < certbot_line )) || fail "Certbot must be installed after PHP"
+assert_contains "$apache_module" 'systemctl restart apache2'
 snap_line=$(grep -n '^snap install --classic certbot' <<<"$log_first" | head -1 | cut -d: -f1)
 [[ -n "$snap_line" ]] || fail "expected the certbot snap install in the run log"
 (( fpm_pkg < snap_line )) || fail "certbot snap was installed before the PHP-FPM package"
@@ -441,7 +455,7 @@ assert_eq 6 "$(grep -c '^\(db\|user\) ' "$S/objects")" "databases and users crea
 assert_contains "$(<"$R/root/.my.cnf")" 'host=localhost'
 # Local mode is unchanged: the application accounts are localhost accounts and DB_HOST stays localhost.
 assert_eq 3 "$(grep -c "^GRANT ALL PRIVILEGES .*@'localhost'" "$S/mysql.log")" "local grants for localhost"
-first_secrets=$(<"$(run_setup_dir)/wp-secrets.php")
+first_secrets=$(<"$(run_setup_dir)/example.com/wp-secrets.php")
 for e in production staging development; do assert_contains "$first_secrets" "'$e' => 'localhost'"; done
 # Root crontab: one managed block. A fresh root has no crontab, so this also proves crontab -l was guarded and
 # the block was not appended twice.
@@ -478,7 +492,7 @@ assert_contains "$(<"$S/log")" 'git clone --depth=1 --branch main git@github.com
 assert_contains "$out" 'git clone did not complete'
 # Webhook tokens are 256-bit hex (64 hex chars) and branch names are URL-encoded. The setup directory holds the
 # credentials for the deploy configuration just entered.
-setup=$(dirname "$(ls "$R"/root/lamp-setup-*/deploy-config.php)")
+setup=$(dirname "$(ls "$R"/root/lamp-setup-*/example.com/deploy-config.php)")
 grep -q 'production webhook: https://www.example.com/deploy.php?t=[0-9a-f]\{64\}&b=main$' "$setup/credentials.txt" || fail "webhook token format"
 [[ -f "$R/srv/www/example.com/public_html/deploy-config.php" ]] || fail "deploy-config.php not installed"
 assert_file_mode "$R/srv/www/example.com/public_html/deploy-config.php" 440
@@ -594,7 +608,7 @@ for stmt in 'CREATE USER IF NOT EXISTS' 'ALTER USER' 'GRANT ALL PRIVILEGES'; do
   assert_eq 3 "$(grep -c "^$stmt .*@'%'" "$S/mysql.log")" "[$stmt] statements for the remote user host"
 done
 assert_not_contains "$(grep -E "^(CREATE USER|GRANT)" "$S/mysql.log")" "@'localhost'"
-ext_secrets=$(<"$(run_setup_dir)/wp-secrets.php")
+ext_secrets=$(<"$(run_setup_dir)/example.com/wp-secrets.php")
 for e in production staging development; do assert_contains "$ext_secrets" "'$e' => 'db.example.com'"; done
 assert_not_contains "$ext_secrets" "'production' => 'localhost'"
 
@@ -617,7 +631,7 @@ for d in example.com stg.example.com dev.example.com; do
   assert_file_mode "$R/srv/www/$d/public_html/.htaccess" 440
 done
 for f in wp-config.php wp-secrets.php; do
-  [[ -n "$(run_setup_dir)" && ! -e "$(run_setup_dir)/$f" ]] || fail "setup directory holds $f"
+  [[ -n "$(run_setup_dir)" && ! -e "$(run_setup_dir)/example.com/$f" ]] || fail "setup directory holds $f"
 done
 nwp_cron=$(<"$S/crontab")
 assert_not_contains "$nwp_cron" 'wp-cron.sh'

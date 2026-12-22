@@ -5,21 +5,21 @@
 # =============================================================================
 # common.sh - shared shell library for the Lyquix Ubuntu LAMP tooling.
 #
-# This file is sourced, never executed. It only defines variables and functions
-# (plus the log-file default below), so sourcing it has no side effects on the host.
-# It is installed as /usr/local/lib/lyquix/common.sh (root:root 0644) and
-# sourced by:
-#   - lamp-ubuntu.sh, the standalone installer (from the master archive it
-#     downloads at run time);
+# This file is sourced, never executed. It only defines variables and functions,
+# so sourcing it has no side effects on the host. It is installed as
+# /usr/local/lib/lyquix/common.sh (root:root 0644) and sourced by:
+#   - the versioned installer (scripts/lib/<version>/installer.sh), run by
+#     lamp-ubuntu.sh from the newest tagged release archive it downloads;
 #   - the installed helpers under /usr/local/sbin (site setup, secrets, permissions,
-#     backup, certificate renewal, bad-bot and WP-Cron) through $LIB_DIR.
+#     backup, certificate renewal, bad-bot, WP-Cron and site update) through $LIB_DIR.
 #
 # Main responsibilities:
 #   - logging, fatal errors and the ERR trap used by the installer;
 #   - interactive prompts and strict input validators (domains, database
 #     identifiers, passwords, tailnet hostnames, CIDRs);
 #   - quoting/escaping for SQL, MySQL option files and PHP literals;
-#   - MySQL sizing and safe credential/config-file handling with rollback;
+#   - MySQL sizing and credential/config-file handling with strict ownership
+#     and symlink checks;
 #   - secret generation/encryption, template rendering and verified downloads;
 #   - site file installation, ownership restoration and log permissions;
 #   - the root crontab managed block.
@@ -29,6 +29,12 @@
 # callers run under `set -Eeuo pipefail`, so a failed command normally aborts the
 # run instead of being silently ignored.
 # =============================================================================
+
+# Entry-point guard: executable entry points set LYQUIX_ENTRYPOINT=1 before sourcing libraries.
+if [[ "${BASH_SOURCE[0]}" == "$0" || "${LYQUIX_ENTRYPOINT:-}" != 1 ]]; then
+  echo "ERROR: ${BASH_SOURCE[0]##*/} is a library and must be sourced from a Lyquix entry point" >&2
+  exit 1
+fi
 
 # --- Logging, errors and privilege checks ---
 
@@ -81,8 +87,9 @@ require_root() { [[ "${EUID:-$(id -u)}" -eq 0 ]] || die "This script must be run
 # ask_nonempty PROMPT VAR
 # Prompt until a non-empty answer is entered and store it in the variable named
 # by VAR. printf -v is used, so the answer is assigned literally (no eval, no
-# glob expansion, no word splitting). Reads stdin, so it can be scripted; an
-# empty answer, including one caused by EOF, is rejected and re-asked.
+# glob expansion, no word splitting). Reads stdin, so it can be scripted. An
+# empty answer is rejected and re-asked; end of input (EOF/Ctrl-D) makes read
+# fail, which aborts callers running under errexit.
 ask_nonempty() {
   local prompt=$1 var=$2 value
   while :; do read -rp "$prompt" value; [[ -n "$value" ]] && break; printf 'Value may not be empty\n' >&2; done
@@ -93,7 +100,7 @@ ask_nonempty() {
 # Ask a yes/no question and return 0 for yes, 1 for no. DEFAULT is "n" unless
 # it starts with y/Y, in which case Enter selects yes; the hint ([y/N] or [Y/n])
 # shows the active default. Invalid answers are re-asked. Reads stdin, so tests
-# can feed answers on a pipe.
+# can feed answers on a pipe; EOF aborts callers running under errexit.
 ask_yes_no() {
   local prompt=$1 default=${2:-n} answer hint='[y/N]'
   [[ "$default" == [Yy] ]] && hint='[Y/n]'
@@ -123,7 +130,8 @@ ask_valid() {
 # characters that cannot be represented safely in SQL/option files (see
 # validate_password_chars) and a confirmation mismatch, re-prompting each time.
 # The value is never logged, never placed in argv and never written by this
-# function; the caller decides where the secret goes.
+# function; the caller decides where the secret goes. EOF or a read failure
+# aborts callers running under errexit.
 ask_password() {
   local prompt=$1 var=$2 first second
   while :; do
@@ -203,14 +211,12 @@ check_unique_db_users() {
 
 # --- Canonical hostname selection ---
 
-# Ask which production hostname is canonical. The bare domain stays the site directory name
-# (/srv/www/<domain>); only the redirect and the vhost names use the answer.
 # choose_canonical_host DOMAIN [DEFAULT_CANONICAL]
-# Interactively choose which production hostname is canonical and print it.
-# Only the bare domain or www.<domain> is offered; a DEFAULT outside those two
-# spellings is normalized to www.<domain>. The bare domain always remains the
-# site directory name (/srv/www/<domain>); only redirects and vhost names use
-# the answer. Reads stdin; returns 0.
+# Interactively choose which production hostname is canonical and print it
+# (without a trailing newline). Only the bare domain or www.<domain> is offered;
+# a DEFAULT outside those two spellings is normalized to www.<domain>. The bare
+# domain always remains the site directory name (/srv/www/<domain>); only
+# redirects and vhost names use the answer. Reads stdin; returns 0.
 choose_canonical_host() { # DOMAIN [DEFAULT_CANONICAL]
   local domain=$1 default=${2:-www.$1}
   [[ "$default" == "$domain" || "$default" == "www.$domain" ]] || default="www.$domain"
@@ -229,7 +235,6 @@ choose_canonical_host() { # DOMAIN [DEFAULT_CANONICAL]
   fi
 }
 
-# Set canonical_host and alternate_host for a production domain
 # resolve_canonical_hosts DOMAIN [DEFAULT_CANONICAL]
 # Set the globals canonical_host (chosen production hostname) and
 # alternate_host (the other spelling). Templates use them for redirects,
@@ -259,6 +264,8 @@ detect_canonical_host() { # DOMAIN [VHOST_DIR]
   fi
 }
 
+# validate_db_identifier NAME
+# MySQL database name: 1-64 characters from [A-Za-z0-9_].
 validate_db_identifier() { [[ "$1" =~ ^[A-Za-z0-9_]{1,64}$ ]]; }
 
 # validate_db_username NAME
@@ -269,9 +276,8 @@ validate_db_username() { [[ "$1" =~ ^[A-Za-z0-9_]{1,32}$ ]]; }
 # validate_password_chars VALUE
 # Return 0 when VALUE can be embedded in a single-quoted SQL literal (sql_str)
 # and a double-quoted option-file value (cnf_quote). Rejects empty values,
-# control characters (including newlines) and the characters whose escaping
-# differs between those contexts: single quote and backslash.
-# Passwords reach SQL and option files in quotes: no quote or backslash (independent of NO_BACKSLASH_ESCAPES), no control characters
+# control characters (including newlines), single quotes and backslashes,
+# whose escaping differs between those contexts or depends on NO_BACKSLASH_ESCAPES.
 validate_password_chars() { [[ -n "$1" && "$1" != *[[:cntrl:]]* && "$1" != *\'* && "$1" != *\\* ]]; }
 
 # validate_tailnet_hostname LABEL
@@ -303,7 +309,6 @@ sys.exit(0 if net.version == family else 1)
 
 # --- SQL/PHP quoting and MySQL sizing ---
 
-# Escape a value for a single-quoted SQL string literal (default sql_mode)
 # sql_str VALUE
 # Escape VALUE for use inside a single-quoted SQL literal under the default
 # sql_mode. Backslashes are doubled first, then single quotes are escaped, so an
@@ -320,11 +325,109 @@ sql_str() {
 # password in /root/.my.cnf). Backslashes and double quotes are escaped, and the
 # returned string includes the surrounding double quotes, so spaces, # and ;
 # inside the value are not parsed as comments or separators.
-# Quote a value for a double-quoted option file value (e.g. password in /root/.my.cnf)
 cnf_quote() {
   local value=${1//\\/\\\\}
   value=${value//\"/\\\"}
   printf '"%s"' "$value"
+}
+
+# --- Server sizing (CPU/memory budgets for PHP-FPM, Apache and MySQL) ---
+
+# Sizing constants shared by the fresh installer and the updater. The fresh
+# installer sets them in sizing_compute; the fallbacks here keep callers that
+# only need one helper working with the same values.
+: "${PHP_CHILD_MB:=96}"      # Average RSS per PHP-FPM child (MB)
+: "${OS_MB:=256}"            # Reserve for OS/other (MB)
+: "${APACHE_TPC:=32}"        # Apache ThreadsPerChild
+: "${APACHE_HEADROOM_NUM:=5}" # Apache MaxRequestWorkers ~ PHP * 1.25 (5/4)
+: "${APACHE_HEADROOM_DEN:=4}"
+: "${APACHE_MINSPARE_PCT:=33}" # ~33% of MaxRequestWorkers
+: "${FPM_START_PCT:=20}"       # ~20% of max_children
+: "${FPM_MIN_SPARE_PCT:=10}"   # ~10% of max_children
+: "${FPM_MAX_SPARE_PCT:=30}"   # ~30% of max_children
+: "${FPM_MAX_REQUESTS:=1000}"
+
+# sizing_ceil_div A B
+# Integer division rounded up.
+sizing_ceil_div() { echo $(( ($1 + $2 - 1) / $2 )); }
+
+# sizing_round_up_to_multiple X M
+# Smallest multiple of M at least X.
+sizing_round_up_to_multiple() { echo $(( (( $1 + $2 - 1) / $2) * $2 )); }
+
+# sizing_memory_budget SYSMEM_MB [CLAMP_NONNEGATIVE]
+# Split SYSMEM_MB into the database/web/PHP/Apache budgets (OS reserve first,
+# then DB 25% / Web 75%; within Web PHP 85% / Apache 15%) and derive
+# PM_MAX_CHILDREN with a floor of one. Sets AVAIL_MB, DB_MB, WEB_MB,
+# PHP_BUDGET_MB, APACHE_BUDGET_MB and PM_MAX_CHILDREN. With
+# CLAMP_NONNEGATIVE=1, a host at or below the OS reserve gets AVAIL_MB=0
+# (preserving the updater's historical behavior); otherwise the subtraction is
+# literal as in the fresh installer. Pure arithmetic; returns 0.
+sizing_memory_budget() {
+  local sysmem=$1 clamp=${2:-0} avail
+  if (( clamp )) && (( sysmem <= OS_MB )); then
+    avail=0
+  else
+    avail=$(( sysmem - OS_MB ))
+  fi
+  AVAIL_MB=$avail
+  DB_MB=$(( AVAIL_MB * 25 / 100 ))
+  WEB_MB=$(( AVAIL_MB - DB_MB ))
+  PHP_BUDGET_MB=$(( WEB_MB * 85 / 100 ))
+  APACHE_BUDGET_MB=$(( WEB_MB * 15 / 100 ))
+  PM_MAX_CHILDREN=$(( PHP_BUDGET_MB / PHP_CHILD_MB ))
+  (( PM_MAX_CHILDREN < 1 )) && PM_MAX_CHILDREN=1
+  return 0
+}
+
+# sizing_compute_apache PM_MAX_CHILDREN CPUS
+# Derive Apache event-MPM settings from the PHP-FPM capacity and CPU count:
+# allow ~25% more workers than PHP children, round to a ThreadsPerChild
+# multiple, cap StartServers at 2, and set MinSpareThreads to ~33% of
+# MaxRequestWorkers. Sets RAW_MAX_REQ_WORKERS, MAXREQUESTWORKERS, SERVERLIMIT,
+# STARTSERVERS, MINSPARETHREADS, MAXSPARETHREADS, THREADLIMIT and
+# THREADSPERCHILD. Pure arithmetic; returns 0.
+sizing_compute_apache() {
+  local pm=$1 cpus=$2
+  RAW_MAX_REQ_WORKERS=$(sizing_ceil_div $(( pm * APACHE_HEADROOM_NUM )) "$APACHE_HEADROOM_DEN")
+  MAXREQUESTWORKERS=$(sizing_round_up_to_multiple "$RAW_MAX_REQ_WORKERS" "$APACHE_TPC")
+  SERVERLIMIT=$(sizing_ceil_div "$MAXREQUESTWORKERS" "$APACHE_TPC")
+  STARTSERVERS=$(( cpus > 2 ? 2 : cpus ))
+  MINSPARETHREADS=$(sizing_ceil_div $(( MAXREQUESTWORKERS * APACHE_MINSPARE_PCT )) 100)
+  MAXSPARETHREADS=$MAXREQUESTWORKERS
+  THREADLIMIT=$(( APACHE_TPC * 2 ))
+  THREADSPERCHILD=$APACHE_TPC
+  return 0
+}
+
+# sizing_compute
+# Detect host CPU/RAM and set every sizing global used by the fresh installer
+# and its Apache/PHP-FPM/MySQL modules: CPUS, SYSMEM, the memory budgets,
+# PM_MAX_CHILDREN and the Apache MPM globals. Returns 0.
+sizing_compute() {
+  CPUS=$(nproc)
+  SYSMEM=$(grep MemTotal /proc/meminfo | awk '{ printf "%d", $2/1024 }') # MB
+  sizing_memory_budget "$SYSMEM" 0
+  sizing_compute_apache "$PM_MAX_CHILDREN" "$CPUS"
+  return 0
+}
+
+# sizing_load_defaults
+# Updater-friendly variant: preserve caller-supplied CPUS, DB_MB and
+# PM_MAX_CHILDREN (tests/overrides) and derive DB_MB/PM_MAX_CHILDREN from host
+# memory only when either is missing, using the same budgets as the fresh
+# installer. Returns 0.
+sizing_load_defaults() {
+  : "${CPUS:=$(nproc 2>/dev/null || echo 1)}"
+  if [[ -z "${DB_MB:-}" || -z "${PM_MAX_CHILDREN:-}" ]]; then
+    local mem_kb=0 sysmem=0 saved_db=${DB_MB:-} saved_pm=${PM_MAX_CHILDREN:-}
+    mem_kb=$(awk '/^MemTotal:/{print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)
+    sysmem=$(( ${mem_kb:-0} / 1024 ))
+    sizing_memory_budget "$sysmem" 1
+    [[ -n "$saved_db" ]] && DB_MB=$saved_db
+    [[ -n "$saved_pm" ]] && PM_MAX_CHILDREN=$saved_pm
+  fi
+  return 0
 }
 
 # mysql_sizing DB_BUDGET_MB MAX_CHILDREN
@@ -337,7 +440,6 @@ cnf_quote() {
 #   MAX_CONNECTIONS             max_children + 20, clamped to 50..200
 # Pure arithmetic; always returns 0. The clamps keep small test VMs and large
 # hosts on values supported by the MySQL packages.
-# Size MySQL from the database memory budget (MB) and the PHP-FPM capacity; sets INNODB_* and MAX_CONNECTIONS
 mysql_sizing() {
   local db_mb=$1 max_children=$2
   INNODB_BUFFER_POOL_SIZE_MB=$(( db_mb * 70 / 100 ))
@@ -362,9 +464,8 @@ MYSQL_CNF_OWNER=root:root
 
 # verify_mysql_cnf FILE [OWNER]
 # Return 0 only when FILE is a regular file (not a symlink), mode 0600 and owned
-# by OWNER (default MYSQL_CNF_OWNER). Read-only: it proves a credential
-# file is safe before the caller relies on it.
-# Verify an option file with credentials: regular file (no symlink), mode 0600, expected owner
+# by OWNER (default MYSQL_CNF_OWNER). Read-only: it proves a credential file is
+# safe before the caller relies on it.
 verify_mysql_cnf() {
   local file=$1 owner=${2:-$MYSQL_CNF_OWNER}
   [[ -f "$file" && ! -L "$file" ]] || return 1
@@ -376,9 +477,10 @@ verify_mysql_cnf() {
 # Enforce the credential-file policy on an existing file: refuse symlinks and
 # non-regular files, chmod 600, chown OWNER, then verify again. Each step is
 # checked and a failure is returned, so an ERR trap or an explicit || handler
-# stops the run instead of leaving the password readable by others.
-# /root/.my.cnf holds the MySQL root password: root-only, used with mysql --defaults-extra-file so HOME does not matter.
-# Every step is checked, a failed chmod/chown is a failure; call it as a plain command or with an explicit || handler
+# stops the run instead of leaving the password readable by others. Used for
+# /root/.my.cnf, which holds the MySQL root password and is read with
+# mysql --defaults-extra-file so HOME does not matter. FILE defaults to
+# /root/.my.cnf and OWNER to MYSQL_CNF_OWNER.
 secure_mysql_cnf() {
   local file=${1:-/root/.my.cnf} owner=${2:-$MYSQL_CNF_OWNER}
   [[ -f "$file" && ! -L "$file" ]] || return 1
@@ -388,18 +490,16 @@ secure_mysql_cnf() {
 }
 
 # write_mysql_cnf FILE PASSWORD [OWNER] [HOST] [PORT] [USER]
-# Write the MySQL client option file without exposing the password: refuse
-# a symlink or non-regular target and a symlinked parent directory, create a
-# 0600 temp file with mktemp in the same directory, write the client,
-# mysqldump and mysqladmin sections using cnf_quote, chmod/chown it, rename it
-# over FILE and verify the result. PASSWORD only travels through cnf_quote (no
-# argv, no log). A failure before the rename removes the temp file and leaves the
-# previous FILE in place; a failure of the final verification is returned so the
-# caller treats it as fatal. HOST, PORT and USER default to localhost, 3306 and root and
-# point the same file at an external server; they are validated because they are
+# Write the MySQL client option file without exposing the password: refuse a
+# symlink or non-regular target and a symlinked parent directory, create a 0600
+# temp file with mktemp in the same directory, write the client, mysqldump and
+# mysqladmin sections using cnf_quote, chmod/chown it, rename it over FILE and
+# verify the result. PASSWORD only travels through cnf_quote (no argv, no log).
+# A failure before the rename removes the temp file and leaves the previous FILE
+# in place; a failure of the final verification is returned so the caller treats
+# it as fatal. HOST, PORT and USER default to localhost, 3306 and root and point
+# the same file at an external server; they are validated because they are
 # written unquoted. Returns 0 on success, 1 otherwise.
-# Write the root client option file without ever exposing the password: refuse symlinks and non-regular targets,
-# write a 0600 temp file in the same directory, set owner, rename into place and verify the result
 write_mysql_cnf() {
   local file=$1 password=$2 owner=${3:-$MYSQL_CNF_OWNER}
   local host=${4:-localhost} port=${5:-3306} user=${6:-root} dir tmp quoted section
@@ -444,7 +544,8 @@ mysql_cnf_host() {
 
 # mysql_cnf_port [FILE]
 # Print the port a MySQL option file (default /root/.my.cnf) connects to: the first port= value of its [client]
-# section (or of the top of the file). Defaults to 3306 when the file has no port line.
+# section (or of the top of the file). Prints 3306 when the file has no port line. Returns 1 when FILE is missing,
+# a symlink or unreadable.
 mysql_cnf_port() {
   local file=${1:-/root/.my.cnf}
   [[ -f "$file" && ! -L "$file" && -r "$file" ]] || return 1
@@ -514,8 +615,9 @@ load_features_env() {
 # activate_mysql_config STAGED CONF OWNER VALIDATOR [ARGS...]
 # Install a MySQL config that can only be validated at its final path:
 #   1. STAGED must be a regular, non-symlink file.
-#   2. STAGED is moved to CONF, chmod 0640, chowned OWNER, then VALIDATOR runs with its ARGS.
-#   3. A failure removes the new file and returns 1; the distribution config is untouched.
+#   2. STAGED is moved over CONF (replacing any file already there), chmod 0640,
+#      chowned OWNER, then VALIDATOR runs with its ARGS.
+#   3. A failure removes CONF and returns 1; a previous file at CONF is not restored.
 # The validator is executed directly, never through eval.
 activate_mysql_config() {
   local staged=$1 conf=$2 owner=$3 ok=1
@@ -563,7 +665,6 @@ echo bin2hex($iv), ":", base64_encode($cipher);
 # placeholders. Backslashes are escaped before apostrophes, so the PHP parser
 # recovers exactly the original bytes. A single-quoted PHP string performs no
 # interpolation, so $, backticks and braces stay literal.
-# Quote a value as a single-quoted PHP string literal (for *_LITERAL template placeholders)
 php_literal() {
   local value=$1
   value=${value//\\/\\\\}
@@ -578,7 +679,6 @@ php_literal() {
 # cat (not renamed), so the inode, owner and mode of the original file are
 # preserved. Dies when the file is missing or the rewrite fails; the temp file is
 # removed after a successful copy.
-# Set KEY = VALUE in an ini file: replaces the first matching (possibly commented) line, else appends
 set_php_ini() {
   local file=$1 key=$2 value=$3
   [[ -f "$file" ]] || die "ini file not found: $file"
@@ -622,8 +722,9 @@ render_template() {
 # connection and total timeouts), verify the SHA-256 checksum, then install it
 # as DEST with mode 0644 (owned by the invoking user, root in the installer). An
 # empty checksum is rejected: every remote asset must be pinned, so a
-# compromised mirror cannot inject content. The temp file is removed on every
-# path; failures die.
+# compromised mirror cannot inject content. The temp file is removed on download
+# or checksum failure and after a successful install; failures die (a failed
+# install aborts and can leave the 0600 temp file behind).
 download_verified() {
   local url=$1 dest=$2 sum=$3 tmp
   [[ -n "$sum" ]] || die "checksum required: $url"
@@ -647,12 +748,16 @@ install_asset() {
 }
 
 # setup_dir_create
-# Create and print a private (0700) staging directory under /root (mktemp -d
-# /root/lamp-setup-XXXXXX). Rendered configs contain secrets, so they are staged
-# where unprivileged users cannot read them. Dies if creation fails.
+# Create and print a private (0700) staging directory named lamp-setup-XXXXXX.
+# The parent defaults to /root (mktemp -d /root/lamp-setup-XXXXXX) and can be
+# overridden with SETUP_PARENT_DIR for tests. Rendered configs contain secrets,
+# so the default location keeps them where unprivileged users cannot read them.
+# Dies if creation fails.
 setup_dir_create() {
-  local dir
-  dir=$(mktemp -d /root/lamp-setup-XXXXXX) || die "cannot create setup directory"
+  local dir parent=${SETUP_PARENT_DIR:-}
+  if [[ -z "$parent" ]]; then parent=/root/; fi
+  parent=${parent%/}
+  dir=$(mktemp -d "$parent/lamp-setup-XXXXXX") || die "cannot create setup directory"
   chmod 700 "$dir"
   printf '%s' "$dir"
 }
@@ -685,7 +790,6 @@ find_production_log_dir() {
 # characters (A-Z a-z 0-9 . ~ _ -) are kept and every other byte becomes %XX.
 # LC_ALL=C makes ${#value} and ${value:i:1} count bytes, so multibyte UTF-8 is
 # encoded correctly.
-# Percent-encode a value for use in a URL query string
 url_encode() {
   local LC_ALL=C value=$1 out="" c i
   for ((i = 0; i < ${#value}; i++)); do
@@ -700,8 +804,8 @@ url_encode() {
 
 # --- Generated site files: installation and permissions ---
 
-# Generated site files are owned by root and readable by the web group only: config files 0440 in public_html,
-# .htpasswd 0640 in the site root.
+# Generated site files are owned by root and readable by the web group only: config and deploy files 0440 in
+# public_html, .htpasswd 0640 in the site root.
 SITE_OWNER=root
 SITE_GROUP=www-data
 WEB_USER=www-data
@@ -712,30 +816,23 @@ SITE_NONWP_CONFIG_FILES=(.htaccess .htaccess.404 .htaccess.redirects .htaccess.p
 SITE_DEPLOY_FILES=(deploy-config.php deploy.php)
 
 # install_site_files SETUP_DIR SITE_DIR [--force] [--backup DIR]
-# Install the generated files of SETUP_DIR into SITE_DIR (e.g.
-# /srv/www/example.com). Config files go to SITE_DIR/public_html as
-# root:www-data 0440, .htpasswd goes to SITE_DIR as root:www-data 0640, and the
-# optional deploy-config.php/deploy.php are installed when present.
+# Install generated files from SETUP_DIR into SITE_DIR (e.g.
+# /srv/www/example.com):
+#   - files listed in SITE_CONFIG_FILES and any deploy-config.php/deploy.php
+#     present in SETUP_DIR go to SITE_DIR/public_html as root:www-data 0440;
+#   - .htpasswd goes to SITE_DIR as root:www-data 0640.
 #
-# Security-relevant ordering: sources and public_html must be regular/non-symlink
-# files and directories, and an existing destination must be a regular file, not
-# a symlink, so a planted link cannot redirect a root write outside the site.
-# Every destination is validated before anything is backed up or renamed; the
-# backup (if requested) is taken before the first change; each file is staged next
-# to its destination as <dest>.lyquix-new and renamed into place atomically, so
-# the web server never serves a half-written config and a failed check/copy
-# leaves the site untouched.
+# SITE_DIR/public_html must be a real directory (not a symlink). Every source
+# must be a regular, non-symlink file. Destinations must not be directories or
+# symlinks; existing files are refused unless --force. With --backup DIR,
+# existing destinations are copied into DIR (created 0700) before any change.
 #
-# Existing files are refused unless --force. On success, the global
-# SITE_FILES_TOUCHED lists the basenames renamed into place. Returns 0 on
-# success, 1 after logging the first problem.
-# Install the generated files of SETUP_DIR into SITE_DIR (e.g. /srv/www/example.com).
-# install_site_files SETUP_DIR SITE_DIR [--force] [--backup DIR]
-#   config files -> SITE_DIR/public_html (root:www-data 0440), .htpasswd -> SITE_DIR (root:www-data 0640);
-#   deploy-config.php/deploy.php are installed when present in SETUP_DIR.
-#   Existing files are refused unless --force; with --backup they are copied to DIR (0700) first.
-# Everything is checked before the first change and staged next to its destination, so a failed check or copy
-# leaves the site untouched. SITE_FILES_TOUCHED lists the names that were renamed into place.
+# All checks and backup complete before anything is staged. Each file is copied
+# next to its destination as <dest>.lyquix-new and renamed into place, so the web
+# server never serves a half-written config and a failed check or copy leaves the
+# site untouched. A failed rename stops the run without rolling back files
+# already renamed. SITE_FILES_TOUCHED lists the basenames of destinations
+# processed. Returns 0 on success, 1 after logging the first problem.
 install_site_files() {
   local setup_dir=${1:-} site_dir=${2:-} force=0 backup_dir="" name src dest i
   local -a names=() srcs=() dests=() modes=() staged=() existing=()
@@ -797,11 +894,10 @@ install_site_files() {
 }
 
 # restore_site_file_ownership SITE_DIR
-# Re-apply root:www-data and the read-only modes (0440 for config files, 0640
-# for .htpasswd) after a recursive chown (file-permissions.sh) may have handed
-# them to the web user. Missing files and symlinks are skipped. Returns 0 when
-# every existing file was fixed, 1 otherwise.
-# Put back root ownership and read-only modes on the generated files of one site (after a recursive chown)
+# Re-apply root:www-data and the read-only modes (0440 for config and deploy
+# files, 0640 for .htpasswd) after a recursive chown (file-permissions.sh) may
+# have handed them to the web user. Missing files and symlinks are skipped.
+# Returns 0 when every existing file was fixed, 1 otherwise.
 restore_site_file_ownership() { # restore_site_file_ownership SITE_DIR
   local site_dir=$1 name f rc=0
   for name in "${SITE_CONFIG_FILES[@]}" "${SITE_DEPLOY_FILES[@]}"; do
@@ -819,12 +915,10 @@ restore_site_file_ownership() { # restore_site_file_ownership SITE_DIR
 # secure_site_logs SITE_DIR
 # Create SITE_DIR/logs as www-data:adm 0750 when missing and force that mode and
 # owner when it exists; existing regular files directly in it become 0640. The
-# logs can contain webhook URLs with deploy tokens, so the directory must not be
-# readable by other users. A symlinked logs directory is refused because it
-# could point at /etc. Returns 0 on success, 1 if the directory is a symlink or
-# a chmod/chown failed.
-# Site logs hold webhook URLs with deploy tokens: the log directory is closed to other users (www-data:adm 0750,
-# deploy.php writes deploy.log as www-data) and existing log files become 0640
+# logs can contain webhook URLs with deploy tokens (deploy.php writes deploy.log
+# as www-data), so the directory must not be readable by other users. A symlinked
+# logs directory is refused because it could point at /etc. Returns 0 on success,
+# 1 if the directory is a symlink, install fails, or a chmod/chown/find fails.
 secure_site_logs() { # secure_site_logs SITE_DIR
   local logs="$1/logs" rc=0
   [[ ! -L "$logs" ]] || { log_error "secure_site_logs: $logs is a symlink"; return 1; }
@@ -835,13 +929,13 @@ secure_site_logs() { # secure_site_logs SITE_DIR
 }
 
 # write_site_auth DIR DOMAIN USER PASSWORD
-# Write DIR/<domain>.env with AUTH_USER/AUTH_PASSWORD for the staging and
-# development basic auth, read (parsed, never sourced) by wp-cron.sh. The
-# directory is created 0700, a symlink or non-regular target is refused, and the
-# file is written through a 0600 temp file in the same directory before the
-# rename, so the password is never briefly readable by others. Returns 0 on
-# success, 1 on validation or write failure.
-# Basic auth for the staging/development sites, read by wp-cron.sh: /etc/lyquix/site-auth/<domain>.env (root 0600)
+# Write DIR/<domain>.env (normally /etc/lyquix/site-auth/<domain>.env, root
+# 0600) with AUTH_USER/AUTH_PASSWORD for the staging and development basic auth,
+# read (parsed, never sourced) by wp-cron.sh. The directory is created 0700, a
+# symlink or non-regular target is refused, and the file is written through a
+# 0600 temp file in the same directory before the rename, so the password is
+# never briefly readable by others. Returns 0 on success, 1 on validation or
+# write failure.
 write_site_auth() { # write_site_auth DIR DOMAIN USER PASSWORD
   local dir=$1 domain=$2 user=$3 pass=$4 file tmp
   validate_domain "$domain" || { log_error "write_site_auth: invalid domain"; return 1; }
@@ -889,10 +983,8 @@ read_site_auth() { # read_site_auth DIR DOMAIN
 # anonymous accounts, allow root only from localhost/127.0.0.1/::1, and drop the
 # test database and its grants. The caller pipes this into mysql running with
 # --defaults-extra-file=/root/.my.cnf, so the password is not on the command
-# line. The single-quoted heredoc keeps the LIKE escape (test\_%) literal for
-# MySQL.
-# What mysql_secure_installation does, without prompts: no anonymous users, root only on the local host,
-# no test database or grants on it. Run through mysql --defaults-extra-file=/root/.my.cnf (stdin).
+# line. The single-quoted heredoc keeps the SQL LIKE pattern and its escape
+# literal for MySQL.
 mysql_secure_sql() {
   cat <<'SQL'
 DELETE FROM mysql.user WHERE User='';
@@ -910,8 +1002,9 @@ SQL
 CRON_BEGIN='# BEGIN lyquix-lamp managed block (do not edit, rerun lamp-ubuntu.sh)'
 CRON_END='# END lyquix-lamp managed block'
 # crontab_strip_managed (stdin -> stdout)
-# Remove the current managed block from a crontab, leaving every unmanaged entry untouched. `cat -s` squeezes
-# the blank lines left behind. Used by crontab_install_block so a rerun replaces its own block.
+# Remove the current managed block from a crontab, leaving unmanaged entries
+# intact (`cat -s` squeezes runs of blank lines in the result). Used by
+# crontab_install_block so a rerun replaces its own block.
 crontab_strip_managed() { # crontab_strip_managed < crontab > crontab-without-managed-entries
   awk -v b="$CRON_BEGIN" -v e="$CRON_END" '
     $0 == b { skip = 1; next }

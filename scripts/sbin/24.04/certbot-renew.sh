@@ -76,6 +76,10 @@
 # Shared helpers: the block separator and production-vhost log discovery. The
 # structured cert=/status= logger below stays local because its format is the
 # contract consumed by the monitoring plugin.
+
+# Authorized entry point for the library guard.
+LYQUIX_ENTRYPOINT=1
+
 LIB_DIR=/usr/local/lib/lyquix
 [[ -r "$LIB_DIR/common.sh" ]] || { echo "Missing $LIB_DIR/common.sh, run lamp-ubuntu.sh first" >&2; exit 1; }
 . "$LIB_DIR/common.sh"

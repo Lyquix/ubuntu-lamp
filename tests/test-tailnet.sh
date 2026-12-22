@@ -23,6 +23,7 @@ cd "$(dirname "$0")/.."
 # the security properties even if the behavioural sections are later skipped.
 module=$(<scripts/lib/24.04/tailnet.sh)
 script=$(<scripts/lib/24.04/installer.sh)
+security_sh=$(<scripts/lib/24.04/setup/security.sh)
 
 # Static checks
 assert_exit_code 0 bash -n scripts/lib/24.04/tailnet.sh
@@ -31,7 +32,7 @@ assert_exit_code 0 bash -n scripts/lib/24.04/tailnet.sh
 assert_contains "$module" "usermod -aG sudo \"\$TAILNET_USER\""
 assert_not_contains "$module" "usermod -aG sudo,www-data"
 assert_not_contains "$script" "usermod -aG sudo,www-data"
-if grep -nE 'usermod +-[a-zA-Z]*G[^|;]*www-data' scripts/lib/24.04/tailnet.sh scripts/lib/24.04/installer.sh; then fail "user added to www-data"; fi
+if grep -nE 'usermod +-[a-zA-Z]*G[^|;]*www-data' scripts/lib/24.04/tailnet.sh scripts/lib/24.04/installer.sh scripts/lib/24.04/setup/security.sh; then fail "user added to www-data"; fi
 assert_contains "$module" "useradd -m -s /bin/bash -c 'Lyquix devs (tailnet only)' \"\$TAILNET_USER\""
 assert_contains "$module" "printf '%s:%s\\n' \"\$TAILNET_USER\" \"\$TAILNET_USER_PASSWORD\" | chpasswd"
 assert_contains "$module" '--auth-key="file:$keyfile"'
@@ -62,16 +63,23 @@ assert_contains "$module" 'download_verified "$keyring_url" "$TAILNET_KEYRING" "
 # Root must stay reachable through the provider console: locking it would make
 # a broken tailnet unrecoverable. The installer may prove the password exists
 # but must never lock/expire/delete it.
-if grep -nE 'passwd +-l +root|usermod +-L +root|chage .*root|passwd +-d +root' scripts/lib/24.04/tailnet.sh scripts/lib/24.04/installer.sh; then fail "root must never be locked"; fi
+if grep -nE 'passwd +-l +root|usermod +-L +root|chage .*root|passwd +-d +root' scripts/lib/24.04/tailnet.sh scripts/lib/24.04/installer.sh scripts/lib/24.04/setup/security.sh; then fail "root must never be locked"; fi
 # No piping a remote installer into a shell; Tailscale comes from an APT repo
 # whose keyring is checksum-verified.
-if grep -nE 'tailscale.com/install.sh|curl[^|]*\| *(ba)?sh' scripts/lib/24.04/tailnet.sh scripts/lib/24.04/installer.sh; then fail "unsigned tailscale installer"; fi
-assert_contains "$script" 'done < <(resolved_assets "$LYQUIX_ASSET_ROOT" "$LYQUIX_UBUNTU_RELEASE")'
-assert_contains "$script" 'install_asset "$src" "$dest" "$mode"'
-assert_contains "$script" '. /usr/local/lib/lyquix/tailnet.sh'
-assert_contains "$script" 'tailnet_setup'
-if grep -nE '^[[:space:]]*passwd +(-u +)?www-data' scripts/lib/24.04/installer.sh; then fail "www-data password prompt/unlock"; fi
-assert_contains "$script" 'passwd -l www-data'
+if grep -nE 'tailscale.com/install.sh|curl[^|]*\| *(ba)?sh' scripts/lib/24.04/tailnet.sh scripts/lib/24.04/installer.sh scripts/lib/24.04/setup/security.sh; then fail "unsigned tailscale installer"; fi
+assets_sh=$(<scripts/lib/24.04/setup/assets.sh)
+assert_contains "$assets_sh" 'resolved_assets "$LYQUIX_ASSET_ROOT" "$LYQUIX_UBUNTU_RELEASE"'
+assert_contains "$assets_sh" 'install_asset "$src" "$dest" "$mode"'
+assert_contains "$script" 'assets_apply'
+assert_contains "$security_sh" 'SECURITY_TAILNET_LIB:=/usr/local/lib/lyquix/tailnet.sh'
+assert_contains "$security_sh" '. "$SECURITY_TAILNET_LIB"'
+assert_contains "$security_sh" 'tailnet_setup'
+system_sh=$(<scripts/lib/24.04/setup/system.sh)
+if grep -nE '^[[:space:]]*passwd +(-u +)?www-data' scripts/lib/24.04/installer.sh scripts/lib/24.04/setup/system.sh; then
+  fail "www-data password prompt/unlock"
+fi
+assert_contains "$system_sh" 'passwd -l "$WWW_DATA_USER"'
+assert_contains "$script" 'system_apply --fresh'
 
 # No key material in the repository. The git grep excludes this file because it
 # contains the literal PEM header string used for the check itself.

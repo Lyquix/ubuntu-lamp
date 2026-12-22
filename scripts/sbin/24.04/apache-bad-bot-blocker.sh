@@ -92,6 +92,10 @@
 # makes a failure anywhere in a pipeline (not only the last command) fatal.
 # Failing loudly is safe here because the live include is only replaced after
 # validation; aborting early simply keeps yesterday's rules in service.
+
+# Authorized entry point for the library guard.
+LYQUIX_ENTRYPOINT=1
+
 set -Eeuo pipefail
 # The generated include must stay readable by Apache; no private data is stored
 # in it, so a normal 022 umask is enough and makes the install modes explicit.

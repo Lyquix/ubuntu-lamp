@@ -2,16 +2,17 @@
 # shellcheck shell=bash
 # Version: 6.0.0
 # Tailnet module: Tailscale install/join (Headscale), shared SSH user, authorized keys, sshd hardening.
-# Sourced by lamp-ubuntu.sh after scripts/lib/24.04/common.sh; entry point is tailnet_setup.
+# Sourced by the installer/update security module after common.sh; entry point is tailnet_setup.
 # Secrets (pre-auth key, passwords) are never logged, never put in argv, and never written to the repo.
 
 # =============================================================================
 # tailnet.sh - Tailscale/Headscale access and SSH hardening.
 #
 # This file is sourced, never executed. It is installed as
-# /usr/local/lib/lyquix/tailnet.sh (root:root 0644) and sourced by
-# lamp-ubuntu.sh after scripts/lib/24.04/common.sh. It relies on common.sh for
-# logging/die, prompts, validate_cidr and validate_tailnet_hostname.
+# /usr/local/lib/lyquix/tailnet.sh (root:root 0644) and sourced by the shared
+# security setup module (fresh install and site-update) after common.sh. It
+# relies on common.sh for logging/die, prompts, validate_cidr and
+# validate_tailnet_hostname.
 #
 # Entry point: tailnet_setup. It joins the tailnet with a pre-auth key, creates
 # the shared SSH/sudo user, installs the operator's public keys, hardens sshd to
@@ -30,11 +31,18 @@
 #   - The shared user gets sudo but never membership in the web user's group.
 # =============================================================================
 
+# Entry-point guard: executable entry points set LYQUIX_ENTRYPOINT=1 before sourcing libraries.
+if [[ "${BASH_SOURCE[0]}" == "$0" || "${LYQUIX_ENTRYPOINT:-}" != 1 ]]; then
+  echo "ERROR: ${BASH_SOURCE[0]##*/} is a library and must be sourced from a Lyquix entry point" >&2
+  exit 1
+fi
+
 # --- Paths ---
 
 # Tailscale package signing key (key 2596A99EAAB33821893C0A79458CA832957F5868), pinned by SHA-256. The key is
 # identical for every Ubuntu suite. The release profile sets TAILNET_UBUNTU_SUITE before this module is sourced
-# (noble on 24.04, resolute on 26.04); the default below keeps direct sourcing outside the installer working.
+# (noble on 24.04, resolute on 26.04); the default below keeps sourcing from an authorized entry point
+# outside the installer working.
 TAILNET_UBUNTU_SUITE="${TAILNET_UBUNTU_SUITE:-noble}"
 TAILNET_KEYRING_SHA256="3e03dacf222698c60b8e2f990b809ca1b3e104de127767864284e6c228f1fb39"
 TAILNET_KEYRING="${TAILNET_KEYRING:-/usr/share/keyrings/tailscale-archive-keyring.gpg}"
@@ -530,7 +538,7 @@ tailnet_write_env() {
 
 # Passwords are set only after key-only sshd is verified and reloaded, so a failed hardening changes none of them
 # tailnet_setup
-# Entry point, called by lamp-ubuntu.sh. The order is security-relevant:
+# Entry point, called by the shared security setup module. The order is security-relevant:
 #   prompt/validate everything -> install the package -> join the tailnet ->
 #   create the shared user -> install authorized_keys -> harden and verify sshd ->
 #   set passwords -> write the non-secret env file.

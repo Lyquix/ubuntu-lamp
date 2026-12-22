@@ -2,7 +2,7 @@
 # shellcheck shell=bash
 # Version: 6.0.0
 # Firewall module: complete iptables/ip6tables rule sets, tested then applied atomically and persisted.
-# Sourced by lamp-ubuntu.sh after scripts/lib/24.04/common.sh and scripts/lib/24.04/tailnet.sh; entry point is firewall_setup.
+# Sourced by the installer/update security module after common.sh and tailnet.sh; entry point is firewall_setup.
 # FIREWALL_MODE=tailnet (default): SSH (22) is reachable only from the tailnet CIDR arriving on tailscale0.
 # FIREWALL_MODE=public: SSH (22) is accepted from anywhere and no tailnet CIDR or interface is needed.
 # In both modes 80/443 are public and everything else is dropped.
@@ -11,10 +11,10 @@
 # firewall.sh - host firewall with tailnet-only or public SSH.
 #
 # This file is sourced, never executed. It is installed as
-# /usr/local/lib/lyquix/firewall.sh (root:root 0644) and sourced by
-# lamp-ubuntu.sh after scripts/lib/24.04/common.sh and scripts/lib/24.04/tailnet.sh. It
-# uses common.sh for logging, prompts and validate_cidr, and reads the tailnet
-# CIDRs that tailnet_write_env stored; it never sources that env file.
+# /usr/local/lib/lyquix/firewall.sh (root:root 0644) and sourced by the shared
+# security setup module (fresh install and site-update) after common.sh and
+# tailnet.sh. It uses common.sh for logging, prompts and validate_cidr, and reads
+# the tailnet CIDRs that tailnet_write_env stored; it never sources that env file.
 #
 # Entry point: firewall_setup. It renders a complete iptables and ip6tables
 # filter table, proves both rule sets with --test, snapshots the live rules,
@@ -26,6 +26,12 @@
 # accepted from anywhere. 80/443 and ICMP are public; everything else is dropped. Exceptions: loopback, established/related traffic, IPv6
 # DHCPv6 replies and, optionally, UDP 41641 for direct Tailscale connections.
 # =============================================================================
+
+# Entry-point guard: executable entry points set LYQUIX_ENTRYPOINT=1 before sourcing libraries.
+if [[ "${BASH_SOURCE[0]}" == "$0" || "${LYQUIX_ENTRYPOINT:-}" != 1 ]]; then
+  echo "ERROR: ${BASH_SOURCE[0]##*/} is a library and must be sourced from a Lyquix entry point" >&2
+  exit 1
+fi
 
 # --- Configuration ---
 
@@ -319,7 +325,7 @@ firewall_prompt() {
 # confirmed tailnet access; public mode needs neither. Returns 1 when the live rules were left as they were; 2 when the rules are live but not saved;
 # 3 when an apply failed and could not be rolled back.
 # firewall_setup
-# Entry point, called by lamp-ubuntu.sh. Order matters: in tailnet mode nothing
+# Entry point, called by the shared security setup module. Order matters: in tailnet mode nothing
 # installs packages or touches live rules until the tailnet CIDRs are known,
 # tailscale0 exists and the operator has confirmed tailnet and provider-console
 # access. Public mode skips those gates (SSH stays open) but keeps the rest.

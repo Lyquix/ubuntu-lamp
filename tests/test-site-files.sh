@@ -26,8 +26,12 @@ SITE_OWNER=$me SITE_GROUP=$grp WEB_USER=$me LOG_GROUP=$grp
 
 # Every script uses the one installer; no script installs site files as www-data. A second install path would
 # bypass the preflight/staging logic, and web-user ownership would let a compromised site rewrite its own config.
-for script in scripts/lib/24.04/installer.sh scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh; do
+assert_contains "$(<scripts/lib/24.04/installer.sh)" 'install_site_files "$SETUP_DIR/$domain"'
+assert_contains "$(<scripts/lib/24.04/setup/sites.sh)" 'install_site_files "$bundle" "$site_dir"'
+for script in scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh; do
   assert_contains "$(<"$script")" 'install_site_files "$SETUP_DIR"'
+done
+for script in scripts/lib/24.04/installer.sh scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh scripts/lib/24.04/setup/sites.sh; do
   if grep -nE 'install( -m [0-7]+)? -o (www-data|"\$WEB_USER")' "$script"; then fail "$script installs files owned by the web user"; fi
 done
 if grep -nE 'chown -R www-data:www-data /srv/www *$' scripts/lib/24.04/installer.sh; then fail "recursive chown of /srv/www hands installed files back to www-data on a rerun"; fi
@@ -104,13 +108,15 @@ for script in scripts/lib/24.04/installer.sh scripts/sbin/24.04/site-setup.sh; d
 
 # ---- Log rotation: site logs are created 0640, never world-readable. logrotate's `create` mode is part of the
 # generated stanza, so a future edit to 0644 would silently expose the rotated deploy logs.
-lamp=$(<scripts/lib/24.04/installer.sh)
-if grep -nE 'create 6[0-7][4-7]' scripts/lib/24.04/installer.sh; then fail "logrotate creates world-readable logs"; fi
-assert_contains "$lamp" $'/srv/www/*/logs/access.log {\n\tmonthly\n\tmissingok\n\trotate 12\n\tcompress\n\tnotifempty\n\tcreate 640 www-data adm\n}'
-# Extract the heredoc inside SITE_LOGROTATE="$(cat <<'EOF' ... EOF)" by dropping the assignment lines and the
-# final ")" line, then point the paths and owner at the temp tree. -d only parses; it does not rotate anything.
+apache_module=$(<scripts/lib/24.04/setup/apache.sh)
+if grep -nE 'create 6[0-7][4-7]' scripts/lib/24.04/installer.sh scripts/lib/24.04/setup/apache.sh; then
+  fail "logrotate creates world-readable logs"
+fi
+assert_contains "$apache_module" $'/srv/www/*/logs/access.log {\n\tmonthly\n\tmissingok\n\trotate 12\n\tcompress\n\tnotifempty\n\tcreate 640 www-data adm\n}'
+# Extract the heredoc inside APACHE_SITE_LOGROTATE="$(cat <<'EOF' ... EOF)" by dropping the assignment lines and
+# the final ")" line, then point the paths and owner at the temp tree. -d only parses; it does not rotate anything.
 if command -v logrotate >/dev/null; then
-  sed -n '/^SITE_LOGROTATE="\$($/,/^)"$/p' scripts/lib/24.04/installer.sh | sed '1,2d;$d' | sed '$d' | sed "s#/srv/www#$tmp/www#g; s#www-data adm#$me $grp#" >"$tmp/site.logrotate"
+  sed -n '/^APACHE_SITE_LOGROTATE="\$($/,/^)"$/p' scripts/lib/24.04/setup/apache.sh | sed '1,2d;$d' | sed '$d' | sed "s#/srv/www#$tmp/www#g; s#www-data adm#$me $grp#" >"$tmp/site.logrotate"
   assert_contains "$(<"$tmp/site.logrotate")" 'logs/error.log {'
   logrotate -d -s "$tmp/lr.state" "$tmp/site.logrotate" >"$tmp/lr.out" 2>&1 || fail "logrotate rejected the site stanzas: $(<"$tmp/lr.out")"
 fi
@@ -136,12 +142,15 @@ assert_eq "" "$(find "$auth" -name '.site-auth.*')" "no temporary files left"
 # of the function was left behind, and that tokens are hex rather than URL-unsafe base64.
 assert_eq 'feature%2Fa%20b%26c%3Fd%3De' "$(url_encode 'feature/a b&c?d=e')" "url_encode"
 assert_eq 'release-1.0_x~y' "$(url_encode 'release-1.0_x~y')" "url_encode safe chars"
+sites_module=$(<scripts/lib/24.04/setup/sites.sh)
+assert_contains "$sites_module" 'branch_q=$(url_encode "${branches[$env]}")'
+assert_contains "$sites_module" 'token=$(rand_hex 32)'
 for script in scripts/lib/24.04/installer.sh scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh; do
-  assert_contains "$(<"$script")" 'branch_q=$(url_encode "${branches[$env]}")'
+  assert_contains "$(<"$script")" 'sites_prepare_deploy_config'
   if grep -nE '^url_encode\(\)' "$script"; then fail "$script has its own url_encode"; fi
   if grep -n 'openssl rand -base64' "$script"; then fail "$script still makes base64 tokens"; fi
 done
-assert_contains "$lamp" 'ACCESS_TOKEN=$(rand_hex 32)'
+installer=$(<scripts/lib/24.04/installer.sh)
 
 # ---- Managed root crontab block. The stub keeps the crontab in a file and reproduces `crontab -l` failing when
 # none exists, which is the case that broke the old unguarded implementation. The block fixture is a small
@@ -173,9 +182,11 @@ assert_eq 1 "$(grep -c 'daily-backup.sh' <<<"$cron")" "one backup entry after re
 assert_eq 1 "$(grep -c 'other-job' <<<"$cron")" "unrelated entry kept"
 assert_not_contains "$cron" $'\n\n\n'
 assert_exit_code 1 crontab_install_block "$tmp/missing" 2>/dev/null
-# The installer's own block is the one installed
-assert_contains "$lamp" 'crontab_install_block "$CRON_BLOCK" || die "cannot install the root crontab"'
-if grep -nE 'crontab -l *>' scripts/lib/24.04/installer.sh; then fail "unguarded crontab -l"; fi
+# The shared cron module installs the installer's block
+cron_module=$(<scripts/lib/24.04/setup/cron.sh)
+assert_contains "$installer" 'cron_apply_crontab || die "cannot install the root crontab"'
+assert_contains "$cron_module" 'crontab_install_block "$block"'
+if grep -nE 'crontab -l *>' scripts/lib/24.04/installer.sh scripts/lib/24.04/setup/cron.sh; then fail "unguarded crontab -l"; fi
 
 # ---- file-permissions.sh: www-data gets the site, never the generated files. The script is run from a copy whose
 # The script copy points at $tmp/lib, and chown is stubbed to record its arguments: that log proves the generated files

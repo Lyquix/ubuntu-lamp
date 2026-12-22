@@ -63,30 +63,36 @@ assert_eq 64 "$INNODB_REDO_LOG_CAPACITY_MB" "redo log floor"
 assert_eq $(( 64 * 2 * 1024 * 1024 )) "$INNODB_REDO_LOG_CAPACITY_BYTES" "redo capacity floor"
 assert_eq 50 "$MAX_CONNECTIONS" "max_connections floor"
 
-# The installer renders the template with the computed values, creates the tmpdir and validates the config through
-# the helper that keeps the old file until the new one passes. These static checks pin the connection between the
-# sizing function and the files/commands that consume it.
+# The shared mysql module renders the template with the computed values, creates the tmpdir and validates the
+# config at its final path, restoring the previous file on failure. These static checks pin the connection between
+# the sizing function and the files/commands that consume it.
 script=$(<scripts/lib/24.04/installer.sh)
-assert_contains "$script" 'mysql_sizing "$DB_MB" "$PM_MAX_CHILDREN"'
-assert_contains "$script" '$TEMPLATE_DIR/mysql/zz-lyquix.cnf.tpl'
+mysql_module=$(<scripts/lib/24.04/setup/mysql.sh)
+sites_module=$(<scripts/lib/24.04/setup/sites.sh)
+assert_contains "$script" 'mysql_apply_fresh || die "MySQL configuration is invalid, the previous configuration was kept"'
+assert_contains "$mysql_module" 'mysql_sizing "$DB_MB" "$PM_MAX_CHILDREN"'
+assert_contains "$mysql_module" '$TEMPLATE_DIR/mysql/zz-lyquix.cnf.tpl'
 # The drop-in must live in the later include directory with a name that sorts after mysqld.cnf, otherwise the
 # stock configuration loads afterward and overrides matching keys.
-assert_contains "$script" 'MYSQL_CONF=/etc/mysql/mysql.conf.d/zz-lyquix.cnf'
-assert_not_contains "$script" 'MYSQL_CONF=/etc/mysql/conf.d/lyquix.cnf'
-assert_not_contains "$script" 'mysqld.cnf.orig'
-assert_contains "$script" 'install -d -m 0700 -o mysql -g mysql /var/lib/mysql/tmp'
-assert_not_contains "$script" 'mysql-tmp'
-assert_contains "$script" 'activate_mysql_config "$MYSQL_CONF.new" "$MYSQL_CONF" root:mysql'
-assert_contains "$script" 'mysqld --validate-config'
-assert_contains "$script" 'write_mysql_cnf "$MYSQL_CNF" "$mysqlrootpsw"'
-assert_contains "$script" 'INNODB_REDO_LOG_CAPACITY_BYTES="$INNODB_REDO_LOG_CAPACITY_BYTES"'
-assert_not_contains "$script" 'INNODB_LOG_FILE_SIZE_MB'
-assert_not_contains "$script" 'innodb_log_file_size'
+assert_contains "$mysql_module" 'MYSQL_CONF:=/etc/mysql/mysql.conf.d/zz-lyquix.cnf'
+assert_not_contains "$mysql_module" 'MYSQL_CONF:=/etc/mysql/conf.d/lyquix.cnf'
+assert_not_contains "$mysql_module" 'mysqld.cnf.orig'
+assert_contains "$mysql_module" 'MYSQL_TMPDIR:=/var/lib/mysql/tmp'
+assert_contains "$mysql_module" 'install -d -m 0700 -o "$tmp_user" -g "$tmp_group" "$MYSQL_TMPDIR"'
+assert_not_contains "$script$mysql_module" 'mysql-tmp'
+assert_contains "$mysql_module" 'engine_manage_file "$MYSQL_CONF" "$tmp/zz-lyquix.cnf" 0640 "$conf_user" "$conf_group" template'
+assert_contains "$mysql_module" 'engine_validate_command "mysqld --validate-config" mysqld --validate-config'
+assert_contains "$mysql_module" 'MySQL configuration is invalid, the previous configuration was kept'
+assert_contains "$mysql_module" '_mysql_restore_config "$snapdir"'
+assert_contains "$mysql_module" 'write_mysql_cnf "$MYSQL_CNF" "$mysqlrootpsw"'
+assert_contains "$mysql_module" 'INNODB_REDO_LOG_CAPACITY_BYTES="$INNODB_REDO_LOG_CAPACITY_BYTES"'
+assert_not_contains "$script$mysql_module" 'INNODB_LOG_FILE_SIZE_MB'
+assert_not_contains "$script$mysql_module" 'innodb_log_file_size'
 # MySQL 8.4 disables mysql_native_password by default, and Ubuntu leaves root on auth_socket. Name
 # caching_sha2_password explicitly so root switches to a password on both releases.
-assert_contains "$script" "ALTER USER 'root'@'localhost' IDENTIFIED WITH caching_sha2_password BY"
-assert_not_contains "$script" 'IDENTIFIED WITH mysql_native_password'
-assert_contains "$script" 'LimitNOFILE=65535'
+assert_contains "$mysql_module" "ALTER USER 'root'@'localhost' IDENTIFIED WITH caching_sha2_password BY"
+assert_not_contains "$script$mysql_module" 'IDENTIFIED WITH mysql_native_password'
+assert_contains "$mysql_module" 'LimitNOFILE=65535'
 # The prompt and validator accept 32-character names; a stale "max 16" would reject valid input.
 if grep -nE 'max 16' scripts/lib/24.04/installer.sh scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh; then fail "username prompt must say max 32"; fi
 # The installer must not download a my.cnf; the config is generated and validated locally.
@@ -99,27 +105,27 @@ for f in scripts/lib/24.04/installer.sh scripts/sbin/24.04/site-setup.sh scripts
   if grep -nE 'mysqlrootpsw' "$f" | grep -vE 'read -rsp|ask_password|validate_password_chars|sql_str|write_mysql_cnf|unset mysqlrootpsw'; then fail "root password reused in $f"; fi
 done
 assert_contains "$(<scripts/sbin/24.04/site-setup.sh)" 'mysql --defaults-extra-file="$MYSQL_CNF"'
-assert_contains "$(<scripts/sbin/24.04/secrets-update.sh)" 'mysql --defaults-extra-file="$MYSQL_CNF"'
+assert_contains "$mysql_module" 'mysql --defaults-extra-file="${MYSQL_CNF:-/root/.my.cnf}"'
 assert_contains "$script" 'MYSQL_CNF=/root/.my.cnf'
 
 # GRANT is unchanged: ALL PRIVILEGES on the one database, identifiers backtick-quoted
-assert_contains "$script" 'GRANT ALL PRIVILEGES ON \`$dbname_value\`.* TO '"'\$dbuser_value'@'\$MYSQL_ACCOUNT_HOST';"
-assert_contains "$(<scripts/sbin/24.04/site-setup.sh)" 'GRANT ALL PRIVILEGES ON \`${dbnames[$env]}\`.* TO '"'\${dbusers[\$env]}'@'\$MYSQL_ACCOUNT_HOST';"
+provision_sql=$(sed -n '/^mysql_site_provision_sql() {/,/^}/p' scripts/lib/24.04/setup/mysql.sh)
+assert_contains "$provision_sql" 'GRANT ALL PRIVILEGES ON \`${dbnames[$env]}\`.* TO '\''${dbusers[$env]}'\''@'\''${account_host}'\'';' 
 # Reruns: the database and user may already exist; the user's password is reset to the entered one. CREATE without
 # IF NOT EXISTS would abort the whole install on the second run; the ALTER is what handles an existing user.
-assert_contains "$script" 'CREATE DATABASE IF NOT EXISTS \`$dbname_value\`;'
-assert_contains "$script" "CREATE USER IF NOT EXISTS '\$dbuser_value'@'\$MYSQL_ACCOUNT_HOST' IDENTIFIED BY"
-assert_contains "$script" "ALTER USER '\$dbuser_value'@'\$MYSQL_ACCOUNT_HOST' IDENTIFIED BY"
-if grep -nE 'CREATE (DATABASE|USER) [^I]' scripts/lib/24.04/installer.sh scripts/sbin/24.04/site-setup.sh; then fail "CREATE without IF NOT EXISTS aborts a rerun"; fi
+assert_contains "$provision_sql" 'CREATE DATABASE IF NOT EXISTS \`${dbnames[$env]}\`;' 
+assert_contains "$provision_sql" "CREATE USER IF NOT EXISTS '\${dbusers[\$env]}'@'\${account_host}' IDENTIFIED BY"
+assert_contains "$provision_sql" "ALTER USER '\${dbusers[\$env]}'@'\${account_host}' IDENTIFIED BY"
+if grep -nE 'CREATE (DATABASE|USER) [^I]' scripts/lib/24.04/setup/mysql.sh scripts/sbin/24.04/site-setup.sh; then fail "CREATE without IF NOT EXISTS aborts a rerun"; fi
 # A rerun authenticates root with /root/.my.cnf (root has a password after the first run), a fresh server through the socket
 assert_not_contains "$script" 'MYSQL_ROOT_ARGS'
-assert_contains "$script" 'mysql -u root <<SQL'
+assert_contains "$mysql_module" 'mysql -u root <<SQL'
 
 # mysql_secure_installation is replaced by the same statements, run without prompts through /root/.my.cnf. The
 # package's interactive tool cannot run unattended, and its exact questions change between versions; the SQL is
 # stable and testable.
-if grep -nE '^[^#]*mysql_secure_installation' scripts/lib/24.04/installer.sh; then fail "interactive mysql_secure_installation still called"; fi
-assert_contains "$script" 'mysql_secure_sql | mysql --defaults-extra-file="$MYSQL_CNF"'
+if grep -nE '^[^#]*mysql_secure_installation' scripts/lib/24.04/installer.sh scripts/lib/24.04/setup/mysql.sh; then fail "interactive mysql_secure_installation still called"; fi
+assert_contains "$mysql_module" 'mysql_secure_sql | mysql --defaults-extra-file="$MYSQL_CNF"'
 secure_sql=$(mysql_secure_sql)
 assert_contains "$secure_sql" "DELETE FROM mysql.user WHERE User='';"
 assert_contains "$secure_sql" "DELETE FROM mysql.user WHERE User='root' AND Host NOT IN ('localhost', '127.0.0.1', '::1');"
@@ -128,8 +134,8 @@ assert_contains "$secure_sql" "DELETE FROM mysql.db WHERE Db='test' OR Db='test\
 assert_eq 'FLUSH PRIVILEGES;' "$(tail -n 1 <<<"$secure_sql")" "privileges reloaded last"
 # Ordering: the secure SQL authenticates through /root/.my.cnf, so the file must be written first. Comparing the
 # line numbers is enough because both calls are in the same top-level section.
-secure_line=$(grep -n 'mysql_secure_sql | mysql' scripts/lib/24.04/installer.sh | cut -d: -f1)
-cnf_line=$(grep -n 'write_mysql_cnf "$MYSQL_CNF" "$mysqlrootpsw"' scripts/lib/24.04/installer.sh | cut -d: -f1)
+secure_line=$(grep -n 'mysql_secure_sql | mysql' scripts/lib/24.04/setup/mysql.sh | cut -d: -f1)
+cnf_line=$(grep -n 'write_mysql_cnf "$MYSQL_CNF" "$mysqlrootpsw"' scripts/lib/24.04/setup/mysql.sh | cut -d: -f1)
 (( cnf_line < secure_line )) || fail "secure SQL must run after /root/.my.cnf is written"
 if grep -nE 'GRANT (ALL |.*\*\.\*|.*WITH GRANT)' scripts/lib/24.04/installer.sh scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh | grep -v 'GRANT ALL PRIVILEGES ON \\`'; then fail "GRANT changed"; fi
 
@@ -216,38 +222,47 @@ for port in 0 65536 99999; do assert_exit_code 1 write_mysql_cnf "$tmp/bad.cnf" 
 for port in 1 3306 65535; do assert_exit_code 0 valid_tcp_port "$port"; done
 for port in 0 00000 65536 99999 123456 '' 33x06 -1; do assert_exit_code 1 valid_tcp_port "$port"; done
 # The installer checks the entered port the same way and keeps the default in its canonical form
-assert_contains "$script" 'valid_tcp_port "$MYSQL_PORT" || die'
-assert_contains "$script" 'MYSQL_PORT=$((10#$MYSQL_PORT))'
+assert_contains "$mysql_module" 'valid_tcp_port "$MYSQL_PORT"'
+assert_contains "$mysql_module" 'MYSQL_PORT=$((10#$MYSQL_PORT))'
 [[ ! -e "$tmp/bad.cnf" ]] || fail "invalid connection details still produced a file"
 
 # External mode: only the client is installed, the connection details are prompted, and the server-only steps
-# (server package, sizing, systemd override, secure SQL, restart) sit inside the INSTALL_MYSQL branch.
+# (server package, sizing, systemd override, secure SQL, restart) sit inside the INSTALL_MYSQL branch. The package
+# arrays are defined once in the shared packages module.
+packages_sh=$(<scripts/lib/24.04/setup/packages.sh)
+assert_contains "$packages_sh" 'PACKAGES_MYSQL_CLIENT=("mysql-client")'
+assert_contains "$packages_sh" 'PACKAGES_MYSQL_SERVER=("mysql-server")'
 assert_contains "$script" 'if (( INSTALL_MYSQL )); then'
-assert_contains "$script" 'install mysql-client'
-assert_contains "$script" 'mysql_secure_sql'
-assert_contains "$script" 'ask_nonempty "MySQL host: " MYSQL_HOST'
-assert_contains "$script" '"$MYSQL_HOST" "$MYSQL_PORT" "$MYSQL_ADMIN_USER"'
-for server_only in 'install mysql-server' 'mysql_sizing "$DB_MB"' 'mysql_secure_sql |' 'systemctl restart mysql' 'service mysql restart'; do
+assert_contains "$script" 'packages_install_missing "${PACKAGES_MYSQL_CLIENT[@]}"'
+assert_contains "$mysql_module" 'mysql_secure_sql'
+assert_contains "$mysql_module" 'ask_nonempty "MySQL host: " MYSQL_HOST'
+assert_contains "$mysql_module" '"$MYSQL_HOST" "$MYSQL_PORT" "$MYSQL_ADMIN_USER"'
+for server_only in 'PACKAGES_MYSQL_SERVER[@]' 'mysql_initialize_root_credentials || die' 'mysql_apply_fresh || die "MySQL configuration is invalid' 'service mysql restart'; do
   line=$(grep -nF "$server_only" scripts/lib/24.04/installer.sh | head -1 | cut -d: -f1)
   [[ -n "$line" ]] || fail "missing server step: $server_only"
   branch=$(awk -v n="$line" 'NR<=n && /^(if \(\( INSTALL_MYSQL \)\); then|else|fi)$/ {last=$0} END {print last}' scripts/lib/24.04/installer.sh)
   assert_eq 'if (( INSTALL_MYSQL )); then' "$branch" "[$server_only] only runs for a local server"
 done
+for server_only in 'mysql_sizing "$DB_MB" "$PM_MAX_CHILDREN"' 'mysqld --validate-config' 'systemctl restart "$MYSQL_SERVICE"' 'MYSQL_TMPDIR:=/var/lib/mysql/tmp'; do
+  assert_contains "$mysql_module" "$server_only"
+done
+assert_contains "$mysql_module" 'if [[ "${MYSQL_MODE:-local}" == local ]]; then'
 
 # Application accounts follow MYSQL_ACCOUNT_HOST; wp-secrets.php uses mysql_db_host_value from MYSQL_HOST/MYSQL_PORT.
 # Both default to localhost for the local server, and external mode derives them from the prompts.
 assert_contains "$script" 'MYSQL_ACCOUNT_HOST="localhost"'
-assert_contains "$script" 'MYSQL_ACCOUNT_HOST="%"'
+assert_contains "$mysql_module" 'MYSQL_ACCOUNT_HOST="%"'
 assert_not_contains "$script" 'Host the web server connects from'
+assert_contains "$sites_module" 'SITE_ENV_DBHOST["$group:$env"]=$host'
 for env_name in PRODUCTION STAGING DEVELOPMENT; do
-  assert_contains "$script" "${env_name}_DBHOST=\"\$(mysql_db_host_value \"\$MYSQL_HOST\" \"\$MYSQL_PORT\")\""
+  assert_contains "$sites_module" "${env_name}_DBHOST="
 done
-db_block=$(sed -n '/echo "Create database \$dbname_value/,/^SQL$/p' scripts/lib/24.04/installer.sh)
-assert_contains "$db_block" "'\$dbuser_value'@'\$MYSQL_ACCOUNT_HOST'"
-assert_not_contains "$db_block" "@'localhost'"
+assert_contains "$provision_sql" "'\${dbusers[\$env]}'@'\${account_host}'"
+assert_not_contains "$provision_sql" "@'localhost'"
 ext_block=$(sed -n '/^else$/,/^fi$/p' scripts/lib/24.04/installer.sh | sed -n '/External server/,$p')
 assert_not_contains "$ext_block" 'MYSQL_HOST=localhost'
 assert_not_contains "$ext_block" 'MYSQL_ACCOUNT_HOST=localhost'
+assert_not_contains "$ext_block" 'PACKAGES_MYSQL_SERVER'
 
 # mysql_cnf_host reads the [client] host of an option file without sourcing it; no host line means localhost.
 printf '[mysqldump]\nhost=other\n[client]\nuser=root\nhost = "db.example.com"\n' >"$tmp/host.cnf"
@@ -266,7 +281,7 @@ for h in db.example.com 10.0.0.5 localhost.example.com ''; do assert_exit_code 1
 assert_not_contains "$script" 'MYSQL_CNF_HOST'
 assert_not_contains "$script" 'MYSQL_MODE_SWITCH'
 assert_not_contains "$script" 'backup_mysql_cnf'
-assert_contains "$script" 'mysql -u root <<SQL'
+assert_contains "$mysql_module" 'mysql -u root <<SQL'
 
 # features.env: CONFIGURE_WORDPRESS only, 0600, parsed rather than sourced, WordPress when absent, unsafe or
 # unexpected content is an error that changes nothing.

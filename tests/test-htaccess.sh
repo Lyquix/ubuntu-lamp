@@ -59,9 +59,13 @@ assert_eq "$expected" "$order" "deploy concatenation order"
 # All three entry points (first install, per-site setup, secrets rotation) must render the base fragment into
 # the private setup directory at 0600; the shared installer later moves it into place. Missing it in any one
 # path would leave that path with no deny rules.
-for script in scripts/sbin/24.04/site-setup.sh scripts/lib/24.04/installer.sh scripts/sbin/24.04/secrets-update.sh; do
-  assert_contains "$(<"$script")" '.htaccess'
-  assert_contains "$(<"$script")" 'htaccess.base.tpl" "$SETUP_DIR/.htaccess" 0600'
+sites_module=$(<scripts/lib/24.04/setup/sites.sh)
+assert_contains "$sites_module" 'htaccess.base.tpl'
+assert_contains "$sites_module" 'htaccess.nonwordpress.tpl'
+assert_contains "$sites_module" '"$bundle/.htaccess" 0600'
+assert_contains "$(<scripts/lib/24.04/installer.sh)" 'sites_bundle_render "$SETUP_DIR" --fresh'
+for script in scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh; do
+  assert_contains "$(<"$script")" 'sites_bundle_render_to "$SETUP_DIR" "$domain" fresh'
 done
 # One shared installer (scripts/lib/24.04/common.sh): config files 0440 in public_html, .htpasswd 0640 in the site root
 # 0440 means Apache's group can read the config but neither the site nor a compromised process can rewrite its
@@ -71,8 +75,12 @@ assert_contains "$(<scripts/lib/24.04/common.sh)" 'dests+=("$site_dir/public_htm
 assert_contains "$(<scripts/lib/24.04/common.sh)" 'dests+=("$site_dir/.htpasswd"); modes+=(0640)'
 # The three callers must delegate to that single implementation. Failing when a script grows its own installer
 # function prevents the copies from drifting and installing different modes or file sets.
-for script in scripts/sbin/24.04/site-setup.sh scripts/lib/24.04/installer.sh scripts/sbin/24.04/secrets-update.sh; do
+assert_contains "$(<scripts/lib/24.04/installer.sh)" 'install_site_files "$SETUP_DIR/$domain"'
+assert_contains "$sites_module" 'install_site_files "$bundle" "$site_dir"'
+for script in scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh; do
   assert_contains "$(<"$script")" 'install_site_files "$SETUP_DIR" '
+done
+for script in scripts/sbin/24.04/site-setup.sh scripts/lib/24.04/installer.sh scripts/sbin/24.04/secrets-update.sh scripts/lib/24.04/setup/sites.sh; do
   if grep -nE '^(install_generated_files?|install_site_files)\(\)' "$script"; then fail "$script defines its own site file installer"; fi
 done
 

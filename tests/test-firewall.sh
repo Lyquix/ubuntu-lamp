@@ -22,6 +22,7 @@ cd "$(dirname "$0")/.."
 # Read the modules for static checks, then syntax-check them before sourcing.
 module=$(<scripts/lib/24.04/firewall.sh)
 script=$(<scripts/lib/24.04/installer.sh)
+security_sh=$(<scripts/lib/24.04/setup/security.sh)
 assert_exit_code 0 bash -n scripts/lib/24.04/firewall.sh
 
 work=$(mktemp -d)
@@ -108,7 +109,7 @@ fi
 # SSH interface is fixed to tailscale0 whatever the environment says. The
 # installer runs as root with a possibly polluted environment; letting an
 # override rename the interface would silently move the SSH accept rule.
-FIREWALL_TS_IFACE=eth0 bash -c '. scripts/lib/24.04/common.sh; . scripts/lib/24.04/firewall.sh; firewall_render_rules "$1" 4 192.0.2.0/24' _ "$work/riface"
+FIREWALL_TS_IFACE=eth0 bash -c 'LYQUIX_ENTRYPOINT=1; . scripts/lib/24.04/common.sh; . scripts/lib/24.04/firewall.sh; firewall_render_rules "$1" 4 192.0.2.0/24' _ "$work/riface"
 assert_contains "$(<"$work/riface")" "-i tailscale0"
 assert_not_contains "$(<"$work/riface")" "eth0"
 
@@ -130,9 +131,9 @@ done
 FIREWALL_MODE=tailnet firewall_render_rules "$work/tn4" 4 "$C4"
 assert_contains "$(<"$work/tn4")" "-s $C4 -p tcp --dport 22 -i tailscale0"
 assert_not_contains "$(<"$work/tn4")" "-A INPUT -p tcp --dport 22 -j ACCEPT"
-assert_exit_code 1 env FIREWALL_MODE=open bash -c '. scripts/lib/24.04/common.sh; . scripts/lib/24.04/firewall.sh; firewall_render_rules "$1" 4 ""' _ "$work/badmode"
+assert_exit_code 1 env FIREWALL_MODE=open bash -c 'LYQUIX_ENTRYPOINT=1; . scripts/lib/24.04/common.sh; . scripts/lib/24.04/firewall.sh; firewall_render_rules "$1" 4 ""' _ "$work/badmode"
 [[ ! -e "$work/badmode" ]] || fail "unknown mode wrote a rules file"
-assert_exit_code 1 env FIREWALL_MODE=tailnet bash -c '. scripts/lib/24.04/common.sh; . scripts/lib/24.04/firewall.sh; firewall_render_rules "$1" 4 ""' _ "$work/badmode"
+assert_exit_code 1 env FIREWALL_MODE=tailnet bash -c 'LYQUIX_ENTRYPOINT=1; . scripts/lib/24.04/common.sh; . scripts/lib/24.04/firewall.sh; firewall_render_rules "$1" 4 ""' _ "$work/badmode"
 assert_eq "ignoreip = 127.0.0.1/8 ::1" "$(FIREWALL_MODE=public TAILNET_CIDR4=$C4 TAILNET_CIDR6=$C6 firewall_fail2ban_ignoreip)" "public ignoreip"
 
 # fail2ban ignoreip and env file. The env file is written then read back with
@@ -146,7 +147,7 @@ TAILNET_ENV_FILE="$work/etc/tailnet.env" firewall_ensure_cidrs
 assert_eq "$C4" "$TAILNET_CIDR4" "cidr4 from env"
 assert_eq "$C6" "$TAILNET_CIDR6" "cidr6 from env"
 unset TAILNET_CIDR4 TAILNET_CIDR6
-assert_exit_code 1 env TAILNET_ENV_FILE="$work/missing.env" bash -c '. scripts/lib/24.04/common.sh; . scripts/lib/24.04/firewall.sh; firewall_ensure_cidrs'
+assert_exit_code 1 env TAILNET_ENV_FILE="$work/missing.env" bash -c 'LYQUIX_ENTRYPOINT=1; . scripts/lib/24.04/common.sh; . scripts/lib/24.04/firewall.sh; firewall_ensure_cidrs'
 
 # Static checks on the module and installer: the installer must install and
 # call the module, must not keep a public SSH accept, and must not install
@@ -154,13 +155,16 @@ assert_exit_code 1 env TAILNET_ENV_FILE="$work/missing.env" bash -c '. scripts/l
 assert_contains "$module" 'iptables-restore --test'
 assert_contains "$module" 'ip6tables-restore --test'
 assert_contains "$module" 'DEBIAN_FRONTEND=noninteractive apt-get'
-assert_contains "$script" 'done < <(resolved_assets "$LYQUIX_ASSET_ROOT" "$LYQUIX_UBUNTU_RELEASE")'
-assert_contains "$script" 'install_asset "$src" "$dest" "$mode"'
-assert_contains "$script" '. /usr/local/lib/lyquix/firewall.sh'
-assert_contains "$script" 'firewall_setup'
-assert_contains "$script" 'firewall_fail2ban_ignoreip'
-assert_not_contains "$script" 'iptables -A INPUT -p tcp --dport 22 -j ACCEPT'
-assert_not_contains "$script" '"iptables-persistent"'
+assets_sh=$(<scripts/lib/24.04/setup/assets.sh)
+assert_contains "$assets_sh" 'resolved_assets "$LYQUIX_ASSET_ROOT" "$LYQUIX_UBUNTU_RELEASE"'
+assert_contains "$assets_sh" 'install_asset "$src" "$dest" "$mode"'
+assert_contains "$script" 'assets_apply'
+assert_contains "$security_sh" 'SECURITY_FIREWALL_LIB:=/usr/local/lib/lyquix/firewall.sh'
+assert_contains "$security_sh" '. "$SECURITY_FIREWALL_LIB"'
+assert_contains "$security_sh" 'firewall_setup'
+assert_contains "$security_sh" 'firewall_fail2ban_ignoreip'
+assert_not_contains "$script$security_sh" 'iptables -A INPUT -p tcp --dport 22 -j ACCEPT'
+assert_not_contains "$script$security_sh" '"iptables-persistent"'
 
 # Behaviour with stubbed system commands. STUB_FAIL is a comma list of command:regex;
 # the stub fails when its arguments match. Every invocation is appended to

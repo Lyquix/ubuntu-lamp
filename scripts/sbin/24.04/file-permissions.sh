@@ -43,6 +43,10 @@
 # damaged site must not stop the remaining sites from being fixed. Warnings are printed per site.
 # The library is installed by lamp-ubuntu.sh; LIB_DIR is the test override. It defines the
 # generated-file lists and the helpers that restore their restricted owner/mode.
+
+# Authorized entry point for the library guard.
+LYQUIX_ENTRYPOINT=1
+
 LIB_DIR=/usr/local/lib/lyquix
 [[ -r "$LIB_DIR/common.sh" ]] || { echo "Missing $LIB_DIR/common.sh, run lamp-ubuntu.sh first" >&2; exit 1; }
 . "$LIB_DIR/common.sh"

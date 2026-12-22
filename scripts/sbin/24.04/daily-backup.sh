@@ -93,6 +93,10 @@
 # Only -u: every stage checks exit codes explicitly so an expected failure does
 # not abort the remaining stages. set -e would stop the run at the first broken
 # optional step and defeat the independent-stage design.
+
+# Authorized entry point for the library guard.
+LYQUIX_ENTRYPOINT=1
+
 set -u
 # Create anything this script writes as private from the moment it exists;
 # later chmod calls are defence in depth against pre-existing files.

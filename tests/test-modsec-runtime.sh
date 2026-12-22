@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Version: 6.0.0
-# ModSecurity runtime suite: runs the installer's ModSecurity and per-vhost
-# steps against a real Apache + mod_security2 and proves the rollout policy:
+# ModSecurity runtime suite: runs the shared ModSecurity config function and the
+# installer's per-vhost steps against a real Apache + mod_security2 and proves the rollout policy:
 # during the observation window production blocks while staging/development use
 # DetectionOnly (log-only), and after switching the non-prod engine to On all
 # environments block. It also proves a CRS-style plugin "before" rule loaded
@@ -74,19 +74,31 @@ cat >"$srv/modsecurity/plugins/test-plugin-before.conf" <<'EOF'
 SecRule REQUEST_URI "@beginsWith /wp-admin/" "id:9999001,phase:1,pass,nolog,ctl:ruleRemoveById=1000001"
 EOF
 
-# Apply the installer's own ModSecurity and virtual host steps to the fake root.
-# retarget rewrites every absolute path and the "*:80" listener so the snippets
-# can run unprivileged; the two extracted ranges are the installer's actual
-# code, avoiding a parallel reimplementation that could drift.
+# Apply the shared ModSecurity config function and the installer's virtual host
+# step to the fake root. retarget rewrites every absolute path and the "*:80"
+# listener so the extracted vhost snippet can run unprivileged.
+repo=$PWD
 retarget() {
   sed -e "s#/etc/modsecurity#$srv/modsecurity#g" -e "s#/etc/apache2/mods-available#$srv/apache2/mods-available#g" \
     -e "s#/etc/apache2/sites-available#$srv/sites#g" -e "s#/var/log/apache2#$srv/logs#g" \
     -e "s#/var/cache/modsecurity#$srv/data#g" -e "s#/srv/www#$www#g" -e "s#\*:80#127.0.0.1:$port#g"
 }
-sed -n '/^echo "Configuring ModSecurity..."/,/^# Set up Bad Bots Blocker/p' scripts/lib/24.04/installer.sh | sed '$d' | retarget >"$tmp/modsec.sh"
-sed -n '/^# ModSecurity mode for staging and development only/,/^echo -e "\$VIRTUALHOST" >\/etc\/apache2\/sites-available\/\$dev_domain.conf/p' scripts/lib/24.04/installer.sh \
+cat >"$tmp/modsec-lib.sh" <<EOF
+export MODSEC_CONF_DIR="$srv/modsecurity"
+export MODSEC_APACHE_MODS_DIR="$srv/apache2/mods-available"
+export MODSEC_AUDIT_LOG="$srv/logs/modsec_audit.log"
+export MODSEC_DATA_DIR="$srv/data"
+export MODSEC_OWNER="\$(id -un)" MODSEC_GROUP="\$(id -gn)" ENGINE_DRY_RUN=0
+. "$repo/scripts/lib/24.04/common.sh"
+. "$repo/scripts/lib/24.04/setup/engine.sh"
+. "$repo/scripts/lib/24.04/setup/modsecurity.sh"
+engine_init 0 "$srv/engine-backup" || exit 1
+EOF
+printf '_modsecurity_apply_config fresh\n' >"$tmp/modsec.sh"
+sed -n '/^# Declare associative array of domains\./,/^# Create directories; only the web directories/p' scripts/lib/24.04/installer.sh \
   | retarget >"$tmp/vhosts.sh"
 grep -q 'lyquix-nonprod.conf' "$tmp/vhosts.sh" || fail "could not extract the installer's virtual host steps"
+retarget scripts/lib/24.04/setup/sites.sh >"$tmp/sites.sh"
 
 # build runs the installer snippets for one NONPROD_ENGINE value (DetectionOnly
 # or On) and assembles a matching httpd.conf. die/log/apachectl/systemctl are
@@ -100,8 +112,10 @@ build() { # build NONPROD_ENGINE
     die() { echo "die: $*" >&2; exit 1; }
     log_msg() { :; }; warn_later() { echo "warn: $*" >&2; }
     apachectl() { return 0; }; systemctl() { return 0; }
-    domain=prod.test stg_domain=stg.test dev_domain=dev.test
+    domain=prod.test stg_domain=stg.test dev_domain=dev.test canonical_host=www.prod.test alternate_host=prod.test
     for d in "$domain" "$stg_domain" "$dev_domain"; do mkdir -p "$www/$d/public_html/wp-admin" "$www/$d/logs"; echo "ok $d" >"$www/$d/public_html/index.html"; echo "admin $d" >"$www/$d/public_html/wp-admin/index.html"; done
+    . "$tmp/modsec-lib.sh"
+    . "$tmp/sites.sh"
     . "$tmp/vhosts.run.sh"
     . "$tmp/modsec.sh"
   ) >/dev/null

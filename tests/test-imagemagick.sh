@@ -13,6 +13,7 @@ cd "$(dirname "$0")/.."
 . scripts/lib/24.04/common.sh
 
 script=$(<scripts/lib/24.04/installer.sh)
+security_sh=$(<scripts/lib/24.04/setup/security.sh)
 template6=$(<templates/24.04/imagemagick/policy.xml.tpl)
 template7=$(<templates/26.04/imagemagick/policy.xml.tpl)
 release24=$(<scripts/lib/24.04/release.sh)
@@ -24,19 +25,21 @@ release26=$(<scripts/lib/26.04/release.sh)
 assert_contains "$release24" 'IMAGEMAGICK_POLICY=/etc/ImageMagick-6/policy.xml'
 assert_contains "$release26" 'IMAGEMAGICK_POLICY=/etc/ImageMagick-7/policy.xml'
 assert_contains "$release24" 'IMAGEMAGICK_TEMPLATE=imagemagick/policy.xml.tpl'
-assert_not_contains "$release26" 'IMAGEMAGICK_TEMPLATE='
-assert_contains "$script" 'IMAGEMAGICK_POLICY_TEMPLATE="$TEMPLATE_DIR/$IMAGEMAGICK_TEMPLATE"'
-assert_contains "$script" 'render_template "$IMAGEMAGICK_POLICY_TEMPLATE" "$IM_POLICY" 0644'
-assert_contains "$script" 'cp -a "$IM_POLICY" "$IM_POLICY.orig"'
-assert_contains "$script" 'chown root:root "$IM_POLICY"'
+assert_not_contains "$release26" $'\nIMAGEMAGICK_TEMPLATE='
+assert_contains "$security_sh" 'IMAGEMAGICK_POLICY_TEMPLATE="$TEMPLATE_DIR/$IMAGEMAGICK_TEMPLATE"'
+assert_contains "$security_sh" 'render_template "$IMAGEMAGICK_POLICY_TEMPLATE"'
+assert_contains "$security_sh" 'cp -a "$IM_POLICY" "$IM_POLICY.orig"'
+assert_contains "$security_sh" 'chown root:root "$IM_POLICY"'
 security_start=$(grep -n '#   STAGE 10 - SECURITY' scripts/lib/24.04/installer.sh | cut -d: -f1)
 security_end=$(grep -n '#   STAGE 11 - BACKUPS' scripts/lib/24.04/installer.sh | cut -d: -f1)
-policy_line=$(grep -n 'IM_POLICY=$IMAGEMAGICK_POLICY' scripts/lib/24.04/installer.sh | head -1 | cut -d: -f1)
-fpm_reload=$(grep -n 'service php${PHP_VERSION}-fpm reload' scripts/lib/24.04/installer.sh | head -1 | cut -d: -f1)
-[[ -n "$security_start" && -n "$security_end" && -n "$policy_line" && -n "$fpm_reload" ]] \
+image_call=$(grep -n 'security_apply_image_policy' scripts/lib/24.04/installer.sh | head -1 | cut -d: -f1)
+policy_line=$(grep -n 'IM_POLICY=$IMAGEMAGICK_POLICY' scripts/lib/24.04/setup/security.sh | head -1 | cut -d: -f1)
+fpm_reload=$(grep -n 'service php${PHP_VERSION}-fpm reload' scripts/lib/24.04/setup/security.sh | head -1 | cut -d: -f1)
+[[ -n "$security_start" && -n "$security_end" && -n "$image_call" && -n "$policy_line" && -n "$fpm_reload" ]] \
   || fail "ImageMagick policy or its FPM reload is missing"
-(( security_start < policy_line && policy_line < fpm_reload && fpm_reload < security_end )) \
-  || fail "ImageMagick policy must be in the security stage, followed by an FPM reload"
+(( security_start < image_call && image_call < security_end )) \
+  || fail "ImageMagick policy must be applied in the security stage"
+(( policy_line < fpm_reload )) || fail "ImageMagick policy must be rendered before the FPM reload"
 
 # Deny-all rules must come before the allowlist: ImageMagick applies the last matching policy. The common rules are
 # checked in both templates; the module deny is ImageMagick 7 only.

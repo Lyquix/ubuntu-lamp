@@ -8,8 +8,8 @@
 # restores the old set.
 #
 # The downloader is faked to copy local tarballs laid out like the real
-# releases, and the installer's CRS block is extracted verbatim and retargeted
-# from /etc/modsecurity into a temp tree. No network access is required.
+# releases, and the shared ModSecurity module's CRS/plugin install functions
+# are run against a temp tree. No network access is required.
 # External tools: bash, tar, sed, grep, coreutils.
 
 set -Eeuo pipefail
@@ -19,6 +19,7 @@ cd "$(dirname "$0")/.."
 # Static checks first: these depend only on the installer source and catch a
 # reverted pin even when the behavioural section cannot run.
 script=$(<scripts/lib/24.04/installer.sh)
+modsecurity_sh=$(<scripts/lib/24.04/setup/modsecurity.sh)
 launcher=$(<lamp-ubuntu.sh)
 
 # Assets come from tagged releases, never the mutable master branch archive.
@@ -31,40 +32,38 @@ assert_not_contains "$script" 'SHA256SUMS'
 
 # Version and checksum must be updated together; the exact download_verified
 # call is checked so the hash cannot be pinned for a different artifact.
-assert_contains "$script" 'CRS_VERSION=4.31.0'
-assert_contains "$script" 'CRS_SHA256=70e8c32ea5b57962a9081c74b738a498dcd299b1fc32099de6444b8ca5cdd8f5'
-assert_contains "$script" 'download_verified "https://github.com/coreruleset/coreruleset/releases/download/v${CRS_VERSION}/coreruleset-${CRS_VERSION}-minimal.tar.gz" \
+assert_contains "$modsecurity_sh" 'CRS_VERSION=4.31.0'
+assert_contains "$modsecurity_sh" 'CRS_SHA256=70e8c32ea5b57962a9081c74b738a498dcd299b1fc32099de6444b8ca5cdd8f5'
+assert_contains "$modsecurity_sh" 'download_verified "https://github.com/coreruleset/coreruleset/releases/download/v${CRS_VERSION}/coreruleset-${CRS_VERSION}-minimal.tar.gz" \
 	"$CRS_TMP/coreruleset.tar.gz" "$CRS_SHA256"'
 # CRS WordPress rule exclusions plugin: pinned tag and SHA-256
-assert_contains "$script" 'CRS_WP_VERSION=1.2.0'
-assert_contains "$script" 'CRS_WP_SHA256=8a1fc80dcf6030b13f856dcaa72dcac898b4375fe5a41689ed96d6e895929439'
-assert_contains "$script" 'download_verified "https://github.com/coreruleset/wordpress-rule-exclusions-plugin/archive/refs/tags/v${CRS_WP_VERSION}.tar.gz" \
+assert_contains "$modsecurity_sh" 'CRS_WP_VERSION=1.2.0'
+assert_contains "$modsecurity_sh" 'CRS_WP_SHA256=8a1fc80dcf6030b13f856dcaa72dcac898b4375fe5a41689ed96d6e895929439'
+assert_contains "$modsecurity_sh" 'download_verified "https://github.com/coreruleset/wordpress-rule-exclusions-plugin/archive/refs/tags/v${CRS_WP_VERSION}.tar.gz" \
 	"$CRS_WP_TMP/plugin.tar.gz" "$CRS_WP_SHA256"'
-assert_not_contains "$script" 'owasp-modsecurity-crs/archive'
+assert_not_contains "$modsecurity_sh" 'owasp-modsecurity-crs/archive'
 # Moving-ref downloads and plain /tmp paths are rejected: a mutable source
 # cannot be verified, and a predictable temp dir allows symlink attacks.
-assert_not_contains "$script" 'master.zip'
-assert_not_contains "$script" 'wget '
-assert_not_contains "$script" '/tmp/coreruleset'
-assert_not_contains "$script" 'rm -rf /etc/modsecurity/rules"'
+assert_not_contains "$modsecurity_sh" 'master.zip'
+assert_not_contains "$modsecurity_sh" 'wget '
+assert_not_contains "$modsecurity_sh" '/tmp/coreruleset'
+assert_not_contains "$modsecurity_sh" 'rm -rf /etc/modsecurity/rules"'
 
 # Only the trusted php-git-deploy script may be fetched from master; the
 # launcher's ubuntu-lamp archive comes from a validated vX.Y.Z tag. Every other
 # /master/ URL would be an unpinned moving dependency, so the allowlist is
 # asserted across all network-using scripts.
 unexpected=$(grep -nE 'https?://[^ ]*/master/' lamp-ubuntu.sh scripts/lib/24.04/installer.sh \
+  scripts/lib/24.04/setup/modsecurity.sh scripts/lib/24.04/setup/security.sh \
+  scripts/lib/24.04/setup/sites.sh \
   scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh \
   | grep -vE 'Lyquix/php-git-deploy/master/deploy\.php|Lyquix/ubuntu-lamp/archive/refs/tags/' || true)
 [[ -z "$unexpected" ]] || fail "unpinned master download: $unexpected"
 
-# Behavioural check of the CRS install block against a fake /etc/modsecurity.
-# The block is extracted from the installer between its CRS_VERSION marker and
-# the security2.conf guard, then all /etc/modsecurity references are retargeted;
-# running the real code keeps backup/restore behaviour in sync with the installer.
+# Behavioural check of the CRS/plugin install functions against a fake /etc/modsecurity.
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-sed -n '/^CRS_VERSION=/,/^echo "Configuring ModSecurity\.\.\."/p' scripts/lib/24.04/installer.sh | sed '$d' \
-  | sed "s#/etc/modsecurity#$work/etc#g" >"$work/crs.sh"
+me=$(id -un); grp=$(id -gn)
 
 # Release-shaped fixtures: the CRS tarball must contain the versioned top
 # directory the installer renames into place, and the plugin tarball its own
@@ -77,14 +76,19 @@ mkdir -p "$work/src/wordpress-rule-exclusions-plugin-1.2.0/plugins"
 for part in config before; do echo "wp $part" >"$work/src/wordpress-rule-exclusions-plugin-1.2.0/plugins/wordpress-rule-exclusions-$part.conf"; done
 tar -czf "$work/wp.tar.gz" -C "$work/src" wordpress-rule-exclusions-plugin-1.2.0
 
-# run_crs sources the extracted block in a subshell with die and
+# run_crs invokes the shared module functions in a subshell with
 # download_verified faked. MODE selects a failure: dlfail fails the download;
 # mvfail makes only the final rename into $work/etc/rules fail, after the new
 # rules were staged, which exercises the restore path.
 run_crs() { # run_crs MODE
+  local backup
+  backup=$(mktemp -d "$work/backup.XXXXXX")
   (
-    export MODE=$1
-    die() { echo "die: $*" >&2; exit 1; }
+    export MODE=$1 TMPDIR="$work"
+    . scripts/lib/24.04/common.sh
+    . scripts/lib/24.04/setup/engine.sh
+    export MODSEC_CONF_DIR="$work/etc" MODSEC_OWNER="$me" MODSEC_GROUP="$grp" ENGINE_DRY_RUN=0
+    . scripts/lib/24.04/setup/modsecurity.sh
     download_verified() {
       echo "$1 $3" >>"$work/dl.log"; [[ $MODE != dlfail ]] || return 1
       case "$1" in *wordpress-rule-exclusions*) cp "$work/wp.tar.gz" "$2" ;; *) cp "$work/crs.tar.gz" "$2" ;; esac
@@ -92,8 +96,9 @@ run_crs() { # run_crs MODE
     if [[ $MODE == mvfail ]]; then
       mv() { if [[ ${*: -1} == "$work/etc/rules" && $1 == "$work"/etc/.rules-new.* ]]; then return 1; fi; command mv "$@"; }
     fi
-    set -E; trap 'exit 1' ERR
-    . "$work/crs.sh"
+    engine_init 0 "$backup" || exit 1
+    _modsecurity_install_crs || exit 1
+    _modsecurity_install_plugin || exit 1
   ) >/dev/null 2>&1
 }
 # seed installs a recognizable old state: a LOCAL.conf rule that must be backed

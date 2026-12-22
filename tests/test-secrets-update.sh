@@ -13,6 +13,8 @@ cd "$(dirname "$0")/.."
 . tests/lib.sh
 
 script=$(<scripts/sbin/24.04/secrets-update.sh)
+sites_module=$(<scripts/lib/24.04/setup/sites.sh)
+mysql_module=$(<scripts/lib/24.04/setup/mysql.sh)
 
 assert_exit_code 0 bash -n scripts/sbin/24.04/secrets-update.sh
 
@@ -41,7 +43,8 @@ assert_contains "$script" 'dbusers_plain[$env]="${dbusers[$env]}"'
 assert_contains "$script" 'dbpasss_plain[$env]="${dbpasss[$env]}"'
 assert_contains "$script" 'dbusers[$env]=$(encrypt_value "${dbusers_plain[$env]}" "$ENC_KEY")'
 assert_contains "$script" 'dbpasss[$env]=$(encrypt_value "${dbpasss_plain[$env]}" "$ENC_KEY")'
-assert_contains "$script" 'ALTER USER '"'"'$(sql_str "$user")'"'"'@'"'"'$(sql_str "$MYSQL_ACCOUNT_HOST")'"'"' IDENTIFIED BY '"'"'$(sql_str "$pass")'"'"';'
+assert_contains "$mysql_module" "ALTER USER '\$(sql_str \"\$user\")'@'\$(sql_str \"\$account_host\")' IDENTIFIED BY '\$(sql_str \"\$pass\")';"
+assert_contains "$mysql_module" 'mysql_site_alter_user'
 # The account host and DB_HOST are derived from /root/.my.cnf, and nothing here restarts or manages a local server.
 assert_not_contains "$script" "@'localhost'"
 assert_not_contains "$script" 'service mysql'
@@ -50,9 +53,9 @@ assert_contains "$script" 'alter_user "${dbusers_plain[$env]}" "${dbpasss_plain[
 assert_contains "$script" 'alter_user "${dbusers_plain[$env]}" "${old_dbpasss[$env]}"'
 # Exactly two call sites: the forward rotation and the rollback. A third call would mean a path that changes a
 # password without the matching file install (or vice versa).
-assert_eq 2 "$(grep -c 'alter_user "' scripts/sbin/24.04/secrets-update.sh)" "alter_user is only called to rotate and to roll back"
+assert_eq 2 "$(grep -cE '(^|[[:space:]])alter_user "' scripts/sbin/24.04/secrets-update.sh)" "alter_user is only called to rotate and to roll back"
 assert_contains "$script" 'MYSQL_CNF=/root/.my.cnf'
-assert_contains "$script" '--defaults-extra-file="$MYSQL_CNF"'
+assert_contains "$mysql_module" 'mysql --defaults-extra-file="${MYSQL_CNF:-/root/.my.cnf}"'
 if grep -nE 'mysql.* -p|mysqlrootpsw|MYSQL_PWD|ALTER USER.*(dbusers|dbpasss)\[' scripts/sbin/24.04/secrets-update.sh; then fail "root password or encrypted ALTER USER"; fi
 if grep -nE "openssl enc -aes-256-cbc|openssl rand -base64" scripts/sbin/24.04/secrets-update.sh; then fail "legacy encryption present"; fi
 
@@ -67,18 +70,18 @@ for step in read_old_credentials generate_secret_files validate_bundle rotate_an
 (( $(pos generate_secret_files) < $(pos validate_bundle) )) || fail "bundle must be validated after generation"
 (( $(pos validate_bundle) < $(pos rotate_and_install) )) || fail "MySQL must be touched only after validation"
 
-# Generated files come from the templates, so the installer and this rerun script cannot drift apart.
+# Generated files come from the shared sites templates/renderer, so the installer and this rerun script cannot drift apart.
 for name in wp-secrets.php wp-config.php deploy-config.php htaccess.base htaccess.404 htaccess.redirects htaccess.development htaccess.staging htaccess.production; do
-  assert_contains "$script" "$name.tpl"
+  assert_contains "$sites_module" "$name.tpl"
 done
 if grep -nE "WP_SECRETS=|WP_CONFIG=|HTACCESS=|DEPLOYCONFIG=|<<'EOF'" scripts/sbin/24.04/secrets-update.sh; then fail "inline generated file present"; fi
-assert_contains "$script" 'rand_hex 32'
-assert_contains "$script" 'HTPASS=review'
+assert_contains "$script" 'sites_bundle_render_to "$SETUP_DIR" "$domain" fresh'
+assert_contains "$sites_module" 'token=$(rand_hex 32)'
+assert_contains "$sites_module" 'SITE_GROUP_HTPASS["$group"]=review'
 assert_contains "$script" 'dev_domain="dev.$domain"'
-# deploy.php is downloaded, so it is written to a temp file first: curl can fail after creating a partial file,
-# and install -o would truncate the target before the download completes.
-assert_contains "$script" 'mktemp "$SETUP_DIR/deploy.php.XXXXXX"'
-assert_not_contains "$script" '-o "$SETUP_DIR/deploy.php"'
+# deploy.php is downloaded to a temp file first in the shared renderer: a failed curl cannot leave partial deploy.php.
+assert_contains "$sites_module" 'mktemp "$bundle/deploy.php.XXXXXX"'
+assert_contains "$sites_module" 'mv -f "$deploy_tmp" "$bundle/deploy.php"'
 
 # Nothing in the setup tree is chowned and no secrets are logged
 if grep -nE 'chown' scripts/sbin/24.04/secrets-update.sh; then fail "chown present"; fi
@@ -148,6 +151,9 @@ chmod +x "$tmp/bin"/*
 # Source the shared helpers, then define each function from the script without running its top-level code. This
 # keeps the real prompt/validation/rollback logic while every external tool comes from $tmp/bin.
 . scripts/lib/24.04/common.sh
+. scripts/lib/24.04/setup/engine.sh
+. scripts/lib/24.04/setup/sites.sh
+. scripts/lib/24.04/setup/mysql.sh
 for fn in load_encryption_key ask_domains ask_credentials read_live_secret decrypt_value read_old_credentials alter_user site_dest preflight_site_files \
   install_site_env restore_site_env report_rotation rotate_and_install generate_secret_files validate_bundle main; do
   eval "$(sed -n "/^$fn() {\$/,/^}\$/p" scripts/sbin/24.04/secrets-update.sh)"

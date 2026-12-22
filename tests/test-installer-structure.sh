@@ -43,15 +43,17 @@ for n in $(seq 1 13); do
   grep -qE "^# +$n\\. " <<<"$script" || fail "top stage list is missing stage $n"
 done
 
-# Apache packages belong to the web-tier stage, not Utilities.
-apache=$(line_of 'PCKGS=("apache2" "apachetop" "libapache2-mod-security2")')
+# Apache packages belong to the web-tier stage, not Utilities; the package arrays live in the shared module.
+packages_sh=$(<scripts/lib/24.04/setup/packages.sh)
+assert_contains "$packages_sh" 'PACKAGES_APACHE=("apache2" "apachetop" "libapache2-mod-security2")'
+apache=$(grep -nF -- 'PACKAGES_APACHE[@]' scripts/lib/24.04/installer.sh | head -1 | cut -d: -f1 || true)
 web_start=$(line_of '#   STAGE 5 - WEB TIER - APACHE AND PHP')
 web_next=$(line_of '#   STAGE 6 - CERTBOT')
 util_start=$(line_of '#   STAGE 4 - UTILITIES AND UNATTENDED UPGRADES')
 util_next=$(line_of '#   STAGE 5 - WEB TIER - APACHE AND PHP')
-[[ -n "$apache" ]] || fail "Apache package list is missing"
-(( apache > web_start && apache < web_next )) || fail "Apache packages are not inside the web-tier stage"
-(( apache < util_start || apache > util_next )) || fail "Apache packages are still inside the utilities stage"
+[[ -n "$apache" ]] || fail "Apache package install call is missing"
+(( apache > web_start && apache < web_next )) || fail "Apache packages are not installed in the web-tier stage"
+[[ $(grep -cF -- 'PACKAGES_APACHE[@]' scripts/lib/24.04/installer.sh) -eq 1 ]] || fail "Apache packages installed outside the web-tier stage"
 
 # Each feature prompt sits in its own stage.
 mysql_prompt=$(line_of 'ask_yes_no "Install MySQL server on this host?"')

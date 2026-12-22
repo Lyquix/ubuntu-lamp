@@ -471,14 +471,13 @@ cat >"$work/bin/crontab" <<'FAKE'
 if [[ "$1" == -l ]]; then cat "$FAKE_CRONTAB"; else cp "$1" "$FAKE_CRONTAB"; fi
 FAKE
 chmod +x "$work/bin/crontab"
-sed -n '/^CRON_BLOCK=/,/^rm -f "\$CRON_BLOCK"/p' scripts/lib/24.04/installer.sh >"$work/cron.sh"
-grep -q 'crontab_install_block "$CRON_BLOCK"' "$work/cron.sh" || fail "could not extract the installer's cron step"
 export FAKE_CRONTAB=$work/crontab.txt
 printf '%s\n' '0 1 * * * /usr/bin/other-job' >"$FAKE_CRONTAB"
 repo_dir=$PWD
 for _ in 1 2; do
-  (cd "$work/cron" && PATH="$work/bin:$PATH" SETUP_DIR="$work/cron" TEMPLATE_DIR="$repo_dir/templates/24.04" bash -c '. "$1/scripts/lib/24.04/common.sh"; . "$2"' _ "$repo_dir" "$work/cron.sh" >/dev/null) \
-    || fail "installer cron step failed"
+  (cd "$work/cron" && PATH="$work/bin:$PATH" TEMPLATE_DIR="$repo_dir/templates/24.04" \
+    CONFIGURE_WORDPRESS=0 MYSQL_MODE=external ENGINE_DRY_RUN=0 bash -c 'LYQUIX_ENTRYPOINT=1; . "$1/scripts/lib/24.04/setup/cron.sh"; cron_apply_crontab' _ "$repo_dir" >/dev/null) \
+    || fail "cron module crontab step failed"
 done
 assert_eq 1 "$(grep -c 'apache-bad-bot-blocker.sh' "$FAKE_CRONTAB")" "bad-bot cron entries"
 assert_eq 1 "$(grep -c '^0 5 \* \* \* /usr/local/sbin/apache-bad-bot-blocker.sh$' "$FAKE_CRONTAB")" "bad-bot cron entry"
@@ -488,23 +487,29 @@ assert_eq 1 "$(grep -c 'other-job' "$FAKE_CRONTAB")" "unrelated cron entry kept"
 # Static checks on the final installer: the generator is installed and included,
 # a failed run produces an end-of-run warning, the cron entry is present, and the log has a rotation rule.
 installer=$(<scripts/lib/24.04/installer.sh)
+apache_module=$(<scripts/lib/24.04/setup/apache.sh)
+modsecurity_module=$(<scripts/lib/24.04/setup/modsecurity.sh)
+cron_module=$(<scripts/lib/24.04/setup/cron.sh)
 srv_www=$(<templates/24.04/apache2/directory.conf.tpl)
 cron_template=$(<templates/24.04/cron/root-crontab.tpl)
-assert_contains "$installer" 'apache-bad-bot-blocker.sh'
+assert_contains "$cron_module" 'apache-bad-bot-blocker.sh'
+assert_contains "$modsecurity_module" 'apache-bad-bot-blocker.sh'
 assert_contains "$srv_www" 'IncludeOptional {{BAD_BOT_INCLUDE}}'
 # Until the generator writes the file, the stock "Require all denied" would 403 every site, so the template grants
 # access only while the include is absent.
 assert_contains "$srv_www" '<IfFile !{{BAD_BOT_INCLUDE}}>'
-assert_contains "$installer" 'BAD_BOT_INCLUDE=/etc/apache2/custom.d/apache-bad-bot-blocker.conf'
+assert_contains "$apache_module" 'BAD_BOT_INCLUDE:=/etc/apache2/custom.d/apache-bad-bot-blocker.conf'
 # Bad-bot must not block Apache startup: no placeholder file is created and nothing depends on one.
-assert_not_contains "$installer" 'BAD_BOT_PLACEHOLDER'
-assert_not_contains "$installer" 'bad-bot blocker left the allow-all placeholder'
+assert_not_contains "$installer$apache_module$modsecurity_module" 'BAD_BOT_PLACEHOLDER'
+assert_not_contains "$installer$apache_module$modsecurity_module" 'bad-bot blocker left the allow-all placeholder'
 # A failed generator is repeated as a warning at the end of the run
-assert_contains "$installer" 'warn_later "bad-bot blocker failed'
-assert_not_contains "$installer" 'bad-bot blocker failed, see /var/log/lyquix/apache-bad-bot-blocker.log; Apache continues without it"'
+assert_contains "$modsecurity_module" 'warn_later "bad-bot blocker failed'
+assert_not_contains "$installer$modsecurity_module" 'bad-bot blocker failed, see /var/log/lyquix/apache-bad-bot-blocker.log; Apache continues without it"'
 assert_contains "$cron_template" '{{BAD_BOT_JOB}}'
-assert_contains "$installer" '0 5 * * * /usr/local/sbin/apache-bad-bot-blocker.sh'
-assert_contains "$installer" '/etc/logrotate.d/apache-bad-bot-blocker'
-assert_contains "$installer" '/var/log/lyquix/apache-bad-bot-blocker.log'
+assert_contains "$cron_module" '0 5 * * * /usr/local/sbin/apache-bad-bot-blocker.sh'
+assert_contains "$modsecurity_module" 'MODSEC_LOGROTATE_DIR:=/etc/logrotate.d'
+assert_contains "$modsecurity_module" 'apache-bad-bot-blocker'
+assert_contains "$modsecurity_module" 'MODSEC_LOG_DIR:=/var/log/lyquix'
+assert_contains "$modsecurity_module" 'apache-bad-bot-blocker.log'
 
 echo "PASS: bad-bot generator"

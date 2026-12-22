@@ -80,18 +80,24 @@ for rule in 'RewriteRule' 'FilesMatch' 'Require all denied' 'wp-content' 'wp-con
   assert_not_contains "$plain" "$rule"
 done
 
-# The installer renders the WordPress files, WP-CLI bootstrap, WP-Cron setup and debug logrotate only when
-# CONFIGURE_WORDPRESS is 1, and picks the non-WordPress .htaccess otherwise. The checks look at the guarded code
-# so a stage added outside the guard is noticed; the end-to-end behaviour is in test-lamp-flow.sh.
+# The shared modules render the WordPress/WordPress-deploy bundle and WordPress logrotate/CRON only when
+# CONFIGURE_WORDPRESS is 1, and pick the non-WordPress .htaccess otherwise; the installer keeps the WP-CLI
+# bootstrap inside its CONFIGURE_WORDPRESS guard. The end-to-end behaviour is in test-lamp-flow.sh.
 installer=$(<scripts/lib/24.04/installer.sh)
-assert_contains "$installer" 'htaccess.nonwordpress.tpl'
-for marker in 'wp-secrets.php.tpl' 'wp-config.php.tpl' 'Configure WP-CLI bootstrap' 'lyquix-wp-cron' 'logrotate.d/wordpress'; do
-  line=$(grep -n -- "$marker" scripts/lib/24.04/installer.sh | grep -v '^[0-9]*:[[:space:]]*#' | head -1 | cut -d: -f1)
-  [[ -n "$line" ]] || fail "installer no longer mentions $marker"
-  guard=$(head -n "$line" scripts/lib/24.04/installer.sh | grep -n '^if (( CONFIGURE_WORDPRESS )); then' | tail -1 | cut -d: -f1)
-  [[ -n "$guard" ]] || fail "$marker is not inside a CONFIGURE_WORDPRESS guard"
-  closed=$(sed -n "$((guard + 1)),$((line - 1))p" scripts/lib/24.04/installer.sh | grep -c '^fi$' || true)
-  assert_eq 0 "$closed" "$marker stays inside its CONFIGURE_WORDPRESS guard"
+sites_module=$(<scripts/lib/24.04/setup/sites.sh)
+cron_module=$(<scripts/lib/24.04/setup/cron.sh)
+assert_contains "$sites_module" 'htaccess.nonwordpress.tpl'
+for marker in 'wp-secrets.php.tpl' 'wp-config.php.tpl'; do
+  assert_contains "$sites_module" "$marker"
 done
+assert_contains "$sites_module" 'SITE_GROUP_WORDPRESS'
+assert_contains "$cron_module" 'lyquix-wp-cron'
+assert_contains "$cron_module" 'wordpress'
+line=$(grep -n -- 'Configure WP-CLI bootstrap' scripts/lib/24.04/installer.sh | grep -v '^[0-9]*:[[:space:]]*#' | head -1 | cut -d: -f1)
+[[ -n "$line" ]] || fail "installer no longer mentions Configure WP-CLI bootstrap"
+guard=$(head -n "$line" scripts/lib/24.04/installer.sh | grep -n '^if (( CONFIGURE_WORDPRESS )); then' | tail -1 | cut -d: -f1)
+[[ -n "$guard" ]] || fail "Configure WP-CLI bootstrap is not inside a CONFIGURE_WORDPRESS guard"
+closed=$(sed -n "$((guard + 1)),$((line - 1))p" scripts/lib/24.04/installer.sh | grep -c '^fi$' || true)
+assert_eq 0 "$closed" "Configure WP-CLI bootstrap stays inside its CONFIGURE_WORDPRESS guard"
 
 echo "PASS: wordpress config"

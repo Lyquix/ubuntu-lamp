@@ -59,12 +59,13 @@ rm -f "$logfile"
 trapscript=$(mktemp)
 cat > "$trapscript" <<'EOF'
 set -Eeuo pipefail
+LYQUIX_ENTRYPOINT=1
 . scripts/lib/24.04/common.sh
 trap trap_err ERR
 false
 EOF
 trap_out=$(bash "$trapscript" 2>&1 || true)
-assert_contains "$trap_out" "failed at $trapscript:4"
+assert_contains "$trap_out" "failed at $trapscript:5"
 rm -f "$trapscript"
 
 # Empty stdin (EOF) must fall back to the default: default y means yes, default n means no. The calls are in

@@ -61,15 +61,24 @@
 
 # Fail fast: -e stops on an unchecked command, -u rejects unset variables, -o pipefail keeps the
 # status of a failing pipeline stage, and -E makes trap_err run inside functions and subshells too.
+
+# Authorized entry point for the library guard.
+LYQUIX_ENTRYPOINT=1
+
 set -Eeuo pipefail
 
 # --- Bootstrap: shared library, error trap and required privileges --------------------------
 # The library and templates are installed by lamp-ubuntu.sh in a fixed root-owned location.
 # Sourcing common.sh provides logging, prompts, validation, encryption, template rendering and
-# install_site_files(), so this script never redefines those helpers itself.
+# install_site_files(); setup/sites.sh and setup/mysql.sh provide the shared vhost, bundle and
+# database/provisioning helpers, so this script never redefines them itself.
 LIB_DIR=/usr/local/lib/lyquix
 [[ -r "$LIB_DIR/common.sh" ]] || { echo "Missing $LIB_DIR/common.sh, run lamp-ubuntu.sh first" >&2; exit 1; }
 . "$LIB_DIR/common.sh"
+[[ -r "$LIB_DIR/setup/sites.sh" ]] || { echo "Missing $LIB_DIR/setup/sites.sh, run lamp-ubuntu.sh first" >&2; exit 1; }
+. "$LIB_DIR/setup/sites.sh"
+[[ -r "$LIB_DIR/setup/mysql.sh" ]] || { echo "Missing $LIB_DIR/setup/mysql.sh, run lamp-ubuntu.sh first" >&2; exit 1; }
+. "$LIB_DIR/setup/mysql.sh"
 trap trap_err ERR
 
 # Every action below changes Apache, MySQL or /srv/www; refuse to run without root.
@@ -159,6 +168,9 @@ check_unique_domains
 # generated wp-secrets.php, and (in secrets-update.sh) the rotation order production -> staging ->
 # development, so production is rotated first and a failure leaves the later environments alone.
 environments=(production staging development)
+# Populate the shared site-group arrays used by vhost and bundle rendering.
+sites_set_fresh_group "$domain" "$domain" "$stg_domain" "$dev_domain" "$canonical_host" \
+	|| die "cannot initialize the site group"
 
 # refuse_live_wordpress
 #   Without WordPress, die when any target site still has public_html/wp-config.php: the generic
@@ -187,47 +199,13 @@ for env in "${environments[@]}"; do
 	fi
 done
 
-# Production: the canonical hostname is ServerName and the other name is a ServerAlias, so both
-# names resolve to WordPress; the production .htaccess redirects the alias to the canonical host.
-# WPCONFIG_CANONICAL_HOST is exported for the generated files and wp-cron.sh.
-cat >"/etc/apache2/sites-available/$domain.conf" <<EOF
-<VirtualHost *:80>
-	ServerName $canonical_host
-	ServerAlias $alternate_host
-	DocumentRoot /srv/www/$domain/public_html/
-	ErrorLog /srv/www/$domain/logs/error.log
-	CustomLog /srv/www/$domain/logs/access.log combined
-	SetEnv WPCONFIG_ENVNAME production
-	IncludeOptional /etc/apache2/conf-available/maintenance.conf
-	SetEnv WPCONFIG_CANONICAL_HOST $canonical_host
-</VirtualHost>
-EOF
-
-# Staging and development are HTTP vhosts like production (certbot adds TLS later) but include
-# the non-production ModSecurity policy, which can be relaxed for plugin debugging without
-# weakening production. They have no ServerAlias and their own document root and logs.
-cat >"/etc/apache2/sites-available/$stg_domain.conf" <<EOF
-<VirtualHost *:80>
-	ServerName $stg_domain
-	DocumentRoot /srv/www/$stg_domain/public_html/
-	ErrorLog /srv/www/$stg_domain/logs/error.log
-	CustomLog /srv/www/$stg_domain/logs/access.log combined
-	SetEnv WPCONFIG_ENVNAME staging
-	IncludeOptional /etc/modsecurity/lyquix-nonprod.conf
-</VirtualHost>
-EOF
-
-# Development vhost; comments above the staging block apply here too.
-cat >"/etc/apache2/sites-available/$dev_domain.conf" <<EOF
-<VirtualHost *:80>
-	ServerName $dev_domain
-	DocumentRoot /srv/www/$dev_domain/public_html/
-	ErrorLog /srv/www/$dev_domain/logs/error.log
-	CustomLog /srv/www/$dev_domain/logs/access.log combined
-	SetEnv WPCONFIG_ENVNAME development
-	IncludeOptional /etc/modsecurity/lyquix-nonprod.conf
-</VirtualHost>
-EOF
+# Render the production/staging/development base vhosts through the shared sites module. Production uses the
+# canonical hostname as ServerName and the other name as ServerAlias; staging and development include the
+# non-production ModSecurity policy. The shared renderer keeps fresh site-setup and update convergence identical.
+for env in "${environments[@]}"; do
+	sites_render_vhost "/etc/apache2/sites-available/${domains[$env]}.conf" "$domain" "$env" 0 \
+		|| die "cannot render the $env virtual host"
+done
 
 # Create directories; public_html is owned by the web user, installed config files are never
 # touched. This chown is deliberate and limited to public_html: WordPress needs to write uploads
@@ -259,31 +237,14 @@ echo "Setup databases and users"
 secure_mysql_cnf "$MYSQL_CNF" || die "$MYSQL_CNF is missing or cannot be secured (0600 root:root), it is created by lamp-ubuntu.sh"
 
 declare -A dbnames dbusers dbpasss
-for env in "${environments[@]}"; do
-	case "$env" in staging) suffix="_stg" ;; development) suffix="_dev" ;; *) suffix="" ;; esac
-	printf '\nPlease set name for the %s database, user and password\n' "$env"
-	ask_db_identifier "${env^} database name (recommended: use domain without TLD${suffix:+ followed by $suffix}): " dbnames[$env]
-	ask_db_username "${env^} database user (recommended: use same as database name): " dbusers[$env]
-	ask_password "${env^} database password: " dbpasss[$env]
-done
+mysql_ask_site_credentials
 
 # provision_database ENV
-#   Create (or keep) the database and the MYSQL_ACCOUNT_HOST user of ENV and set the user's password to the
-#   value just entered. CREATE IF NOT EXISTS and ALTER make this idempotent across reruns; ALTER is
-#   what guarantees that an existing user matches the newly generated wp-secrets.php. Privileges
-#   are limited to that one database, and identifiers are validated before reaching here.
-#   Globals read: dbnames, dbusers, dbpasss, MYSQL_CNF. Globals set: none.
-#   The SQL goes through a heredoc on stdin (mysql_root), with passwords escaped by sql_str(), so
-#   no credential appears in the process list. Returns mysql's status; a failure aborts the run.
+#   Wrapper around the shared mysql_site_provision_database helper: idempotently
+#   creates the database/user, sets the entered password and grants only that
+#   database. Kept as a local function name for the surrounding orchestration.
 provision_database() {
-	local env=$1
-	log_msg "Create database ${dbnames[$env]}, user ${dbusers[$env]} and grant privileges..."
-	mysql_root <<EOF
-CREATE DATABASE IF NOT EXISTS \`${dbnames[$env]}\`;
-CREATE USER IF NOT EXISTS '${dbusers[$env]}'@'$MYSQL_ACCOUNT_HOST' IDENTIFIED BY '$(sql_str "${dbpasss[$env]}")';
-ALTER USER '${dbusers[$env]}'@'$MYSQL_ACCOUNT_HOST' IDENTIFIED BY '$(sql_str "${dbpasss[$env]}")';
-GRANT ALL PRIVILEGES ON \`${dbnames[$env]}\`.* TO '${dbusers[$env]}'@'$MYSQL_ACCOUNT_HOST';
-EOF
+	mysql_site_provision_database "${1:-}"
 }
 
 # Provision all three in the fixed environment order. A failure here exits before any bundle is
@@ -303,130 +264,37 @@ fi
 
 # --- Generated bundle: secrets, WordPress files and deploy configuration --------------------
 # generate_site_files
-#   Render the complete bundle for all three environments into the already-created, root-only
-#   $SETUP_DIR. Takes no arguments.
-#   Globals read: SETUP_DIR, TEMPLATE_DIR, ENC_KEY, domains, dbnames, dbusers, dbpasss,
-#   canonical_host, SITE_AUTH_DIR. Globals set: none outside the function; the encrypted database
-#   values, tokens and salts stay in locals so they cannot leak through a later expansion.
-#   Returns 0 after every file is written; failures exit through die() or the ERR trap.
-#   Ordering matters: credentials are encrypted before any rendering, and the WordPress salts are
-#   fetched and checked before templates are written, so no failure can leave plaintext or a
-#   half-rendered secret in the bundle. Each file is created 0600; install_site_files() later
-#   installs copies as root:www-data 0440 (0640 for .htpasswd) without changing the setup copies.
-#   Without WordPress (CONFIGURE_WORDPRESS=0) the database values are not encrypted, no salts are
-#   fetched, the two WordPress files are not rendered and .htaccess comes from the generic template.
-#
-#   The bundle is:
-#     wp-secrets.php        encrypted database names/users/passwords per environment, plus salts (WordPress only)
-#     wp-config.php         non-secret WordPress configuration (WordPress only)
-#     .htaccess*            base (WordPress or generic), 404 and redirects fragments plus per-environment fragments
-#     .htpasswd             Basic-auth file for staging/development (static review password)
-#     deploy-config.php     php-git-deploy configuration with encrypted webhook tokens
-#     deploy.php            upstream php-git-deploy webhook
-#     credentials.txt       values the operator must copy elsewhere: htpasswd and webhook URLs
+#   Orchestrate the prompts, then delegate all bundle rendering and secret
+#   handling to the shared sites module (sites_bundle_render_to in the flat
+#   $SETUP_DIR layout used by site-setup.sh). The bundle stays 0600 until
+#   install_site_files gives it its live modes; WordPress files are generated
+#   only when CONFIGURE_WORDPRESS=1.
 generate_site_files() {
-	local env salt value branch_q gitaddr branch stg_branch dev_branch HTUSER HTPASS SALTS CREDENTIALS_FILE
-	local -a salt_names=(AUTH_KEY SECURE_AUTH_KEY LOGGED_IN_KEY NONCE_KEY AUTH_SALT SECURE_AUTH_SALT LOGGED_IN_SALT NONCE_SALT) salt_args=()
-	local -A enc_dbnames enc_dbusers enc_dbpasss branches tokens
+	local gitaddr branch stg_branch dev_branch HTUSER HTPASS
 
 	log_msg "Setup directory: $SETUP_DIR (0700, root only)"
+	sites_set_fresh_group "$domain" "${domains[production]}" "${domains[staging]}" "${domains[development]}" "$canonical_host" \
+		|| die "cannot initialize the site group"
+	SITE_GROUP_WORDPRESS["$domain"]=$CONFIGURE_WORDPRESS
 
 	if (( CONFIGURE_WORDPRESS )); then
-		# Encrypt database credentials for the template. encrypt_value() uses AES-256-CBC with a fresh
-		# random IV per value and emits "iv_hex:cipher_base64", so the same password produces different
-		# ciphertext on every run and the database name/user are not readable from wp-secrets.php.
-		# The plaintext remains in this shell's variables for the SQL step only and is never logged.
-		for env in "${environments[@]}"; do
-			enc_dbnames[$env]=$(encrypt_value "${dbnames[$env]}" "$ENC_KEY")
-			enc_dbusers[$env]=$(encrypt_value "${dbusers[$env]}" "$ENC_KEY")
-			enc_dbpasss[$env]=$(encrypt_value "${dbpasss[$env]}" "$ENC_KEY")
-		done
+		sites_prepare_db_credentials "$domain" "$ENC_KEY" || die "cannot encrypt database credentials"
 		log_msg "Encrypted database credentials (not logged)"
-
-		# WordPress salts are fetched over HTTPS, parsed by name and encrypted like the database values.
-		# A missing or malformed response is fatal: silently shipping old salts would weaken session
-		# and nonce protection. New salts also invalidate existing WordPress logins, which is expected
-		# when a site is (re)created.
-		echo "Get WordPress salts"
-		SALTS=$(curl -fsS https://api.wordpress.org/secret-key/1.1/salt/) || die "cannot download WordPress salts"
-		for salt in "${salt_names[@]}"; do
-			value=$(printf '%s\n' "$SALTS" | grep "'$salt'" | awk -F"'" '{print $4}')
-			[[ -n "$value" ]] || die "missing WordPress salt: $salt"
-			salt_args+=("$salt=$(encrypt_value "$value" "$ENC_KEY")")
-		done
-		log_msg "Generated and encrypted WordPress keys and salts (not logged)"
-
-		# wp-secrets.php maps each domain to its environment and holds the encrypted database values
-		# and salts (plus the non-sensitive DB_HOST and debug flags from the template). render_template()
-		# fails on any unresolved placeholder rather than writing a file WordPress would load with a
-		# literal {{...}} in it.
 		printf '%b' "$DIVIDER"
 		echo "Create $SETUP_DIR/wp-secrets.php file"
-		render_template "$TEMPLATE_DIR/public_html/wp-secrets.php.tpl" "$SETUP_DIR/wp-secrets.php" 0600 \
-			PRODUCTION_DOMAIN="${domains[production]}" \
-			STAGING_DOMAIN="${domains[staging]}" \
-			DEVELOPMENT_DOMAIN="${domains[development]}" \
-			PRODUCTION_DBNAME="${enc_dbnames[production]}" \
-			STAGING_DBNAME="${enc_dbnames[staging]}" \
-			DEVELOPMENT_DBNAME="${enc_dbnames[development]}" \
-			PRODUCTION_DBUSER="${enc_dbusers[production]}" \
-			STAGING_DBUSER="${enc_dbusers[staging]}" \
-			DEVELOPMENT_DBUSER="${enc_dbusers[development]}" \
-			PRODUCTION_DBPASS="${enc_dbpasss[production]}" \
-			STAGING_DBPASS="${enc_dbpasss[staging]}" \
-			DEVELOPMENT_DBPASS="${enc_dbpasss[development]}" \
-			PRODUCTION_DBHOST="$(mysql_db_host_value "$MYSQL_HOST" "$MYSQL_PORT")" \
-			STAGING_DBHOST="$(mysql_db_host_value "$MYSQL_HOST" "$MYSQL_PORT")" \
-			DEVELOPMENT_DBHOST="$(mysql_db_host_value "$MYSQL_HOST" "$MYSQL_PORT")" \
-			"${salt_args[@]}"
-
-		# Create wp-config.php file
+		sites_fetch_encrypted_salts "$domain" "$ENC_KEY" || die "cannot prepare WordPress salts"
 		echo "Create $SETUP_DIR/wp-config.php file"
-		render_template "$TEMPLATE_DIR/public_html/wp-config.php.tpl" "$SETUP_DIR/wp-config.php" 0600
 	fi
 
-	# Create .htaccess files: the WordPress rules, or the generic rules without WordPress.
 	echo "Create .htaccess files"
-	if (( CONFIGURE_WORDPRESS )); then
-		render_template "$TEMPLATE_DIR/public_html/htaccess.base.tpl" "$SETUP_DIR/.htaccess" 0600
-	else
-		render_template "$TEMPLATE_DIR/public_html/htaccess.nonwordpress.tpl" "$SETUP_DIR/.htaccess" 0600
-	fi
-	render_template "$TEMPLATE_DIR/public_html/htaccess.404.tpl" "$SETUP_DIR/.htaccess.404" 0600
-	render_template "$TEMPLATE_DIR/public_html/htaccess.redirects.tpl" "$SETUP_DIR/.htaccess.redirects" 0600
-	render_template "$TEMPLATE_DIR/public_html/htaccess.development.tpl" "$SETUP_DIR/.htaccess.development" 0600 DEVELOPMENT_DOMAIN="${domains[development]}"
-	render_template "$TEMPLATE_DIR/public_html/htaccess.staging.tpl" "$SETUP_DIR/.htaccess.staging" 0600 STAGING_DOMAIN="${domains[staging]}"
-	render_template "$TEMPLATE_DIR/public_html/htaccess.production.tpl" "$SETUP_DIR/.htaccess.production" 0600 PRODUCTION_CANONICAL="$canonical_host"
-
-	# Credentials the operator needs later (htpasswd password and webhook URLs) are written to a
-	# separate 0600 file, never to the log. The subshell umask closes the file at creation; the
-	# explicit chmod keeps the mode even if the caller's umask was unusual.
-	CREDENTIALS_FILE="$SETUP_DIR/credentials.txt"
-	( umask 077; : >"$CREDENTIALS_FILE" )
-	chmod 600 "$CREDENTIALS_FILE"
-
-	# Create .htpasswd (site Basic auth) and the site-auth files read only by wp-cron.
-	# The username is the second-level label of the main domain (example.com -> example), which is
-	# stable when the site later gains or changes subdomains. The password is the documented static
-	# "review" used only to keep casual visitors out of staging/development; it is not a secret and
-	# is stored in credentials.txt so the operator can hand it to reviewers.
 	printf '%b' "$DIVIDER"
 	echo "Create .htpasswd file"
-	HTUSER=$(printf '%s\n' "$domain" | awk -F'.' '{print $(NF-1)}')
-	HTPASS=review
-	( umask 077; printf '%s\n' "$HTPASS" | htpasswd -ic "$SETUP_DIR/.htpasswd" "$HTUSER" )
-	chmod 600 "$SETUP_DIR/.htpasswd"
-	# wp-cron.sh authenticates to the protected staging/development sites through these root-only
-	# files; production has no site-auth file because it is not Basic-auth protected.
-	for env in staging development; do
-		write_site_auth "$SITE_AUTH_DIR" "${domains[$env]}" "$HTUSER" "$HTPASS" || die "cannot write $SITE_AUTH_DIR/${domains[$env]}.env"
-	done
-	printf 'htpasswd user: %s\nhtpasswd password: %s\n' "$HTUSER" "$HTPASS" >>"$CREDENTIALS_FILE"
-	log_msg "Created .htpasswd for user $HTUSER and $SITE_AUTH_DIR files (password saved in $CREDENTIALS_FILE)"
+	sites_set_basic_auth "$domain" "$domain" || die "cannot set the Basic auth credentials"
+	HTUSER=${SITE_GROUP_HTUSER[$domain]}
+	HTPASS=${SITE_GROUP_HTPASS[$domain]}
 
-	# PHP Deploy script config. The repository can be HTTPS or SSH; no credentials are collected
-	# here, so an SSH deploy key or a public/authorized HTTPS remote must already be arranged.
-	# Branch names are free text and are quoted with php_literal() below, never interpolated raw.
+	# PHP Deploy script config. The repository can be HTTPS or SSH; no credentials are collected.
+	# Branch names are free text and are quoted with php_literal() by the shared renderer.
 	printf '%b' "$DIVIDER"
 	echo "Enter the git repository address"
 	echo "You may use HTTPS URL like https://github.com/username/reponame.git"
@@ -435,47 +303,14 @@ generate_site_files() {
 	ask_nonempty "Enter the production branch name (e.g. master, or main): " branch
 	ask_nonempty "Enter the staging branch name (e.g. staging): " stg_branch
 	ask_nonempty "Enter the development branch name (e.g. development): " dev_branch
-	branches=([production]=$branch [staging]=$stg_branch [development]=$dev_branch)
+	sites_prepare_deploy_config "$domain" "$ENC_KEY" "$gitaddr" "$branch" "$stg_branch" "$dev_branch" \
+		|| die "cannot prepare the PHP deploy configuration"
+	log_msg "Generated deploy tokens (webhook URLs saved in $SETUP_DIR/credentials.txt)"
 
-	echo "Create $SETUP_DIR/deploy-config.php file"
-	# One random 32-byte token per environment guards the deploy webhook. The token is encrypted
-	# for deploy-config.php, while the complete webhook URL (including the Basic-auth user and
-	# password for staging/development) is written only to credentials.txt. Branches are
-	# URL-encoded because they may contain "/" or spaces; the template stores the literal branch
-	# name as well, so php-git-deploy can compare the requested branch with the configured one.
-	for env in "${environments[@]}"; do
-		value=$(rand_hex 32)
-		branch_q=$(url_encode "${branches[$env]}")
-		if [[ "$env" == "production" ]]; then
-			printf '%s webhook: https://%s/deploy.php?t=%s&b=%s\n' "$env" "$canonical_host" "$value" "$branch_q" >>"$CREDENTIALS_FILE"
-		else
-			printf '%s webhook: https://%s:%s@%s/deploy.php?t=%s&b=%s\n' "$env" "$HTUSER" "$HTPASS" "${domains[$env]}" "$value" "$branch_q" >>"$CREDENTIALS_FILE"
-		fi
-		tokens[$env]=$(encrypt_value "$value" "$ENC_KEY")
-	done
-	log_msg "Generated deploy tokens (webhook URLs saved in $CREDENTIALS_FILE)"
-
-	# deploy-config.php receives the encrypted tokens, domains, branches and repository URL. The
-	# *_LITERAL placeholders are single-quoted PHP strings produced by php_literal(), so quotes or
-	# backslashes in operator input cannot break out of the generated PHP.
-	render_template "$TEMPLATE_DIR/public_html/deploy-config.php.tpl" "$SETUP_DIR/deploy-config.php" 0600 \
-		PRODUCTION_DOMAIN="${domains[production]}" \
-		STAGING_DOMAIN="${domains[staging]}" \
-		DEVELOPMENT_DOMAIN="${domains[development]}" \
-		PRODUCTION_BRANCH_LITERAL="$(php_literal "${branches[production]}")" \
-		STAGING_BRANCH_LITERAL="$(php_literal "${branches[staging]}")" \
-		DEVELOPMENT_BRANCH_LITERAL="$(php_literal "${branches[development]}")" \
-		PRODUCTION_TOKEN="${tokens[production]}" \
-		STAGING_TOKEN="${tokens[staging]}" \
-		DEVELOPMENT_TOKEN="${tokens[development]}" \
-		GITADDR_LITERAL="$(php_literal "$gitaddr")"
-
-	# The upstream webhook handler is downloaded only from the trusted Lyquix repository and is
-	# restricted to 0600 like the rest of the bundle. This flow writes directly to the final name, so a
-	# failed download aborts before installation.
 	echo "Download php-git-deploy script..."
-	curl -fsSL https://raw.githubusercontent.com/Lyquix/php-git-deploy/master/deploy.php -o "$SETUP_DIR/deploy.php" || die "cannot download deploy.php"
-	chmod 600 "$SETUP_DIR/deploy.php"
+	sites_bundle_render_to "$SETUP_DIR" "$domain" fresh || die "failed to render the generated site bundle"
+	sites_bundle_install_site_auth_dir "$SETUP_DIR/site-auth" || die "cannot write $SITE_AUTH_DIR files"
+	log_msg "Created .htpasswd for user $HTUSER and $SITE_AUTH_DIR files (password saved in $SETUP_DIR/credentials.txt)"
 }
 
 # --- Bundle installation into the sites ------------------------------------------------------

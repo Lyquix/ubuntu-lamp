@@ -82,6 +82,10 @@
 # that could silently skip a site. There is deliberately no -e: one failing site
 # must be logged and must not abort the rest of the sweep; every failure that
 # matters is checked explicitly below.
+
+# Authorized entry point for the library guard.
+LYQUIX_ENTRYPOINT=1
+
 set -u
 # Any file created implicitly (temporary curl error capture, lock files) is
 # private by default; the log directory is created separately with 0750.

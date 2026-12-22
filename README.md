@@ -72,16 +72,35 @@ re-prompts invalid input.
 
 ### Download and run
 
-Download and run the latest script as root. Users never choose a release tag:
+Download and run the latest launcher as root. Users never choose a release tag:
 
 ```
 wget https://raw.githubusercontent.com/Lyquix/ubuntu-lamp/refs/heads/master/lamp-ubuntu.sh
 sudo bash lamp-ubuntu.sh
 ```
 
-The script installs itself: it downloads the latest `master` archive of this repository for `scripts/lib/`,
-`scripts/sbin/` and `templates/`; there is no release tag, pinned ref, or embedded checksum to update. A checkout
-of this repository is only needed for development and for running the test suite, not for a production install.
+The launcher is fetched from `master`, but it never installs `master` code. It validates the running Ubuntu release,
+queries the GitHub tags API for valid `vX.Y.Z` tags, selects the newest by version order, downloads that tag's archive
+over HTTPS into a private temporary directory, validates its root and effective-Ubuntu asset tree, and sources the
+versioned installer and libraries from that archive. Unreleased `master` commits are never selected automatically.
+There is no embedded checksum in the launcher to update. A checkout of this repository is only needed for development
+and for running the test suite, not for a production install.
+
+### Versioned asset trees
+
+Libraries, commands and templates are organized by effective Ubuntu release:
+
+  * `scripts/lib/<version>/` — shared libraries (`common.sh`, `tailnet.sh`, `firewall.sh`), release profiles
+    (`release.sh`), version helpers (`versioning.sh`, `release-tags.sh`), the strict `setupenv.sh` parser/writer, the
+    shared setup modules under `setup/`, and the versioned installer (`installer.sh`).
+  * `scripts/sbin/<version>/` — command entry points installed to `/usr/local/sbin`.
+  * `templates/<version>/` — configuration templates.
+
+For a server running Ubuntu `R`, assets from every version directory `<= R` are merged in ascending version order: a
+file in a newer version tree overrides the same relative path from an older tree, and all other files are inherited.
+`24.04/` is the base tree; `26.04/` currently provides the release profile override and the ImageMagick 7 policy
+override. Installed files are flattened into `/usr/local/lib/lyquix/` (including `setup/`), the template directory
+`/usr/local/lib/lyquix/templates/`, and `/usr/local/sbin/`.
 
 ### Supported releases
 
@@ -125,6 +144,22 @@ The root crontab omits the MySQL restart job in this mode.
 The WordPress choice is recorded in `/etc/lyquix/features.env` (`CONFIGURE_WORDPRESS=0|1`, `0600`, no secrets) so
 `site-setup.sh` follows it and `secrets-update.sh` refuses to run without WordPress.
 
+### Install profile (`/etc/lyquix/setup.env`)
+
+At the end of a successful install the installer writes `/etc/lyquix/setup.env` (`root:root`, `0600`), the canonical
+non-secret install profile and version marker. It is parsed strictly as `key=value` data (never sourced) and records:
+
+```
+SETUP_VERSION=6.0.0
+CONFIGURE_WORDPRESS=0|1
+MYSQL_MODE=local|external
+USE_TAILNET=0|1
+DEPLOY_ENABLED=0|1
+```
+
+`SETUP_VERSION` records the setup release that was installed (the `v` prefix is dropped from the tag).
+`features.env` remains the runtime WordPress flag read by `site-setup.sh` and `secrets-update.sh`.
+
 ### Firewall modes
 
 The firewall is always applied (IPv4 and IPv6, snapshot and automatic rollback on failure). Ports 80 and 443 and ICMP
@@ -166,40 +201,51 @@ EC2 Serial Console, logging in as root with the root password set during setup. 
 
 | Path | Content |
 | --- | --- |
-| `/root/lamp-setup-*` | Generated files and credentials of a run (root only, `0700`); copy what you need by hand |
-| `/usr/local/lib/lyquix` | Shared library (`common.sh`, `tailnet.sh`, `firewall.sh`), templates; WordPress only: `wp-cron-detect.php`, `wp-cli-bootstrap.php` |
+| `/root/lamp-setup-*` | Generated files, credentials, logs and update site bundles of a run (root only, `0700`); copy what you need by hand |
+| `/usr/local/lib/lyquix` | Installed flattened library (`common.sh`, `tailnet.sh`, `firewall.sh`, `versioning.sh`, `release-tags.sh`, `release.sh`, `setupenv.sh`, `installer.sh`, `setup/*.sh`), templates under `templates/`; WordPress only: `wp-cron-detect.php`, `wp-cli-bootstrap.php` |
 | `/usr/local/sbin` | `site-setup.sh`, `secrets-update.sh` (WordPress only), `file-permissions.sh`, `daily-backup.sh`, `certbot-renew.sh`, `apache-bad-bot-blocker.sh`, `site-sync.sh`; WordPress only: `wp-cron.sh` |
 | `/var/www/.wp-cli/config.yml` | WordPress only: WP-CLI bootstrap config |
-| root crontab | Managed block rendered from `templates/cron/root-crontab.tpl` (backup, WP-Cron, maintenance, bad-bot, certificate renewal) |
-| `/etc/lyquix` | `features.env` (the non-secret WordPress choice, `0600`), `tailnet.env`, `site-auth/<domain>.env` (WP-Cron credentials for staging/development only, `0600`), `maintenance.html` (generic 503 page); the Basic-auth `.htpasswd` stays in each site root |
+| root crontab | Managed block rendered from `templates/24.04/cron/root-crontab.tpl` (installed as `/usr/local/lib/lyquix/templates/cron/root-crontab.tpl`; backup, WP-Cron, maintenance, bad-bot, certificate renewal) |
+| `/etc/lyquix` | `setup.env` (install profile and version marker, `0600`), `features.env` (the non-secret WordPress choice, `0600`), `tailnet.env`, `site-auth/<domain>.env` (WP-Cron credentials for staging/development only, `0600`), `maintenance.html` (generic 503 page); the Basic-auth `.htpasswd` stays in each site root |
 | `/etc/apache2/conf-available/maintenance.conf` | Static maintenance config, disabled as `maintenance.conf.disabled` until a production launch renames it into place; included by production site/vanity vhosts |
-| `/var/backups/lyquix` | Database and file backups (`root:root` `0700`, files `0600`); `site-sync/` holds pre-operation snapshots |
+| `/var/backups/lyquix` | Database and file backups (`root:root` `0700`, files `0600`); `site-sync/` holds pre-operation snapshots; `update/<session>/` holds per-update backups of replaced files |
 | `/var/lib/lyquix/site-sync` | Root-only (`0700`) partial-hold session state and original `deploy-config.php` |
 | `/var/log/lyquix` | `wp-cron.log`, `apache-bad-bot-blocker.log` |
 
 ### Repository layout
 
-  * `lamp-ubuntu.sh` — installer entry point. It is the only script in the repository root.
-  * `scripts/sbin/` — command entry points installed to `/usr/local/sbin` (`site-setup.sh`, `secrets-update.sh`,
-    `file-permissions.sh`, `daily-backup.sh`, `certbot-renew.sh`, `apache-bad-bot-blocker.sh`, `site-sync.sh`,
-    `wp-cron.sh`).
-  * `scripts/lib/` — sourced shell libraries (`common.sh`, `tailnet.sh`, `firewall.sh`) and the PHP helpers
-    (`wp-cli-bootstrap.php`, `wp-cron-detect.php`), installed to `/usr/local/lib/lyquix`.
-  * `templates/` — generated configuration templates, organized as `apache2/`, `public_html/`, `mysql/` and
-    `cron/`, plus the generic `etc/maintenance.html` page.
+  * `lamp-ubuntu.sh` — installer launcher. It is the only script in the repository root; it resolves the newest tag
+    archive and hands off to the versioned installer.
+  * `scripts/sbin/24.04/` — command entry points installed to `/usr/local/sbin` (`site-setup.sh`,
+    `secrets-update.sh`, `file-permissions.sh`, `daily-backup.sh`, `certbot-renew.sh`, `apache-bad-bot-blocker.sh`,
+    `site-sync.sh`, `wp-cron.sh`). A newer `scripts/sbin/<version>/` directory may override single files, but none
+    exists today.
+  * `scripts/lib/24.04/` — sourced shell libraries (`common.sh`, `tailnet.sh`, `firewall.sh`), version helpers
+    (`versioning.sh`, `release-tags.sh`, `release.sh`), the strict `setupenv.sh` parser/writer, the versioned
+    installer (`installer.sh`), the shared setup modules under `setup/` (`engine.sh`, `merge.sh`,
+    `packages.sh`, `assets.sh`, `system.sh`, `apache.sh`, `php.sh`, `mysql.sh`, `modsecurity.sh`,
+    `security.sh`, `cron.sh`, `sites.sh`) and the PHP helpers (`wp-cli-bootstrap.php`, `wp-cron-detect.php`).
+  * `scripts/lib/26.04/` — release profile override (`release.sh`).
+  * `templates/24.04/` — generated configuration templates, organized as `apache2/`, `public_html/`, `mysql/`,
+    `cron/`, `imagemagick/` and `etc/maintenance.html`. `templates/26.04/` holds overrides only (the ImageMagick 7
+    policy).
   * `tests/` — local test suite.
 
 The split is deliberate: `scripts/sbin/` holds executable commands with their own arguments and cron paths, while
 `scripts/lib/` holds code that is sourced with `.` and has no command-line interface. `common.sh` provides the shared
 prompts, validation, asset installation, log discovery, site-auth parsing, encryption, template rendering and site-file
 helpers used by every installed command; `tailnet.sh` and `firewall.sh` are self-contained stages of the installer.
-The libraries are installed read-only outside `PATH`, so they cannot be mistaken for commands. The structured
-`key=value` loggers in `daily-backup.sh`, `certbot-renew.sh` and `wp-cron.sh` remain local because those formats are
-contracts consumed by the monitoring plugin, but the commands still source `common.sh` for the shared helpers.
+The shared `setup/` modules drive the fresh installer: each has a read-only `check` pass and an `apply` pass with
+rendered diffs, backups and rollback. Managed config files are replaced atomically through the
+shared engine; the firewall and fail2ban steps also keep their own snapshot/restore logic. The libraries are installed read-only
+outside `PATH`, so they cannot be mistaken for commands. The structured `key=value` loggers in `daily-backup.sh`,
+`certbot-renew.sh` and `wp-cron.sh` remain local because those formats are contracts consumed by the monitoring
+plugin, but the commands still source `common.sh` for the shared helpers.
 
 ## What does this script do?
 
-  * Checks that you are root and downloads the latest assets
+  * Checks that you are root, resolves the newest `vX.Y.Z` release tag and downloads and validates that tag's archive
+  * Installs the versioned libraries, commands and templates flattened into `/usr/local/lib/lyquix` and `/usr/local/sbin`
   * Asks whether to configure WordPress, install MySQL locally and use the tailnet (see Install choices)
   * Set the hostname
   * Set the time zone
@@ -220,7 +266,7 @@ contracts consumed by the monitoring plugin, but the commands still source `comm
   * WordPress only: define WordPress's `DISABLE_WP_CRON` switch and run WordPress cron from system cron every minute (see WordPress Cron)
   * Setup firewall rules in tailnet or public mode (80/443 public; IPv4 and IPv6; see Firewall modes)
   * Setup fail2ban
-  * Setup mod_security with OWASP CRS 4.31.0: production always enforces (`SecRuleEngine On`). For the 48 hour staging observation window run the installer with `MODSEC_NONPROD_ENGINE=DetectionOnly`; this only affects the staging and development virtual hosts (`/etc/modsecurity/lyquix-nonprod.conf`). Afterwards set it to `On` and reload Apache
+  * Setup mod_security with OWASP CRS 4.31.0: production always enforces (`SecRuleEngine On`). The installer sets `SecRuleEngine On` in `/etc/modsecurity/lyquix-nonprod.conf`; for the 48 hour staging observation window edit that file to `DetectionOnly` (it only affects the staging and development virtual hosts), then set it back to `On` and reload Apache
   * Disable the default Apache site
   * Set up the Apache bad-bot blocker. The Apache include is optional (`IncludeOptional`), so Apache starts and serves
     without it; the generator runs later, in the security stage, and a failure is reported as a warning
@@ -282,7 +328,7 @@ contracts consumed by the monitoring plugin, but the commands still source `comm
     HEIC/HEIF, ICO, BMP, TIFF); PDF, PostScript, SVG and every delegate, filter and indirect-path coder are denied,
     with resource limits; ImageMagick 7 additionally denies its scripting, URL and video modules
   * Backups are `0600` in a `0700` root directory; the S3 copy runs when `/s3backup` exists (see Backups)
-  * Standalone installs use the latest `master` assets; no release tag or checksum is embedded in the script
+  * Standalone installs resolve the newest `vX.Y.Z` tag over HTTPS and validate its effective-Ubuntu asset tree before running any archive code; unreleased `master` commits are not selected and no checksum is embedded in the launcher
 
 ## Apache Configuration
 
@@ -296,10 +342,10 @@ that name; the site directory, database names, and generated files stay on the b
     tuning and the `/srv/www` policy; `apache2.conf` and the stock `mods-available/*.conf` files are left untouched
   * Change the default timeout: `Timeout 60`, `KeepAliveTimeout 5`
   * TLS 1.2 and 1.3 only with AEAD/forward-secret ciphers, no session tickets, `TraceEnable off`, `ServerTokens Prod`
-    from `templates/apache2/security.conf.tpl`; on 26.04 it also sets
+    from `templates/24.04/apache2/security.conf.tpl` (inherited on 26.04); on 26.04 it also sets
     `SSLOpenSSLConfCmd Groups X25519MLKEM768:X25519:prime256v1:secp384r1`
   * Request limits from the same security template: `RequestReadTimeout`, `LimitRequestBody` (64 MB), field/line limits
-  * Global settings for `/srv/www` come from `templates/apache2/directory.conf.tpl`: no indexes or includes,
+  * Global settings for `/srv/www` come from `templates/24.04/apache2/directory.conf.tpl`: no indexes or includes,
     security headers (HSTS, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, report-only CSP),
     `Access-Control-Allow-Origin` limited to the request host, the Apache bad-bot blocker include (`IncludeOptional`,
     so a missing file does not stop Apache), and `Last-Modified`/`ETag` removed
@@ -367,7 +413,7 @@ mysqlnd; the deprecated `mysql_native_password` plugin is not used.
 ## WordPress Cron
 
 Only installed when WordPress is selected. The generated `wp-config.php` defines WordPress's `DISABLE_WP_CRON` switch (`true`), so WordPress core
-does not spawn cron on page loads. The managed root crontab (rendered from `templates/cron/root-crontab.tpl`) runs
+does not spawn cron on page loads. The managed root crontab (rendered from `templates/24.04/cron/root-crontab.tpl`) runs
 `/usr/local/sbin/wp-cron.sh` every minute; it reads the same define to select sites and requests `/wp-cron.php`
 from system cron instead of waiting for front-end traffic. It parses the enabled Apache virtual hosts (`ServerName`,
 `DocumentRoot`, `SetEnv WPCONFIG_ENVNAME`, SSL, one request per resolved document root, TLS vhost
@@ -456,8 +502,9 @@ wget https://raw.githubusercontent.com/Lyquix/ubuntu-lamp/refs/heads/master/lamp
 sudo bash lamp-ubuntu.sh
 ```
 
-The script checks the Ubuntu release, asks for confirmation, then downloads and installs the latest `master`
-shared library, templates and utilities before making system changes.
+The launcher checks the Ubuntu release, resolves the newest `vX.Y.Z` tag, downloads and validates that tag's archive,
+then starts the versioned installer. The installer asks for confirmation before making system changes and installs the
+resolved libraries, templates and utilities from the tag archive before the remaining stages.
 
 ### Interactive walkthrough
 

@@ -47,8 +47,9 @@ assert_not_contains "$script" 'BACKUP_OWNER'
 # The backup is scheduled in every mode: the template always renders BACKUP_JOB and the installer sets it
 # unconditionally (there is no backup toggle).
 assert_contains "$(<templates/24.04/cron/root-crontab.tpl)" '{{BACKUP_JOB}}'
-assert_contains "$(<scripts/lib/24.04/installer.sh)" $'backup_job=$\'# Daily 00:30 - database and web backup\\n30 0 * * * /usr/local/sbin/daily-backup.sh\''
-assert_not_contains "$(<scripts/lib/24.04/installer.sh)" '(( CONFIGURE_WORDPRESS )) && backup_job='
+cron_module=$(<scripts/lib/24.04/setup/cron.sh)
+assert_contains "$cron_module" $'backup_job=$\'# Daily 00:30 - database and web backup\\n30 0 * * * /usr/local/sbin/daily-backup.sh\''
+assert_not_contains "$cron_module" '(( CONFIGURE_WORDPRESS )) && backup_job='
 assert_not_contains "$script" 'ENV_OWNER'
 assert_not_contains "$script" '$WEB_DIR/daily.tar.gz'
 assert_not_contains "$script" '/srv/www/daily.tar.gz'

@@ -16,6 +16,7 @@ cd "$(dirname "$0")/.."
 . tests/lib.sh
 
 script=$(<scripts/lib/24.04/installer.sh)
+apache_module=$(<scripts/lib/24.04/setup/apache.sh)
 apache_security=$(<templates/24.04/apache2/security.conf.tpl)
 apache_tuning=$(<templates/24.04/apache2/tuning.conf.tpl)
 apache_srv_www=$(<templates/24.04/apache2/directory.conf.tpl)
@@ -36,32 +37,34 @@ release26=$(<scripts/lib/26.04/release.sh)
 assert_contains "$release24" 'PQ_TLS_GROUPS='
 assert_not_contains "$release24" 'SSLOpenSSLConfCmd'
 assert_contains "$release26" 'SSLOpenSSLConfCmd Groups X25519MLKEM768:X25519:prime256v1:secp384r1'
-assert_contains "$script" 'PQ_TLS_GROUPS="$PQ_TLS_GROUPS"'
+assert_contains "$apache_module" 'PQ_TLS_GROUPS="${PQ_TLS_GROUPS:-}"'
 
 # The managed settings are one conf-enabled drop-in, not edits to apache2.conf or the stock module conffiles.
 # Secrets, security, directory and tuning templates are rendered to private temp files and combined into lyquix.conf.
-assert_contains "$script" 'APACHE_CONF=/etc/apache2/conf-available/lyquix.conf'
-assert_contains "$script" 'render_template "$TEMPLATE_DIR/apache2/secrets.conf.tpl" "$APACHE_CONF" 0600'
-assert_contains "$script" 'render_template "$TEMPLATE_DIR/apache2/security.conf.tpl" "$SETUP_DIR/security.conf" 0600'
-assert_contains "$script" 'render_template "$TEMPLATE_DIR/apache2/directory.conf.tpl" "$SETUP_DIR/directory.conf" 0600'
-assert_contains "$script" 'render_template "$TEMPLATE_DIR/apache2/tuning.conf.tpl" "$SETUP_DIR/tuning.conf" 0600'
-assert_contains "$script" 'mv -f "$APACHE_CONF_NEW" "$APACHE_CONF"'
-assert_contains "$script" 'chmod 600 "$APACHE_CONF_NEW"'
-assert_contains "$script" 'a2enconf lyquix'
-assert_not_contains "$script" 'a2enconf lyquix-security'
-assert_not_contains "$script" 'a2enconf lyquix-srv-www'
-assert_not_contains "$script" 'a2enconf lyquix-tuning'
-assert_not_contains "$script" 'lyquix-security.conf'
-assert_not_contains "$script" 'lyquix-srv-www.conf'
-assert_not_contains "$script" 'lyquix-tuning.conf'
-assert_not_contains "$script" 'apache2.conf.orig'
-assert_not_contains "$script" 'mods-available/deflate.conf'
-assert_not_contains "$script" 'mods-available/mime.conf'
-assert_not_contains "$script" 'mods-available/dir.conf'
-assert_not_contains "$script" 'mods-available/mpm_event.conf'
-assert_not_contains "$script" 'replace_apache_setting'
-assert_not_contains "$script" 'FIND='
-assert_not_contains "$script" 'REPLACE='
+assert_contains "$apache_module" 'render_template "$TEMPLATE_DIR/apache2/secrets.conf.tpl" "$tmp/secrets.conf" 0600'
+assert_contains "$apache_module" 'render_template "$TEMPLATE_DIR/apache2/security.conf.tpl" "$tmp/security.conf" 0600'
+assert_contains "$apache_module" 'render_template "$TEMPLATE_DIR/apache2/directory.conf.tpl" "$tmp/directory.conf" 0600'
+assert_contains "$apache_module" 'render_template "$TEMPLATE_DIR/apache2/tuning.conf.tpl" "$tmp/tuning.conf" 0600'
+assert_contains "$apache_module" 'engine_manage_file "$APACHE_CONF" "$tmp/lyquix.conf" 0600'
+assert_contains "$apache_module" 'chmod 600 "$out"'
+assert_contains "$apache_module" 'APACHE_CONFS_ENABLE=(lyquix)'
+assert_contains "$apache_module" 'a2enconf "${APACHE_CONFS_ENABLE[@]}"'
+for source in "$script" "$apache_module"; do
+  assert_not_contains "$source" 'a2enconf lyquix-security'
+  assert_not_contains "$source" 'a2enconf lyquix-srv-www'
+  assert_not_contains "$source" 'a2enconf lyquix-tuning'
+  assert_not_contains "$source" 'lyquix-security.conf'
+  assert_not_contains "$source" 'lyquix-srv-www.conf'
+  assert_not_contains "$source" 'lyquix-tuning.conf'
+  assert_not_contains "$source" 'apache2.conf.orig'
+  assert_not_contains "$source" 'mods-available/deflate.conf'
+  assert_not_contains "$source" 'mods-available/mime.conf'
+  assert_not_contains "$source" 'mods-available/dir.conf'
+  assert_not_contains "$source" 'mods-available/mpm_event.conf'
+  assert_not_contains "$source" 'replace_apache_setting'
+  assert_not_contains "$source" 'FIND='
+  assert_not_contains "$source" 'REPLACE='
+done
 
 # Timeouts and request limits live in the security drop-in.
 assert_contains "$apache_security" 'MaxKeepAliveRequests 200'
@@ -84,10 +87,12 @@ done
 # Only the modules that implement these policies are enabled: reqtimeout for
 # the request limits, headers for the security headers. expires must stay off
 # because mod_expires would fight the WordPress caching plugin.
-a2enmod_line=$(grep -E '^a2enmod ' scripts/lib/24.04/installer.sh)
-assert_contains "$a2enmod_line" ' reqtimeout'
-assert_not_contains "$a2enmod_line" ' expires'
-assert_contains "$a2enmod_line" ' headers'
+assert_contains "$apache_module" 'APACHE_MODULES_ENABLE=(headers rewrite ssl proxy_fcgi setenvif mpm_event http2 security2 reqtimeout)'
+assert_contains "$apache_module" 'a2enmod "${APACHE_MODULES_ENABLE[@]}"'
+assert_not_contains "$apache_module" ' expires'
+if grep -nE '^[[:space:]]*a2enmod [a-z]' scripts/lib/24.04/installer.sh scripts/lib/24.04/setup/apache.sh; then
+  fail "module enable lists must come from APACHE_MODULES_ENABLE"
+fi
 
 if grep -nE 'Expires(Active|Default|ByType)' templates/24.04/apache2/security.conf.tpl templates/24.04/apache2/directory.conf.tpl; then
   fail "Apache Expires directives must not be present (caching is owned by the WordPress plugin)"

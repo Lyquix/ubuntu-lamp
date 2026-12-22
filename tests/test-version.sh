@@ -30,7 +30,12 @@ while IFS= read -r file; do
 done < <(git ls-files)
 
 # New files that are still untracked carry the same version marker requirement.
-for file in scripts/lib/24.04/installer.sh scripts/lib/24.04/release-tags.sh; do
+for file in scripts/lib/24.04/installer.sh scripts/lib/24.04/release-tags.sh \
+  scripts/lib/24.04/setup/packages.sh scripts/lib/24.04/setup/assets.sh scripts/lib/24.04/setup/system.sh \
+  scripts/lib/24.04/setup/apache.sh scripts/lib/24.04/setup/php.sh scripts/lib/24.04/setup/mysql.sh \
+  scripts/lib/24.04/setup/modsecurity.sh scripts/lib/24.04/setup/security.sh \
+  scripts/lib/24.04/setup/cron.sh scripts/lib/24.04/setup/sites.sh \
+  tests/test-setup-cron.sh tests/test-setup-sites.sh; do
   [[ -f "$file" ]] || fail "missing $file"
   if ! grep -qF "Version: $version" "$file"; then
     missing+=("$file")

@@ -41,6 +41,10 @@
 # mode as www-data for both launch and sync, and asks whether to keep the result or roll back. There is no
 # default protected-file list; code deployment restores the target branch after the full copy.
 # A lock serializes operations; state and backups are root-only.
+
+# Authorized entry point for the library guard.
+LYQUIX_ENTRYPOINT=1
+
 set -Eeuo pipefail
 
 LIB_DIR="${LIB_DIR:-/usr/local/lib/lyquix}"

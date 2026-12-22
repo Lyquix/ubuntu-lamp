@@ -41,22 +41,27 @@ assert_not_contains "$script" '--location'
 # template, and the same site-auth writer used by site-setup (so fresh installs
 # create the staging credentials this script expects).
 lamp=$(<scripts/lib/24.04/installer.sh)
+cron_module=$(<scripts/lib/24.04/setup/cron.sh)
+sites_module=$(<scripts/lib/24.04/setup/sites.sh)
 cron_template=$(<templates/24.04/cron/root-crontab.tpl)
 assert_contains "$cron_template" '{{WP_CRON_JOB}}'
 assert_not_contains "$cron_template" 'wp-cron.sh'
-assert_contains "$lamp" '* * * * * /usr/local/sbin/wp-cron.sh'
-assert_contains "$lamp" '(( CONFIGURE_WORDPRESS )) && wp_cron_job='
-assert_not_contains "$lamp" "sed -i -e '/WordPress cron/d'"
-assert_contains "$lamp" 'render_template "$TEMPLATE_DIR/cron/root-crontab.tpl"'
-assert_contains "$lamp" '/etc/logrotate.d/lyquix-wp-cron'
-assert_contains "$lamp" '/var/log/lyquix/wp-cron.log {'
-assert_contains "$lamp" 'done < <(resolved_assets "$LYQUIX_ASSET_ROOT" "$LYQUIX_UBUNTU_RELEASE")'
-assert_contains "$lamp" 'install_asset "$src" "$dest" "$mode"'
+assert_contains "$cron_module" '* * * * * /usr/local/sbin/wp-cron.sh'
+assert_contains "$cron_module" 'CONFIGURE_WORDPRESS'
+assert_not_contains "$cron_module" "sed -i -e '/WordPress cron/d'"
+assert_contains "$cron_module" 'render_template "$TEMPLATE_DIR/$CRON_TEMPLATE"'
+assert_contains "$cron_module" 'lyquix-wp-cron'
+assert_contains "$cron_module" '/var/log/lyquix/wp-cron.log {'
+assets_sh=$(<scripts/lib/24.04/setup/assets.sh)
+assert_contains "$lamp" 'assets_apply'
+assert_contains "$assets_sh" 'resolved_assets "$LYQUIX_ASSET_ROOT" "$LYQUIX_UBUNTU_RELEASE"'
+assert_contains "$assets_sh" 'install_asset "$src" "$dest" "$mode"'
 assert_contains "$(<templates/24.04/public_html/wp-config.php.tpl)" "define('DISABLE_WP_CRON', true);"
 # A fresh install writes the staging/development Basic auth that this script reads
-assert_contains "$lamp" 'write_site_auth "$SITE_AUTH_DIR" "${domains[$env]}" "$HTUSER" "$HTPASS"'
+assert_contains "$sites_module" 'write_site_auth "$SITE_AUTH_DIR" "$domain" "$user" "$pass"'
 site_setup=$(<scripts/sbin/24.04/site-setup.sh)
-assert_contains "$site_setup" 'write_site_auth "$SITE_AUTH_DIR" "${domains[$env]}" "$HTUSER" "$HTPASS"'
+assert_contains "$site_setup" 'sites_bundle_install_site_auth_dir'
+assert_contains "$sites_module" 'sites_bundle_install_site_auth_dir'
 assert_not_contains "$site_setup" 'prodsecret'
 
 # The detector needs PHP and its tokenizer; skip cleanly (or fail under
@@ -383,7 +388,8 @@ assert_not_contains "$(cat "$tmp/curl.stdin."* 2>/dev/null || true)" 'prodsecret
 # installer and run through logrotate's debug parser with a temp state file.
 # "size 100M" (not weekly) and "rotate 8" are the intended retention policy.
 if command -v logrotate >/dev/null; then
-  sed -n "/^[[:space:]]*cat >\/etc\/logrotate.d\/lyquix-wp-cron/,/^EOT/p" scripts/lib/24.04/installer.sh | sed '1d;$d' >"$tmp/lyquix-wp-cron.logrotate"
+  ( . scripts/lib/24.04/common.sh; . scripts/lib/24.04/setup/engine.sh; . scripts/lib/24.04/setup/cron.sh
+    _cron_expected_wp_cron_logrotate "$tmp/lyquix-wp-cron.logrotate" )
   assert_contains "$(<"$tmp/lyquix-wp-cron.logrotate")" 'rotate 8'
   assert_contains "$(<"$tmp/lyquix-wp-cron.logrotate")" 'size 100M'
   assert_not_contains "$(<"$tmp/lyquix-wp-cron.logrotate")" 'weekly'
