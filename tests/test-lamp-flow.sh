@@ -95,7 +95,7 @@ retarget() {
 # Assemble the versioned asset tree the curl stub packs into a fake vX.Y.Z tag archive, so the launcher exercises
 # its real tag download/extract/resolve path without network access.
 cp -r templates/24.04/. "$A/templates/24.04/"
-cp scripts/lib/24.04/* "$A/scripts/lib/24.04/"
+cp -R scripts/lib/24.04/* "$A/scripts/lib/24.04/"
 cp scripts/sbin/24.04/* "$A/scripts/sbin/24.04/"
 if [[ $UBUNTU_VERSION == 26.04 ]]; then
   mkdir -p "$A/scripts/lib/26.04" "$A/templates/26.04/imagemagick"
