@@ -4,6 +4,36 @@ Bash scripts to automatically setup LAMP server following best practices.
 
 Version: 6.0.0
 
+## Table of contents
+
+- [How to use](#how-to-use)
+  - [What you need before starting](#what-you-need-before-starting)
+  - [Download and run](#download-and-run)
+  - [Versioned asset trees](#versioned-asset-trees)
+  - [Supported releases](#supported-releases)
+  - [Install choices](#install-choices)
+  - [Install profile (`/etc/lyquix/setup.env`)](#install-profile-etclyquixsetupenv)
+  - [Firewall modes](#firewall-modes)
+  - [Tailnet and console verification gate](#tailnet-and-console-verification-gate)
+  - [Break-glass](#break-glass)
+  - [Generated paths](#generated-paths)
+  - [Repository layout](#repository-layout)
+- [What does this script do?](#what-does-this-script-do)
+- [Installed Software](#installed-software)
+- [Security defaults](#security-defaults)
+- [Apache Configuration](#apache-configuration)
+  - [Caching is owned by the WordPress plugin](#caching-is-owned-by-the-wordpress-plugin)
+- [PHP Configuration](#php-configuration)
+- [MySQL Configuration](#mysql-configuration)
+- [WordPress Cron](#wordpress-cron)
+- [Backups](#backups)
+  - [S3 copy](#s3-copy)
+- [Sample install run](#sample-install-run)
+  - [Before starting](#before-starting)
+  - [Interactive walkthrough](#interactive-walkthrough)
+  - [What changes when you answer no](#what-changes-when-you-answer-no)
+- [Additional utilities](#additional-utilities)
+
 ## How to use
 
 ### What you need before starting
@@ -746,9 +776,12 @@ review `credentials.txt` and copy the generated site files you need from `/root/
 
 The root-run maintenance utilities are installed under `/usr/local/sbin`:
 
-  * `site-setup.sh` — provision another production/staging/development site on an existing server
-  * `secrets-update.sh` — rotate generated site secrets/files and optionally database passwords (WordPress only)
-  * `file-permissions.sh` — normalize site and log ownership/permissions
+  * `site-setup.sh` — provision another production/staging/development site on an existing server; interactive vhosts,
+    databases/users, generated site bundle, Basic auth, site-auth and deploy configuration. See [docs/site-setup.md](docs/site-setup.md).
+  * `secrets-update.sh` — rotate generated site secrets/files and optionally database passwords (WordPress only);
+    validates the bundle before rotating production, staging and development with per-environment rollback. See [docs/secrets-update.md](docs/secrets-update.md).
+  * `file-permissions.sh` — normalize site and log ownership/permissions after deploys or uploads while keeping
+    generated config, `.htpasswd` and logs restricted. See [docs/file-permissions.md](docs/file-permissions.md).
   * `site-sync.sh` — launch (upward code + database + file copy) and sync (downward database + file copy)
     between environments on the same server; uses existing vhosts/`wp-secrets.php`/`deploy-config.php`/`/root/.my.cnf`,
     optional `/etc/lyquix/site-sync.env` table/file rules and hooks, production maintenance mode, backups,
