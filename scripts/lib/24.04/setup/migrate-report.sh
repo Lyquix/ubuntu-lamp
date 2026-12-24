@@ -298,8 +298,8 @@ _migrate_report_rule_diff() { # REFERENCE CANDIDATE
 # Lists saved and live firewall rules that the setup would not render.
 migrate_report_firewall() (
   _migrate_report_load_options
-  # shellcheck source=../firewall.sh
-  . "$_MIGRATE_REPORT_DIR/../firewall.sh" || exit 1
+  # shellcheck source=firewall.sh
+  . "$_MIGRATE_REPORT_DIR/firewall.sh" || exit 1
   if [[ "${USE_TAILNET:-0}" == 1 ]]; then FIREWALL_MODE=tailnet; else FIREWALL_MODE=public; fi
   FIREWALL_TAILSCALE_UDP=1
   TAILNET_CIDR4="" TAILNET_CIDR6=""

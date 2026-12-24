@@ -44,7 +44,8 @@ assert_contains "$release26" 'TAILNET_UBUNTU_SUITE=resolute'
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 fixture="$work/fixture/src/ubuntu-lamp-6.1.0"
-mkdir -p "$fixture/scripts/lib/24.04/shared" "$fixture/scripts/lib/26.04/shared" \
+mkdir -p "$fixture/scripts/lib/24.04/shared" "$fixture/scripts/lib/24.04/setup" \
+  "$fixture/scripts/lib/26.04/shared" \
   "$fixture/scripts/sbin/24.04" "$fixture/templates/24.04/apache2" "$fixture/templates/26.04/apache2"
 cp scripts/lib/24.04/shared/versioning.sh scripts/lib/24.04/shared/release.sh "$fixture/scripts/lib/24.04/shared/"
 cp scripts/lib/26.04/shared/release.sh "$fixture/scripts/lib/26.04/shared/"
@@ -54,8 +55,8 @@ echo cmd >"$fixture/scripts/sbin/24.04/site-setup.sh"
 cat >"$fixture/scripts/lib/24.04/shared/common.sh" <<'EOF'
 trap_err() { exit 1; }
 EOF
-cat >"$fixture/scripts/lib/24.04/installer.sh" <<'EOF'
-installer_main() {
+cat >"$fixture/scripts/lib/24.04/setup/main.sh" <<'EOF'
+setup_main() {
   {
     printf 'release_var=%s\n' "$UBUNTU_RELEASE"
     printf 'codename=%s\n' "$UBUNTU_CODENAME"
@@ -165,12 +166,12 @@ assert_contains "$(<"$case_dir/out")" 'no valid vX.Y.Z release tag found'
 unset tags_json
 noinstaller="$work/noinstaller"
 cp -a "$work/fixture" "$noinstaller"
-rm "$noinstaller/src/ubuntu-lamp-6.1.0/scripts/lib/24.04/installer.sh"
+rm "$noinstaller/src/ubuntu-lamp-6.1.0/scripts/lib/24.04/setup/main.sh"
 tar -czf "$work/noinstaller.tar.gz" -C "$noinstaller/src" ubuntu-lamp-6.1.0
 bundle_override="$work/noinstaller.tar.gz"
 run_case noinstaller ubuntu 24.04 'Ubuntu 24.04 LTS' && rc=0 || rc=$?
-[[ $rc -ne 0 ]] || fail "missing installer.sh must fail"
-assert_contains "$(<"$case_dir/out")" 'release v6.1.0 has no scripts/lib/installer.sh for Ubuntu 24.04'
+[[ $rc -ne 0 ]] || fail "missing setup/main.sh must fail"
+assert_contains "$(<"$case_dir/out")" 'release v6.1.0 has no scripts/lib/setup/main.sh for Ubuntu 24.04'
 unset bundle_override
 
 echo "PASS: Ubuntu release gate"

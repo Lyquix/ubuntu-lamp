@@ -7,7 +7,7 @@
 # It also proves caching is left to the WordPress plugin (no mod_expires) and
 # that the obsolete X-XSS-Protection header is gone.
 #
-# No server is started: every assertion reads scripts/lib/24.04/installer.sh, so this suite is
+# No server is started: every assertion reads scripts/lib/24.04/setup/main.sh, so this suite is
 # fast and runs anywhere. Runtime behavior is covered by test-apache-runtime.sh.
 # External tools: bash, grep.
 
@@ -15,7 +15,7 @@ set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
 
-script=$(<scripts/lib/24.04/installer.sh)
+script=$(<scripts/lib/24.04/setup/main.sh)
 apache_module=$(<scripts/lib/24.04/setup/apache.sh)
 apache_security=$(<templates/24.04/apache2/security.conf.tpl)
 apache_tuning=$(<templates/24.04/apache2/tuning.conf.tpl)
@@ -90,7 +90,7 @@ done
 assert_contains "$apache_module" 'APACHE_MODULES_ENABLE=(headers rewrite ssl proxy_fcgi setenvif mpm_event http2 security2 reqtimeout)'
 assert_contains "$apache_module" 'a2enmod "${APACHE_MODULES_ENABLE[@]}"'
 assert_not_contains "$apache_module" ' expires'
-if grep -nE '^[[:space:]]*a2enmod [a-z]' scripts/lib/24.04/installer.sh scripts/lib/24.04/setup/apache.sh; then
+if grep -nE '^[[:space:]]*a2enmod [a-z]' scripts/lib/24.04/setup/main.sh scripts/lib/24.04/setup/apache.sh; then
   fail "module enable lists must come from APACHE_MODULES_ENABLE"
 fi
 

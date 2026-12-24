@@ -66,7 +66,7 @@ assert_eq 50 "$MAX_CONNECTIONS" "max_connections floor"
 # The shared mysql module renders the template with the computed values, creates the tmpdir and validates the
 # config at its final path, restoring the previous file on failure. These static checks pin the connection between
 # the sizing function and the files/commands that consume it.
-script=$(<scripts/lib/24.04/installer.sh)
+script=$(<scripts/lib/24.04/setup/main.sh)
 mysql_module=$(<scripts/lib/24.04/setup/mysql.sh)
 sites_module=$(<scripts/lib/24.04/setup/sites.sh)
 assert_contains "$script" 'mysql_apply_fresh || die "MySQL configuration is invalid, the previous configuration was kept"'
@@ -94,13 +94,13 @@ assert_contains "$mysql_module" "ALTER USER 'root'@'localhost' IDENTIFIED WITH c
 assert_not_contains "$script$mysql_module" 'IDENTIFIED WITH mysql_native_password'
 assert_contains "$mysql_module" 'LimitNOFILE=65535'
 # The prompt and validator accept 32-character names; a stale "max 16" would reject valid input.
-if grep -nE 'max 16' scripts/lib/24.04/installer.sh scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh; then fail "username prompt must say max 32"; fi
+if grep -nE 'max 16' scripts/lib/24.04/setup/main.sh scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh; then fail "username prompt must say max 32"; fi
 # The installer must not download a my.cnf; the config is generated and validated locally.
 assert_not_contains "$script" 'gist.github.com'
 
 # No password in argv: no -p flag, no MYSQL_PWD, root uses /root/.my.cnf. Command-line passwords are visible to
 # every local user through ps/proc, so this is a hard rule for all three scripts.
-for f in scripts/lib/24.04/installer.sh scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh; do
+for f in scripts/lib/24.04/setup/main.sh scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh; do
   if grep -nE 'mysql[a-z]*( .*)? -p("|'"'"'|\$|[A-Za-z0-9])|--password|MYSQL_PWD|mysql -u root -p' "$f"; then fail "password on a command line in $f"; fi
   if grep -nE 'mysqlrootpsw' "$f" | grep -vE 'read -rsp|ask_password|validate_password_chars|sql_str|write_mysql_cnf|unset mysqlrootpsw'; then fail "root password reused in $f"; fi
 done
@@ -124,7 +124,7 @@ assert_contains "$mysql_module" 'mysql -u root <<SQL'
 # mysql_secure_installation is replaced by the same statements, run without prompts through /root/.my.cnf. The
 # package's interactive tool cannot run unattended, and its exact questions change between versions; the SQL is
 # stable and testable.
-if grep -nE '^[^#]*mysql_secure_installation' scripts/lib/24.04/installer.sh scripts/lib/24.04/setup/mysql.sh; then fail "interactive mysql_secure_installation still called"; fi
+if grep -nE '^[^#]*mysql_secure_installation' scripts/lib/24.04/setup/main.sh scripts/lib/24.04/setup/mysql.sh; then fail "interactive mysql_secure_installation still called"; fi
 assert_contains "$mysql_module" 'mysql_secure_sql | mysql --defaults-extra-file="$MYSQL_CNF"'
 secure_sql=$(mysql_secure_sql)
 assert_contains "$secure_sql" "DELETE FROM mysql.user WHERE User='';"
@@ -137,7 +137,7 @@ assert_eq 'FLUSH PRIVILEGES;' "$(tail -n 1 <<<"$secure_sql")" "privileges reload
 secure_line=$(grep -n 'mysql_secure_sql | mysql' scripts/lib/24.04/setup/mysql.sh | cut -d: -f1)
 cnf_line=$(grep -n 'write_mysql_cnf "$MYSQL_CNF" "$mysqlrootpsw"' scripts/lib/24.04/setup/mysql.sh | cut -d: -f1)
 (( cnf_line < secure_line )) || fail "secure SQL must run after /root/.my.cnf is written"
-if grep -nE 'GRANT (ALL |.*\*\.\*|.*WITH GRANT)' scripts/lib/24.04/installer.sh scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh | grep -v 'GRANT ALL PRIVILEGES ON \\`'; then fail "GRANT changed"; fi
+if grep -nE 'GRANT (ALL |.*\*\.\*|.*WITH GRANT)' scripts/lib/24.04/setup/main.sh scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh | grep -v 'GRANT ALL PRIVILEGES ON \\`'; then fail "GRANT changed"; fi
 
 # Input validation. Identifiers reject shell/SQL metacharacters; passwords reject quote, backslash and whitespace
 # because those break either the single-quoted SQL literal or the double-quoted .my.cnf value.
@@ -238,9 +238,9 @@ assert_contains "$mysql_module" 'mysql_secure_sql'
 assert_contains "$mysql_module" 'ask_nonempty "MySQL host: " MYSQL_HOST'
 assert_contains "$mysql_module" '"$MYSQL_HOST" "$MYSQL_PORT" "$MYSQL_ADMIN_USER"'
 for server_only in 'PACKAGES_MYSQL_SERVER[@]' 'mysql_initialize_root_credentials || die' 'mysql_apply_fresh || die "MySQL configuration is invalid' 'service mysql restart'; do
-  line=$(grep -nF "$server_only" scripts/lib/24.04/installer.sh | head -1 | cut -d: -f1)
+  line=$(grep -nF "$server_only" scripts/lib/24.04/setup/main.sh | head -1 | cut -d: -f1)
   [[ -n "$line" ]] || fail "missing server step: $server_only"
-  branch=$(awk -v n="$line" 'NR<=n && /^(if \(\( INSTALL_MYSQL \)\); then|else|fi)$/ {last=$0} END {print last}' scripts/lib/24.04/installer.sh)
+  branch=$(awk -v n="$line" 'NR<=n && /^(if \(\( INSTALL_MYSQL \)\); then|else|fi)$/ {last=$0} END {print last}' scripts/lib/24.04/setup/main.sh)
   assert_eq 'if (( INSTALL_MYSQL )); then' "$branch" "[$server_only] only runs for a local server"
 done
 for server_only in 'mysql_sizing "$DB_MB" "$PM_MAX_CHILDREN"' 'mysqld --validate-config' 'systemctl restart "$MYSQL_SERVICE"' 'MYSQL_TMPDIR:=/var/lib/mysql/tmp'; do
@@ -259,7 +259,7 @@ for env_name in PRODUCTION STAGING DEVELOPMENT; do
 done
 assert_contains "$provision_sql" "'\${dbusers[\$env]}'@'\${account_host}'"
 assert_not_contains "$provision_sql" "@'localhost'"
-ext_block=$(sed -n '/^else$/,/^fi$/p' scripts/lib/24.04/installer.sh | sed -n '/External server/,$p')
+ext_block=$(sed -n '/^else$/,/^fi$/p' scripts/lib/24.04/setup/main.sh | sed -n '/External server/,$p')
 assert_not_contains "$ext_block" 'MYSQL_HOST=localhost'
 assert_not_contains "$ext_block" 'MYSQL_ACCOUNT_HOST=localhost'
 assert_not_contains "$ext_block" 'PACKAGES_MYSQL_SERVER'
@@ -306,8 +306,8 @@ rm -f "$fenv"; ln -s "$tmp/victim" "$fenv"
 assert_exit_code 1 write_features_env "$fenv" 1 "$me"
 rm -f "$fenv"
 # The installer writes it in the WordPress stage, next to the prompt.
-wp_stage=$(grep -n '^#   STAGE 9 - WORDPRESS AND DEPLOY' scripts/lib/24.04/installer.sh | cut -d: -f1)
-feat_line=$(grep -n '^write_features_env /etc/lyquix/features.env' scripts/lib/24.04/installer.sh | cut -d: -f1)
+wp_stage=$(grep -n '^#   STAGE 9 - WORDPRESS AND DEPLOY' scripts/lib/24.04/setup/main.sh | cut -d: -f1)
+feat_line=$(grep -n '^write_features_env /etc/lyquix/features.env' scripts/lib/24.04/setup/main.sh | cut -d: -f1)
 [[ -n "$feat_line" ]] && (( wp_stage < feat_line )) || fail "features.env must be written in the WordPress stage"
 
 # activate_mysql_config installs the new config at its final path before validating it. validator_ok checks the

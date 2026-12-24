@@ -40,7 +40,7 @@ assert_not_contains "$script" '--location'
 # detector installed beside the script, DISABLE_WP_CRON set in the WordPress
 # template, and the same site-auth writer used by site-setup (so fresh installs
 # create the staging credentials this script expects).
-lamp=$(<scripts/lib/24.04/installer.sh)
+lamp=$(<scripts/lib/24.04/setup/main.sh)
 cron_module=$(<scripts/lib/24.04/setup/cron.sh)
 sites_module=$(<scripts/lib/24.04/setup/sites.sh)
 cron_template=$(<templates/24.04/cron/root-crontab.tpl)

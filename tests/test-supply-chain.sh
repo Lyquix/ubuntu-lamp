@@ -18,7 +18,7 @@ cd "$(dirname "$0")/.."
 
 # Static checks first: these depend only on the installer source and catch a
 # reverted pin even when the behavioural section cannot run.
-script=$(<scripts/lib/24.04/installer.sh)
+script=$(<scripts/lib/24.04/setup/main.sh)
 modsecurity_sh=$(<scripts/lib/24.04/setup/modsecurity.sh)
 launcher=$(<lamp-ubuntu.sh)
 
@@ -58,7 +58,7 @@ migration=(scripts/lib/24.04/setup/migrate-{common,report,gateway,ssh-wrapper,pa
 for file in "${migration[@]}"; do
   [[ -f "$file" ]] || fail "missing $file"
 done
-unexpected=$(grep -nE 'https?://[^ ]*/master/' "${migration[@]}" lamp-ubuntu.sh scripts/lib/24.04/installer.sh \
+unexpected=$(grep -nE 'https?://[^ ]*/master/' "${migration[@]}" lamp-ubuntu.sh scripts/lib/24.04/setup/main.sh \
   scripts/lib/24.04/setup/modsecurity.sh scripts/lib/24.04/setup/security.sh \
   scripts/lib/24.04/setup/sites.sh \
   scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh \

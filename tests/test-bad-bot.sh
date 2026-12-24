@@ -11,7 +11,7 @@
 # Fakes: curl (serves tests/fixtures/bad-bot by URL basename, records downloads
 # and can fail), apachectl (records configtest, captures the candidate config
 # and the live file at -t time, can reject either test), service and crontab.
-# Installer snippets are extracted verbatim from scripts/lib/24.04/installer.sh and run
+# Installer snippets are extracted verbatim from scripts/lib/24.04/setup/main.sh and run
 # against a temp Apache tree, so the wiring is tested, not reimplemented.
 # External tools: bash, sed, grep, awk, find, flock, curl. The final runtime
 # phases need a real Apache (mod_setenvif), a non-loopback address and a free
@@ -463,7 +463,7 @@ cmp -s "$work/after-first.conf" "$srv_conf" || fail "rerun changed the managed /
 
 # --- installer: the bad-bot cron job is scheduled exactly once -----------------------------------
 # Fake crontab reads/writes a file. The installer snippet is extracted from
-# scripts/lib/24.04/installer.sh and sourced twice: the 05:00 entry must be installed once, not
+# scripts/lib/24.04/setup/main.sh and sourced twice: the 05:00 entry must be installed once, not
 # duplicated, and unrelated jobs must survive untouched.
 mkdir -p "$work/cron"
 cat >"$work/bin/crontab" <<'FAKE'
@@ -486,7 +486,7 @@ assert_eq 1 "$(grep -c 'other-job' "$FAKE_CRONTAB")" "unrelated cron entry kept"
 # --- installer wiring ----------------------------------------------------------------------------
 # Static checks on the final installer: the generator is installed and included,
 # a failed run produces an end-of-run warning, the cron entry is present, and the log has a rotation rule.
-installer=$(<scripts/lib/24.04/installer.sh)
+installer=$(<scripts/lib/24.04/setup/main.sh)
 apache_module=$(<scripts/lib/24.04/setup/apache.sh)
 modsecurity_module=$(<scripts/lib/24.04/setup/modsecurity.sh)
 cron_module=$(<scripts/lib/24.04/setup/cron.sh)

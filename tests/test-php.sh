@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Version: 6.0.0
 # Tests set_php_ini (the ini editor in scripts/lib/24.04/shared/common.sh) and the PHP hardening directives that
-# scripts/lib/24.04/installer.sh applies through it.
+# scripts/lib/24.04/setup/main.sh applies through it.
 #
 # What this proves: set_php_ini replaces active and commented-out directives in place, appends keys that are
 # absent, and is idempotent; the installer applies the documented hardening values to a managed FPM conf.d
@@ -67,7 +67,7 @@ fi
 # ${PHP_VERSION} because that is how the path is written in the module, which also pins that the directive is
 # applied to the versioned PHP tree rather than a hard-coded version.
 script=$(<scripts/lib/24.04/setup/php.sh)
-assert_contains "$(<scripts/lib/24.04/installer.sh)" 'php_apply_fresh || die "cannot configure PHP"'
+assert_contains "$(<scripts/lib/24.04/setup/main.sh)" 'php_apply_fresh || die "cannot configure PHP"'
 assert_contains "$script" 'PHP_INI_FILE:=/etc/php/${PHP_VERSION}/fpm/conf.d/99-lyquix.ini'
 assert_not_contains "$script" 'set_php_ini /etc/php/${PHP_VERSION}/fpm/php.ini'
 assert_not_contains "$script" 'php.ini.orig'

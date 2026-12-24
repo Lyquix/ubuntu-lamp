@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Version: 6.0.0
-# Static structure checks for scripts/lib/24.04/installer.sh: the visible stage banners, the stage each
+# Static structure checks for scripts/lib/24.04/setup/main.sh: the visible stage banners, the stage each
 # feature prompt belongs to, the Apache package install location, and the absence of
 # environment-variable overrides in production code.
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
 
-script=$(<scripts/lib/24.04/installer.sh)
+script=$(<scripts/lib/24.04/setup/main.sh)
 common=$(<scripts/lib/24.04/shared/common.sh)
 
 starts=(
@@ -26,13 +26,13 @@ starts=(
   'STAGE 13 - WARNINGS AND FINAL STATUS'
 )
 
-line_of() { grep -nF -- "$1" scripts/lib/24.04/installer.sh | head -1 | cut -d: -f1 || true; }
+line_of() { grep -nF -- "$1" scripts/lib/24.04/setup/main.sh | head -1 | cut -d: -f1 || true; }
 
 prev=0
 for stage in "${starts[@]}"; do
   start=$(line_of "#   $stage")
   [[ -n "$start" ]] || fail "missing stage start banner: $stage"
-  [[ $(grep -cF -- "#   $stage" scripts/lib/24.04/installer.sh) -eq 1 ]] || fail "duplicate stage start banner: $stage"
+  [[ $(grep -cF -- "#   $stage" scripts/lib/24.04/setup/main.sh) -eq 1 ]] || fail "duplicate stage start banner: $stage"
   (( start > prev )) || fail "stage start is out of order: $stage"
   prev=$start
 done
@@ -46,14 +46,14 @@ done
 # Apache packages belong to the web-tier stage, not Utilities; the package arrays live in the shared module.
 packages_sh=$(<scripts/lib/24.04/setup/packages.sh)
 assert_contains "$packages_sh" 'PACKAGES_APACHE=("apache2" "apachetop" "libapache2-mod-security2")'
-apache=$(grep -nF -- 'PACKAGES_APACHE[@]' scripts/lib/24.04/installer.sh | head -1 | cut -d: -f1 || true)
+apache=$(grep -nF -- 'PACKAGES_APACHE[@]' scripts/lib/24.04/setup/main.sh | head -1 | cut -d: -f1 || true)
 web_start=$(line_of '#   STAGE 5 - WEB TIER - APACHE AND PHP')
 web_next=$(line_of '#   STAGE 6 - CERTBOT')
 util_start=$(line_of '#   STAGE 4 - UTILITIES AND UNATTENDED UPGRADES')
 util_next=$(line_of '#   STAGE 5 - WEB TIER - APACHE AND PHP')
 [[ -n "$apache" ]] || fail "Apache package install call is missing"
 (( apache > web_start && apache < web_next )) || fail "Apache packages are not installed in the web-tier stage"
-[[ $(grep -cF -- 'PACKAGES_APACHE[@]' scripts/lib/24.04/installer.sh) -eq 1 ]] || fail "Apache packages installed outside the web-tier stage"
+[[ $(grep -cF -- 'PACKAGES_APACHE[@]' scripts/lib/24.04/setup/main.sh) -eq 1 ]] || fail "Apache packages installed outside the web-tier stage"
 
 # Each feature prompt sits in its own stage.
 mysql_prompt=$(line_of 'ask_yes_no "Install MySQL server on this host?"')

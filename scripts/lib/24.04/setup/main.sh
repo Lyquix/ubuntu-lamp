@@ -76,7 +76,7 @@ if [[ "${BASH_SOURCE[0]}" == "$0" || "${LYQUIX_ENTRYPOINT:-}" != 1 ]]; then
   exit 1
 fi
 
-installer_main() {
+setup_main() {
 # Welcome and instructions. The launcher has already validated the release tag archive; this is the first
 # interactive check before any asset is installed or any system file is changed.
 printf '\n\n********************************************************************************\n\n'

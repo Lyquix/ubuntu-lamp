@@ -91,7 +91,7 @@ chmod +x "$stubs"/*
 # ---------------------------------------------------------------------------
 modsec_sh=$(<scripts/lib/24.04/setup/modsecurity.sh)
 security_sh=$(<scripts/lib/24.04/setup/security.sh)
-installer=$(<scripts/lib/24.04/installer.sh)
+installer=$(<scripts/lib/24.04/setup/main.sh)
 
 for module in scripts/lib/24.04/setup/modsecurity.sh scripts/lib/24.04/setup/security.sh; do
   [[ -f "$module" ]] || fail "missing $module"
@@ -124,14 +124,85 @@ assert_contains "$installer" 'modsecurity_apply_fresh'
 assert_contains "$installer" 'security_apply_fresh'
 assert_contains "$installer" 'ask_yes_no "Use the Headscale tailnet for SSH?"'
 # Stage 10 calls the modules in the original security order: ImageMagick, ModSecurity/bad-bot, tailnet/SSH.
-sec_start=$(grep -n '#   STAGE 10 - SECURITY' scripts/lib/24.04/installer.sh | cut -d: -f1)
-sec_end=$(grep -n '#   STAGE 11 - BACKUPS' scripts/lib/24.04/installer.sh | cut -d: -f1)
-img_call=$(grep -n 'security_apply_image_policy' scripts/lib/24.04/installer.sh | head -1 | cut -d: -f1)
-mod_call=$(grep -n 'modsecurity_apply_fresh' scripts/lib/24.04/installer.sh | head -1 | cut -d: -f1)
-prompt_line=$(grep -n 'ask_yes_no "Use the Headscale tailnet for SSH?"' scripts/lib/24.04/installer.sh | cut -d: -f1)
-sec_call=$(grep -n '^security_apply_fresh ' scripts/lib/24.04/installer.sh | head -1 | cut -d: -f1)
+sec_start=$(grep -n '#   STAGE 10 - SECURITY' scripts/lib/24.04/setup/main.sh | cut -d: -f1)
+sec_end=$(grep -n '#   STAGE 11 - BACKUPS' scripts/lib/24.04/setup/main.sh | cut -d: -f1)
+img_call=$(grep -n 'security_apply_image_policy' scripts/lib/24.04/setup/main.sh | head -1 | cut -d: -f1)
+mod_call=$(grep -n 'modsecurity_apply_fresh' scripts/lib/24.04/setup/main.sh | head -1 | cut -d: -f1)
+prompt_line=$(grep -n 'ask_yes_no "Use the Headscale tailnet for SSH?"' scripts/lib/24.04/setup/main.sh | cut -d: -f1)
+sec_call=$(grep -n '^security_apply_fresh ' scripts/lib/24.04/setup/main.sh | head -1 | cut -d: -f1)
 (( sec_start < img_call && img_call < mod_call && mod_call < prompt_line && prompt_line < sec_call && sec_call < sec_end )) \
   || fail "Stage 10 module call order changed"
+
+# Archive-context helper resolution: security.sh resolves firewall/tailnet helpers from the validated asset tree
+# when LYQUIX_ASSET_ROOT/LYQUIX_UBUNTU_RELEASE and resolve_asset are available, keeps explicit environment
+# overrides, and falls back to installed defaults for standalone use.
+res_dir="$work/helper-resolution"
+res_archive="$res_dir/archive"
+res_installed="$res_dir/installed"
+mkdir -p "$res_archive/scripts/lib/24.04/setup" "$res_archive/scripts/lib/24.04/shared" \
+  "$res_installed/setup" "$res_dir/log"
+cp scripts/lib/24.04/shared/versioning.sh "$res_archive/scripts/lib/24.04/shared/versioning.sh"
+cat >"$res_archive/scripts/lib/24.04/setup/firewall.sh" <<EOF
+# Version: 6.0.0
+printf 'archive-firewall\n' >>"$res_dir/log/sourced"
+firewall_setup() { :; }
+EOF
+cat >"$res_archive/scripts/lib/24.04/setup/tailnet.sh" <<EOF
+# Version: 6.0.0
+printf 'archive-tailnet\n' >>"$res_dir/log/sourced"
+tailnet_setup() { :; }
+EOF
+cat >"$res_installed/setup/firewall.sh" <<EOF
+# Version: 6.0.0
+printf 'installed-firewall\n' >>"$res_dir/log/sourced"
+firewall_setup() { :; }
+EOF
+cat >"$res_installed/setup/tailnet.sh" <<EOF
+# Version: 6.0.0
+printf 'installed-tailnet\n' >>"$res_dir/log/sourced"
+tailnet_setup() { :; }
+EOF
+(
+  export LYQUIX_ENTRYPOINT=1 TMPDIR="$work/tmp"
+  export LYQUIX_ASSET_ROOT="$res_archive" LYQUIX_UBUNTU_RELEASE=24.04
+  unset SECURITY_FIREWALL_LIB SECURITY_TAILNET_LIB
+  . scripts/lib/24.04/shared/common.sh
+  . scripts/lib/24.04/shared/engine.sh
+  . scripts/lib/24.04/shared/release.sh
+  . scripts/lib/24.04/shared/versioning.sh
+  . scripts/lib/24.04/setup/security.sh
+  [[ "$SECURITY_FIREWALL_LIB" == "$res_archive/scripts/lib/24.04/setup/firewall.sh" ]] || exit 1
+  [[ "$SECURITY_TAILNET_LIB" == "$res_archive/scripts/lib/24.04/setup/tailnet.sh" ]] || exit 1
+  _security_source_firewall || exit 1
+  _security_tailnet_apply fresh 0 || exit 1
+  printf '%s\n%s\n' "$SECURITY_FIREWALL_LIB" "$SECURITY_TAILNET_LIB" >"$res_dir/resolved"
+) || fail "archive-context security helper resolution failed"
+assert_eq "$res_archive/scripts/lib/24.04/setup/firewall.sh" "$(sed -n 1p "$res_dir/resolved")" "archive firewall helper path"
+assert_eq "$res_archive/scripts/lib/24.04/setup/tailnet.sh" "$(sed -n 2p "$res_dir/resolved")" "archive tailnet helper path"
+assert_eq $'archive-firewall\narchive-tailnet' "$(<"$res_dir/log/sourced")" "archive helpers were not sourced"
+(
+  export LYQUIX_ENTRYPOINT=1 TMPDIR="$work/tmp"
+  export LYQUIX_ASSET_ROOT="$res_archive" LYQUIX_UBUNTU_RELEASE=24.04
+  export SECURITY_FIREWALL_LIB="$res_installed/setup/firewall.sh"
+  export SECURITY_TAILNET_LIB="$res_installed/setup/tailnet.sh"
+  . scripts/lib/24.04/shared/common.sh
+  . scripts/lib/24.04/shared/engine.sh
+  . scripts/lib/24.04/shared/release.sh
+  . scripts/lib/24.04/shared/versioning.sh
+  . scripts/lib/24.04/setup/security.sh
+  [[ "$SECURITY_FIREWALL_LIB" == "$res_installed/setup/firewall.sh" ]] || exit 1
+  [[ "$SECURITY_TAILNET_LIB" == "$res_installed/setup/tailnet.sh" ]] || exit 1
+) || fail "explicit security helper environment overrides did not win"
+(
+  export LYQUIX_ENTRYPOINT=1 TMPDIR="$work/tmp"
+  unset LYQUIX_ASSET_ROOT LYQUIX_UBUNTU_RELEASE SECURITY_FIREWALL_LIB SECURITY_TAILNET_LIB
+  . scripts/lib/24.04/shared/common.sh
+  . scripts/lib/24.04/shared/engine.sh
+  . scripts/lib/24.04/shared/release.sh
+  . scripts/lib/24.04/setup/security.sh
+  [[ "$SECURITY_FIREWALL_LIB" == /usr/local/lib/lyquix/setup/firewall.sh ]] || exit 1
+  [[ "$SECURITY_TAILNET_LIB" == /usr/local/lib/lyquix/setup/tailnet.sh ]] || exit 1
+) || fail "standalone security helper fallback changed"
 
 # ---------------------------------------------------------------------------
 # ImageMagick policy for 24.04 and 26.04
@@ -160,7 +231,7 @@ for rel in 24.04 26.04; do
     export SECURITY_SSHD_DROPIN_DIR="$work/im-$rel-sshd.d"
     export SECURITY_TAILNET_ENV_FILE="$work/im-$rel-tailnet.env" TAILNET_ENV_FILE="$work/im-$rel-tailnet.env"
     export SECURITY_SETUP_ENV_FILE="$work/im-$rel-setup.env"
-    export SECURITY_FIREWALL_LIB="$PWD/scripts/lib/24.04/firewall.sh"
+    export SECURITY_FIREWALL_LIB="$PWD/scripts/lib/24.04/setup/firewall.sh"
     export FIREWALL_RULES_DIR="$work/im-$rel-iptables" FIREWALL_WORK_DIR="$work/im-$rel-fw"
     export SECURITY_FAIL2BAN_JAIL="$work/im-$rel-jail.local"
     . scripts/lib/24.04/setup/security.sh
@@ -205,7 +276,7 @@ im_extra_env() {
   export SECURITY_SSHD_DROPIN_DIR="$work/im-extra-sshd.d"
   export SECURITY_TAILNET_ENV_FILE="$work/im-extra-tailnet.env" TAILNET_ENV_FILE="$work/im-extra-tailnet.env"
   export SECURITY_SETUP_ENV_FILE="$work/im-extra-setup.env"
-  export SECURITY_FIREWALL_LIB="$PWD/scripts/lib/24.04/firewall.sh"
+  export SECURITY_FIREWALL_LIB="$PWD/scripts/lib/24.04/setup/firewall.sh"
   export FIREWALL_RULES_DIR="$work/im-extra-iptables" FIREWALL_WORK_DIR="$work/im-extra-fw"
   export SECURITY_FAIL2BAN_JAIL="$work/im-extra-jail.local"
   . scripts/lib/24.04/setup/security.sh
@@ -618,7 +689,7 @@ run_sec() { # run_sec FUNCTION [ARGS...]
     export SECURITY_TAILNET_ENV_FILE="$sec_root/etc/lyquix/tailnet.env"
     export TAILNET_ENV_FILE="$SECURITY_TAILNET_ENV_FILE"
     export SECURITY_SETUP_ENV_FILE="$sec_root/etc/lyquix/setup.env"
-    export SECURITY_TAILNET_LIB="$PWD/scripts/lib/24.04/tailnet.sh"
+    export SECURITY_TAILNET_LIB="$PWD/scripts/lib/24.04/setup/tailnet.sh"
     export SECURITY_FIREWALL_LIB="$sec_root/lib/firewall.sh"
     export FIREWALL_RULES_DIR="$sec_root/etc/iptables" FIREWALL_WORK_DIR="$sec_root/fw"
     export SECURITY_FAIL2BAN_JAIL="$sec_root/etc/fail2ban/jail.local"
@@ -668,7 +739,7 @@ apply_tailnet() {
     export SECURITY_TAILNET_ENV_FILE="$sec_root/etc/lyquix/tailnet.env"
     export TAILNET_ENV_FILE="$SECURITY_TAILNET_ENV_FILE"
     export SECURITY_SETUP_ENV_FILE="$sec_root/etc/lyquix/setup.env"
-    export SECURITY_TAILNET_LIB="$PWD/scripts/lib/24.04/tailnet.sh"
+    export SECURITY_TAILNET_LIB="$PWD/scripts/lib/24.04/setup/tailnet.sh"
     export SECURITY_FIREWALL_LIB="$sec_root/lib/firewall.sh"
     export FIREWALL_RULES_DIR="$sec_root/etc/iptables" FIREWALL_WORK_DIR="$sec_root/fw"
     export SECURITY_FAIL2BAN_JAIL="$sec_root/etc/fail2ban/jail.local"
@@ -734,7 +805,7 @@ apply_public() {
     export SECURITY_TAILNET_ENV_FILE="$sec_root/etc/lyquix/tailnet.env"
     export TAILNET_ENV_FILE="$SECURITY_TAILNET_ENV_FILE"
     export SECURITY_SETUP_ENV_FILE="$sec_root/etc/lyquix/setup.env"
-    export SECURITY_TAILNET_LIB="$PWD/scripts/lib/24.04/tailnet.sh"
+    export SECURITY_TAILNET_LIB="$PWD/scripts/lib/24.04/setup/tailnet.sh"
     export SECURITY_FIREWALL_LIB="$sec_root/lib/firewall.sh"
     export FIREWALL_RULES_DIR="$sec_root/etc/iptables" FIREWALL_WORK_DIR="$sec_root/fw"
     export SECURITY_FAIL2BAN_JAIL="$sec_root/etc/fail2ban/jail.local"

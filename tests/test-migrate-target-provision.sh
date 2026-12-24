@@ -65,7 +65,7 @@ MIGRATE_WPCLI_ENV="$work/wpcli3.env" assert_exit_code 1 migrate_target_choose_en
 # --- Payload fixture ---
 
 . scripts/lib/24.04/setup/sites.sh
-. scripts/lib/24.04/tailnet.sh
+. scripts/lib/24.04/setup/tailnet.sh
 ssh-keygen -q -t ed25519 -N '' -C operator -f "$work/key"
 pubkey=$(<"$work/key.pub")
 g=example.com

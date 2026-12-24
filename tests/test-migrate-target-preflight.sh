@@ -432,7 +432,7 @@ mkdir -p "$fixture/scripts/sbin/24.04" "$fixture/templates/24.04/apache2" "$fixt
 cp -R scripts/lib/24.04 scripts/lib/26.04 "$fixture/scripts/lib/"
 echo cmd >"$fixture/scripts/sbin/24.04/site-setup.sh"
 echo tpl >"$fixture/templates/24.04/apache2/a.tpl"
-echo 'installer_main() { :; }; echo installer-sourced >>"$LOG"' >"$fixture/scripts/lib/24.04/installer.sh"
+echo 'setup_main() { :; }; echo installer-sourced >>"$LOG"' >"$fixture/scripts/lib/24.04/setup/main.sh"
 sed -i 's/^migrate_require_root() .*/migrate_require_root() { :; }/' "$fixture/scripts/lib/24.04/setup/migrate-common.sh"
 tar -czf "$work/real.tar.gz" -C "$work/fixture/src" ubuntu-lamp-6.1.0
 cat >"$fixture/scripts/lib/24.04/setup/migrate-target.sh" <<'SH'

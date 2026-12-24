@@ -63,7 +63,7 @@ sites_module=$(<scripts/lib/24.04/setup/sites.sh)
 assert_contains "$sites_module" 'htaccess.base.tpl'
 assert_contains "$sites_module" 'htaccess.nonwordpress.tpl'
 assert_contains "$sites_module" '"$bundle/.htaccess" 0600'
-assert_contains "$(<scripts/lib/24.04/installer.sh)" 'sites_bundle_render "$SETUP_DIR" --fresh'
+assert_contains "$(<scripts/lib/24.04/setup/main.sh)" 'sites_bundle_render "$SETUP_DIR" --fresh'
 for script in scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh; do
   assert_contains "$(<"$script")" 'sites_bundle_render_to "$SETUP_DIR" "$domain" fresh'
 done
@@ -75,12 +75,12 @@ assert_contains "$(<scripts/lib/24.04/shared/common.sh)" 'dests+=("$site_dir/pub
 assert_contains "$(<scripts/lib/24.04/shared/common.sh)" 'dests+=("$site_dir/.htpasswd"); modes+=(0640)'
 # The three callers must delegate to that single implementation. Failing when a script grows its own installer
 # function prevents the copies from drifting and installing different modes or file sets.
-assert_contains "$(<scripts/lib/24.04/installer.sh)" 'install_site_files "$SETUP_DIR/$domain"'
+assert_contains "$(<scripts/lib/24.04/setup/main.sh)" 'install_site_files "$SETUP_DIR/$domain"'
 assert_contains "$sites_module" 'install_site_files "$bundle" "$site_dir"'
 for script in scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh; do
   assert_contains "$(<"$script")" 'install_site_files "$SETUP_DIR" '
 done
-for script in scripts/sbin/24.04/site-setup.sh scripts/lib/24.04/installer.sh scripts/sbin/24.04/secrets-update.sh scripts/lib/24.04/setup/sites.sh; do
+for script in scripts/sbin/24.04/site-setup.sh scripts/lib/24.04/setup/main.sh scripts/sbin/24.04/secrets-update.sh scripts/lib/24.04/setup/sites.sh; do
   if grep -nE '^(install_generated_files?|install_site_files)\(\)' "$script"; then fail "$script defines its own site file installer"; fi
 done
 
@@ -88,7 +88,7 @@ done
 # The denies are deliberately centralized in the site's .htaccess so they ship with the files and apply only to
 # the intended paths. A `Require all denied` in the vhost would apply to the whole document root and lock the
 # site out, so none of the installers may emit one.
-for script in scripts/lib/24.04/installer.sh scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh; do
+for script in scripts/lib/24.04/setup/main.sh scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh; do
   assert_not_contains "$(<"$script")" 'Require all denied'
 done
 

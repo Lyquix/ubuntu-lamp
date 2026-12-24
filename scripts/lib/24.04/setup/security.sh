@@ -72,8 +72,22 @@ fi
 : "${SECURITY_TAILNET_ENV_FILE:=${TAILNET_ENV_FILE:-/etc/lyquix/tailnet.env}}"
 : "${TAILNET_ENV_FILE:=$SECURITY_TAILNET_ENV_FILE}"
 : "${SECURITY_SETUP_ENV_FILE:=/etc/lyquix/setup.env}"
-: "${SECURITY_TAILNET_LIB:=/usr/local/lib/lyquix/tailnet.sh}"
-: "${SECURITY_FIREWALL_LIB:=/usr/local/lib/lyquix/firewall.sh}"
+: "${SECURITY_TAILNET_LIB:=}"
+: "${SECURITY_FIREWALL_LIB:=}"
+# In archive/fresh-update context resolve the helper libraries from the validated
+# asset tree, falling back to the installed copies for standalone use. Explicit
+# environment overrides always win.
+if [[ -n "${LYQUIX_ASSET_ROOT:-}" && -n "${LYQUIX_UBUNTU_RELEASE:-}" ]] \
+  && declare -F resolve_asset >/dev/null 2>&1; then
+  if [[ -z "$SECURITY_TAILNET_LIB" ]]; then
+    SECURITY_TAILNET_LIB=$(resolve_asset "$LYQUIX_ASSET_ROOT" scripts/lib setup/tailnet.sh "$LYQUIX_UBUNTU_RELEASE" 2>/dev/null || true)
+  fi
+  if [[ -z "$SECURITY_FIREWALL_LIB" ]]; then
+    SECURITY_FIREWALL_LIB=$(resolve_asset "$LYQUIX_ASSET_ROOT" scripts/lib setup/firewall.sh "$LYQUIX_UBUNTU_RELEASE" 2>/dev/null || true)
+  fi
+fi
+: "${SECURITY_TAILNET_LIB:=/usr/local/lib/lyquix/setup/tailnet.sh}"
+: "${SECURITY_FIREWALL_LIB:=/usr/local/lib/lyquix/setup/firewall.sh}"
 : "${SECURITY_IPTABLES_DIR:=/etc/iptables}"
 : "${SECURITY_FAIL2BAN_JAIL:=/etc/fail2ban/jail.local}"
 : "${SECURITY_FAIL2BAN_CLIENT:=fail2ban-client}"

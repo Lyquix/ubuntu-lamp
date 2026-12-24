@@ -95,7 +95,7 @@ export MODSEC_OWNER="\$(id -un)" MODSEC_GROUP="\$(id -gn)" ENGINE_DRY_RUN=0
 engine_init 0 "$srv/engine-backup" || exit 1
 EOF
 printf '_modsecurity_apply_config fresh\n' >"$tmp/modsec.sh"
-sed -n '/^# Declare associative array of domains\./,/^# Create directories; only the web directories/p' scripts/lib/24.04/installer.sh \
+sed -n '/^# Declare associative array of domains\./,/^# Create directories; only the web directories/p' scripts/lib/24.04/setup/main.sh \
   | retarget >"$tmp/vhosts.sh"
 grep -q 'lyquix-nonprod.conf' "$tmp/vhosts.sh" || fail "could not extract the installer's virtual host steps"
 retarget scripts/lib/24.04/setup/sites.sh >"$tmp/sites.sh"

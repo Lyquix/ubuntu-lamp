@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.."
 . tests/lib.sh
 
 # Read the installer once; the static assertions below inspect it without executing it.
-script=$(<scripts/lib/24.04/installer.sh)
+script=$(<scripts/lib/24.04/setup/main.sh)
 security_module=$(<scripts/lib/24.04/setup/security.sh)
 sites_module=$(<scripts/lib/24.04/setup/sites.sh)
 
@@ -30,19 +30,19 @@ assert_contains "$script" 'sites_fetch_encrypted_salts "$domain" "$ENC_KEY"'
 
 # The old local log_msg, LOGMSG array and DEBUG trap are gone: they bypassed the shared logger, and a DEBUG trap
 # that echoed every command would print secrets. Both must stay out of the installer.
-if grep -nE '^log_msg\(\)|LOGMSG|trap .* DEBUG|trap_error' scripts/lib/24.04/installer.sh; then
+if grep -nE '^log_msg\(\)|LOGMSG|trap .* DEBUG|trap_error' scripts/lib/24.04/setup/main.sh; then
   fail "old log_msg/DEBUG trap still present"
 fi
 
 # No secret is ever passed to log_msg. Scanning call sites is exact enough here because every secret variable is
 # named: once a value reaches the log it persists in the setup directory and ends up in bug reports.
-if grep -nE 'log_msg.*(ENC_KEY|ENC_IV|ENCKEY|ENCIV|dbpass|HTPASS|HTPASSWD|ACCESS_TOKEN|tokens\[|\$value|\$salt|encrypted_|Encryption|dbname|dbuser|dbpass)' scripts/lib/24.04/installer.sh; then
+if grep -nE 'log_msg.*(ENC_KEY|ENC_IV|ENCKEY|ENCIV|dbpass|HTPASS|HTPASSWD|ACCESS_TOKEN|tokens\[|\$value|\$salt|encrypted_|Encryption|dbname|dbuser|dbpass)' scripts/lib/24.04/setup/main.sh; then
   fail "secret passed to log_msg"
 fi
 
 # No generated file or setup directory is handed to the web user: the web process could then rewrite its own
 # wp-config.php or read the plaintext bundle before it is installed.
-if grep -nE 'chown +(-R +)?www-data(:www-data)? +"?\$SETUP_DIR' scripts/lib/24.04/installer.sh; then
+if grep -nE 'chown +(-R +)?www-data(:www-data)? +"?\$SETUP_DIR' scripts/lib/24.04/setup/main.sh; then
   fail "setup directory chowned to www-data"
 fi
 
@@ -51,10 +51,10 @@ fi
 for name in wp-secrets.php wp-config.php deploy-config.php htaccess.base htaccess.404 htaccess.redirects htaccess.development htaccess.staging htaccess.production; do
   assert_contains "$sites_module" "$name"
 done
-if grep -nE "WP_SECRETS=|WP_CONFIG=|HTACCESS=\"|DEPLOYCONFIG=" scripts/lib/24.04/installer.sh; then
+if grep -nE "WP_SECRETS=|WP_CONFIG=|HTACCESS=\"|DEPLOYCONFIG=" scripts/lib/24.04/setup/main.sh; then
   fail "inline generated-file heredoc still present"
 fi
-if grep -nE 'openssl enc -aes-256-cbc' scripts/lib/24.04/installer.sh; then
+if grep -nE 'openssl enc -aes-256-cbc' scripts/lib/24.04/setup/main.sh; then
   fail "legacy fixed-IV encryption still used"
 fi
 
@@ -71,7 +71,7 @@ assert_contains "$script" 'if ! hosts_has_entry 127.0.1.1 "$host"; then'
 assert_contains "$script" 'if ! hosts_has_entry ::1 "$host"; then'
 
 assert_exit_code 0 bash -n lamp-ubuntu.sh
-assert_exit_code 0 bash -n scripts/lib/24.04/installer.sh
+assert_exit_code 0 bash -n scripts/lib/24.04/setup/main.sh
 
 # Encryption key/IV live in the single 0600 root-only Apache conf, not in apache2.conf. apache2.conf and the vhosts
 # are world-readable, so hiding the SetEnv include is what keeps the key out of unprivileged processes.
@@ -85,13 +85,13 @@ assert_contains "$apache_module" 'chmod 600 "$out"'
 assert_contains "$apache_module" 'engine_manage_file "$APACHE_CONF" "$tmp/lyquix.conf" 0600'
 assert_contains "$apache_module" 'APACHE_CONFS_ENABLE=(lyquix)'
 assert_contains "$apache_module" 'a2enconf "${APACHE_CONFS_ENABLE[@]}"'
-if grep -nE 'SetEnv WPCONFIG_ENC(KEY|IV)|REPLACE=.*ENC_(KEY|IV)' scripts/lib/24.04/installer.sh scripts/lib/24.04/setup/apache.sh; then
+if grep -nE 'SetEnv WPCONFIG_ENC(KEY|IV)|REPLACE=.*ENC_(KEY|IV)' scripts/lib/24.04/setup/main.sh scripts/lib/24.04/setup/apache.sh; then
   fail "ENC key/IV still written into apache2.conf"
 fi
 # The include must be enabled before the first site: enabling a vhost whose SetEnv is not yet defined would make
 # configtest and the first requests run without an encryption key.
-apache_call=$(grep -n 'apache_apply_fresh' scripts/lib/24.04/installer.sh | head -1 | cut -d: -f1)
-vhost=$(grep -n '^a2ensite ' scripts/lib/24.04/installer.sh | head -1 | cut -d: -f1)
+apache_call=$(grep -n 'apache_apply_fresh' scripts/lib/24.04/setup/main.sh | head -1 | cut -d: -f1)
+vhost=$(grep -n '^a2ensite ' scripts/lib/24.04/setup/main.sh | head -1 | cut -d: -f1)
 (( apache_call < vhost )) || fail "lyquix.conf must be enabled before the sites"
 assert_contains "$(<scripts/sbin/24.04/site-setup.sh)" '$2=="WPCONFIG_ENCKEY" {print $3; exit}'"'"
 assert_contains "$(<scripts/sbin/24.04/site-setup.sh)" '$2=="WPCONFIG_ENCIV" {print $3; exit}'"'"
@@ -112,7 +112,7 @@ assert_not_contains "$script" 'HTPASS=$(rand'
 # Validation only assigns an accepted staging/development domain; db names/users are not logged
 assert_contains "$script" 'ask_domain "Enter your staging domain: " stg_domain'
 assert_contains "$script" 'ask_domain "Enter your development domain: " dev_domain'
-if grep -nE 'validate_domain "\$(stg_domain|dev_domain)"' scripts/lib/24.04/installer.sh; then
+if grep -nE 'validate_domain "\$(stg_domain|dev_domain)"' scripts/lib/24.04/setup/main.sh; then
   fail "validating the variable that is already assigned"
 fi
 
@@ -131,8 +131,8 @@ trap 'rm -rf "$work"' EXIT
 
 # Extract the functions under test from the installer
 for fn in hosts_has_entry; do
-  sed -n "/^$fn() {/,/^}/p" scripts/lib/24.04/installer.sh >"$work/$fn.sh"
-  [[ -s "$work/$fn.sh" ]] || fail "$fn not found in scripts/lib/24.04/installer.sh"
+  sed -n "/^$fn() {/,/^}/p" scripts/lib/24.04/setup/main.sh >"$work/$fn.sh"
+  [[ -s "$work/$fn.sh" ]] || fail "$fn not found in scripts/lib/24.04/setup/main.sh"
 done
 # The Apache module owns secret parsing for the combined lyquix.conf.
 sed -n '/^_apache_read_enc_material() {/,/^}/p' scripts/lib/24.04/setup/apache.sh >"$work/read_enc_material.sh"
@@ -156,7 +156,7 @@ if hosts_has_entry 127.0.1.1 commented "$work/hosts"; then fail "comment text ma
 if hosts_has_entry 127.0.1.1 localhost "$work/hosts"; then fail "name from another address matched"; fi
 if hosts_has_entry 127.0.1.1 myhos "$work/hosts"; then fail "partial name matched"; fi
 
-# ---- install_site_files (scripts/lib/24.04/shared/common.sh), as scripts/lib/24.04/installer.sh calls it
+# ---- install_site_files (scripts/lib/24.04/shared/common.sh), as scripts/lib/24.04/setup/main.sh calls it
 # This is the common all-or-nothing installer used by the installer, site-setup.sh and secrets-update.sh. The stub
 # replaces install(1) so the test runs unprivileged, remembers the requested mode and drops -o/-g; STUB_FAIL_ON
 # makes exactly the Nth copy fail, which is how a mid-bundle failure is simulated. run_install resets the counter
@@ -308,8 +308,8 @@ assert_exit_code 1 bash -c 'LYQUIX_ENTRYPOINT=1; . scripts/lib/24.04/shared/comm
 assert_not_contains "$script" 'apache2-conf'
 assert_contains "$apache_module" 'APACHE_CONFS_DISABLE=(security)'
 assert_contains "$apache_module" 'a2disconf "${APACHE_CONFS_DISABLE[@]}"'
-if grep -nE '^[^#]*git clone ' scripts/lib/24.04/installer.sh | grep -v '|| '; then fail "deploy git clone is not guarded"; fi
-if grep -nE '^\s*crontab -l' scripts/lib/24.04/installer.sh; then fail "crontab -l fails on a fresh root"; fi
+if grep -nE '^[^#]*git clone ' scripts/lib/24.04/setup/main.sh | grep -v '|| '; then fail "deploy git clone is not guarded"; fi
+if grep -nE '^\s*crontab -l' scripts/lib/24.04/setup/main.sh; then fail "crontab -l fails on a fresh root"; fi
 # fail2ban 0.10+ has no sshd-ddos filter; its restart failure is reported, not fatal
 assert_not_contains "$script$security_module" '[sshd-ddos]'
 assert_contains "$security_module" 'if ! service fail2ban restart; then'

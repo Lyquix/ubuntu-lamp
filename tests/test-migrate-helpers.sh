@@ -55,7 +55,7 @@ cat >"$work/tailnet-setup.sh" <<'SH'
 #!/usr/bin/env bash
 set -Eeuo pipefail
 . scripts/lib/24.04/shared/common.sh
-. scripts/lib/24.04/tailnet.sh
+. scripts/lib/24.04/setup/tailnet.sh
 TAILNET_KEYS=("${TEST_TAILNET_KEY:-}")
 tailnet_install_package() { printf 'install\n' >>"$TAILNET_CALLS"; }
 tailnet_up() { printf 'up\n' >>"$TAILNET_CALLS"; TAILNET_IP4=100.64.0.1; }
@@ -66,7 +66,7 @@ tailnet_write_env() { printf 'env\n' >>"$TAILNET_CALLS"; }
 tailnet_setup
 SH
 chmod +x "$work/tailnet-setup.sh"
-. scripts/lib/24.04/tailnet.sh
+. scripts/lib/24.04/setup/tailnet.sh
 
 run_tailnet_failing() {
   local -a omit=() env_args=() filtered=()

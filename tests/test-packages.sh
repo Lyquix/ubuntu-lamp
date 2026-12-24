@@ -10,7 +10,7 @@ set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
 
-script=$(<scripts/lib/24.04/installer.sh)
+script=$(<scripts/lib/24.04/setup/main.sh)
 packages_sh=$(<scripts/lib/24.04/setup/packages.sh)
 modsecurity_sh=$(<scripts/lib/24.04/setup/modsecurity.sh)
 me=$(id -un); grp=$(id -gn)
@@ -154,7 +154,7 @@ if run_modsec; then fail "missing recommended config accepted"; fi
 # Staging/development-only engine override: written outside the global config, included only by their vhosts. The
 # extraction starts at the domain/site-group setup and ends before the directory creation, so it includes the
 # nonprod module call and the shared sites_render_vhost loop.
-sed -n '/^# Declare associative array of domains\./,/^# Create directories; only the web directories/p' scripts/lib/24.04/installer.sh \
+sed -n '/^# Declare associative array of domains\./,/^# Create directories; only the web directories/p' scripts/lib/24.04/setup/main.sh \
   | sed -e "s#/etc/modsecurity#$work/modsecurity#g" -e "s#/etc/apache2/sites-available#$work/sites#g" >"$work/vhosts.sh"
 [[ -s "$work/vhosts.sh" ]] || fail "could not extract the virtual host block"
 # The block reads the domain variables the installer sets after prompting; the fixture keeps production and the

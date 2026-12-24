@@ -2,7 +2,7 @@
 # Version: 6.0.0
 # Proves the fresh-install entry is a thin tag-based launcher: it selects the newest vX.Y.Z tag from the GitHub API,
 # downloads that tag's archive, resolves effective-Ubuntu assets, validates the archive, hands the environment to the
-# versioned installer.sh, installs assets flattened outside /srv/www, and aborts cleanly on every failure before
+# versioned setup/main.sh installer, installs assets flattened outside /srv/www, and aborts cleanly on every failure before
 # sourcing or installing anything.
 #
 # Needs: bash and tar. The launcher is run with curl/install stubbed against a fixture archive, so nothing touches
@@ -11,9 +11,9 @@ set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
 
-[[ -f scripts/lib/24.04/installer.sh ]] || fail "missing scripts/lib/24.04/installer.sh"
+[[ -f scripts/lib/24.04/setup/main.sh ]] || fail "missing scripts/lib/24.04/setup/main.sh"
 launcher=$(<lamp-ubuntu.sh)
-installer=$(<scripts/lib/24.04/installer.sh)
+installer=$(<scripts/lib/24.04/setup/main.sh)
 versioning=$(<scripts/lib/24.04/shared/versioning.sh)
 script="$launcher"$'\n'"$installer"$'\n'"$versioning"
 
@@ -34,19 +34,19 @@ assert_contains "$launcher" 'validate_asset_root "$ASSET_ROOT" "$VERSION_ID"'
 assert_contains "$launcher" '. "$VERSIONING"'
 assert_contains "$launcher" 'resolve_asset "$ASSET_ROOT" scripts/lib shared/common.sh "$VERSION_ID"'
 assert_contains "$launcher" 'resolve_asset "$ASSET_ROOT" scripts/lib shared/release.sh "$VERSION_ID"'
-assert_contains "$launcher" 'resolve_asset "$ASSET_ROOT" scripts/lib installer.sh "$VERSION_ID"'
+assert_contains "$launcher" 'resolve_asset "$ASSET_ROOT" scripts/lib setup/main.sh "$VERSION_ID"'
 assert_contains "$launcher" 'export LYQUIX_ASSET_ROOT=$ASSET_ROOT'
 assert_contains "$launcher" 'export LYQUIX_TEMP_DIR=$ASSET_DIR'
 assert_contains "$launcher" 'export LYQUIX_SETUP_VERSION=${LATEST_TAG#v}'
 assert_contains "$launcher" 'export LYQUIX_UBUNTU_RELEASE=$VERSION_ID'
-assert_eq 1 "$(grep -c '^installer_main$' lamp-ubuntu.sh)" "launcher calls installer_main once"
+assert_eq 1 "$(grep -c '^setup_main$' lamp-ubuntu.sh)" "launcher calls setup_main once"
 assert_not_contains "$launcher" 'STAGE 2 - ENCRYPTION KEY'
 assert_contains "$launcher" 'Unsupported Ubuntu release'
 
 # Installer contract: the versioned body installs the resolved assets flattened under root-owned system paths via
 # the shared assets module.
 assets_sh=$(<scripts/lib/24.04/setup/assets.sh)
-assert_contains "$installer" 'installer_main() {'
+assert_contains "$installer" 'setup_main() {'
 assert_contains "$installer" 'LIB_DIR=/usr/local/lib/lyquix'
 assert_contains "$installer" 'SBIN_DIR=/usr/local/sbin'
 assert_contains "$installer" 'TEMPLATE_DIR="$LIB_DIR/templates"'
@@ -75,14 +75,14 @@ done
 
 # The installer must never chown these utilities to www-data; a web-writable script executed by root is a
 # privilege-escalation path.
-if grep -nE 'chown +www-data(:www-data)? +/srv/www/[a-z-]+\.(sh|php)' lamp-ubuntu.sh scripts/lib/24.04/installer.sh; then
+if grep -nE 'chown +www-data(:www-data)? +/srv/www/[a-z-]+\.(sh|php)' lamp-ubuntu.sh scripts/lib/24.04/setup/main.sh; then
   fail "root-run utility chowned to www-data under /srv/www"
 fi
 
 # The local checkout must actually contain every file the installer ships; a missing asset would only show up on a
 # fresh machine, where the tag download would silently mask the gap.
 for asset in \
-  scripts/lib/24.04/installer.sh \
+  scripts/lib/24.04/setup/main.sh \
   scripts/lib/24.04/shared/common.sh scripts/lib/24.04/shared/engine.sh scripts/lib/24.04/shared/merge.sh \
   scripts/lib/24.04/shared/setupenv.sh scripts/lib/24.04/shared/versioning.sh \
   scripts/lib/24.04/shared/release.sh scripts/lib/24.04/shared/tags.sh \
@@ -91,7 +91,7 @@ for asset in \
   scripts/sbin/24.04/secrets-update.sh scripts/sbin/24.04/file-permissions.sh \
   scripts/sbin/24.04/daily-backup.sh scripts/sbin/24.04/certbot-renew.sh scripts/sbin/24.04/apache-bad-bot-blocker.sh \
   scripts/sbin/24.04/wp-cron.sh scripts/sbin/24.04/site-sync.sh \
-  scripts/lib/24.04/tailnet.sh scripts/lib/24.04/firewall.sh \
+  scripts/lib/24.04/setup/tailnet.sh scripts/lib/24.04/setup/firewall.sh \
   scripts/lib/24.04/wp-cli-bootstrap.php scripts/lib/24.04/wp-cron-detect.php \
   scripts/lib/24.04/setup/packages.sh scripts/lib/24.04/setup/assets.sh scripts/lib/24.04/setup/system.sh \
   scripts/lib/24.04/setup/apache.sh scripts/lib/24.04/setup/php.sh scripts/lib/24.04/setup/mysql.sh \
@@ -125,7 +125,7 @@ done
 
 # Every install in the asset stage must set both owner and group: inheriting the caller's identity would leave
 # root-run files owned by whoever launched the script (or by www-data after a sudo -u mistake).
-if sed -n '/^#   STAGE 1 - BOOTSTRAP AND SHARED ASSETS/,/^DIVIDER=/p' scripts/lib/24.04/installer.sh \
+if sed -n '/^#   STAGE 1 - BOOTSTRAP AND SHARED ASSETS/,/^DIVIDER=/p' scripts/lib/24.04/setup/main.sh \
   | grep -E '^ *install -m [0-9]+ '; then
   fail "raw install in the asset stage; use install_asset"
 fi
@@ -134,7 +134,7 @@ assert_contains "$(<scripts/lib/24.04/shared/common.sh)" 'install -D -m "$mode" 
 
 # Generated setup files contain secrets (DB passwords, salts, webhook tokens); the web user must not be able to
 # read or replace them, even recursively.
-if grep -nE 'chown +(-R +)?www-data(:www-data)? +\$SETUP_DIR' lamp-ubuntu.sh scripts/lib/24.04/installer.sh; then
+if grep -nE 'chown +(-R +)?www-data(:www-data)? +\$SETUP_DIR' lamp-ubuntu.sh scripts/lib/24.04/setup/main.sh; then
   fail "generated setup files chowned to www-data"
 fi
 
@@ -143,14 +143,14 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 # Build a tag archive fixture whose root is ubuntu-lamp-6.1.0 (or the requested root name). The fixture carries
-# real versioning.sh and release.sh plus a stub common.sh/installer.sh: the latter records the exported handoff
+# real versioning.sh and release.sh plus a stub common.sh/setup/main.sh: the latter records the exported handoff
 # variables and installs the resolved assets with the same flattened mapping the real installer uses.
 make_fixture() { # make_fixture DIR KIND [ROOT_NAME]
   local dir=$1 kind=$2 root_name=${3:-ubuntu-lamp-6.1.0}
   local root="$dir/src/$root_name"
   mkdir -p "$root"
   if [[ "$kind" != missing-tree ]]; then
-    mkdir -p "$root/scripts/lib/24.04/shared" "$root/scripts/lib/26.04" \
+    mkdir -p "$root/scripts/lib/24.04/shared" "$root/scripts/lib/24.04/setup" "$root/scripts/lib/26.04" \
       "$root/scripts/sbin/24.04" \
       "$root/templates/24.04/apache2" "$root/templates/26.04/apache2"
     cp scripts/lib/24.04/shared/versioning.sh "$root/scripts/lib/24.04/shared/"
@@ -167,9 +167,9 @@ echo "common-sourced" >>"$LOG"
 trap_err() { exit 1; }
 install_asset() { printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$LOG"; }
 EOF
-      cat >"$root/scripts/lib/24.04/installer.sh" <<'EOF'
+      cat >"$root/scripts/lib/24.04/setup/main.sh" <<'EOF'
 echo "installer-sourced" >>"$LOG"
-installer_main() {
+setup_main() {
   printf 'version=%s\n' "$LYQUIX_SETUP_VERSION" >>"$LOG"
   printf 'release=%s\n' "$LYQUIX_UBUNTU_RELEASE" >>"$LOG"
   printf 'asset_root=%s\n' "$LYQUIX_ASSET_ROOT" >>"$LOG"

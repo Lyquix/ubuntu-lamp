@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.."
 . tests/lib.sh
 . scripts/lib/24.04/shared/common.sh
 
-script=$(<scripts/lib/24.04/installer.sh)
+script=$(<scripts/lib/24.04/setup/main.sh)
 security_sh=$(<scripts/lib/24.04/setup/security.sh)
 template6=$(<templates/24.04/imagemagick/policy.xml.tpl)
 template7=$(<templates/26.04/imagemagick/policy.xml.tpl)
@@ -30,9 +30,9 @@ assert_contains "$security_sh" 'IMAGEMAGICK_POLICY_TEMPLATE="$TEMPLATE_DIR/$IMAG
 assert_contains "$security_sh" 'render_template "$IMAGEMAGICK_POLICY_TEMPLATE"'
 assert_contains "$security_sh" 'cp -a "$IM_POLICY" "$IM_POLICY.orig"'
 assert_contains "$security_sh" 'chown root:root "$IM_POLICY"'
-security_start=$(grep -n '#   STAGE 10 - SECURITY' scripts/lib/24.04/installer.sh | cut -d: -f1)
-security_end=$(grep -n '#   STAGE 11 - BACKUPS' scripts/lib/24.04/installer.sh | cut -d: -f1)
-image_call=$(grep -n 'security_apply_image_policy' scripts/lib/24.04/installer.sh | head -1 | cut -d: -f1)
+security_start=$(grep -n '#   STAGE 10 - SECURITY' scripts/lib/24.04/setup/main.sh | cut -d: -f1)
+security_end=$(grep -n '#   STAGE 11 - BACKUPS' scripts/lib/24.04/setup/main.sh | cut -d: -f1)
+image_call=$(grep -n 'security_apply_image_policy' scripts/lib/24.04/setup/main.sh | head -1 | cut -d: -f1)
 policy_line=$(grep -n 'IM_POLICY=$IMAGEMAGICK_POLICY' scripts/lib/24.04/setup/security.sh | head -1 | cut -d: -f1)
 fpm_reload=$(grep -n 'service php${PHP_VERSION}-fpm reload' scripts/lib/24.04/setup/security.sh | head -1 | cut -d: -f1)
 [[ -n "$security_start" && -n "$security_end" && -n "$image_call" && -n "$policy_line" && -n "$fpm_reload" ]] \

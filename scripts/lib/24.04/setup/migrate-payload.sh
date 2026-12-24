@@ -69,8 +69,8 @@ if ! declare -F _security_tailnet_parse_env >/dev/null 2>&1; then
   . "$_MIGRATE_PAYLOAD_DIR/security.sh"
 fi
 if ! declare -F validate_tailnet_pubkey >/dev/null 2>&1; then
-  # shellcheck source=../tailnet.sh
-  . "$_MIGRATE_PAYLOAD_DIR/../tailnet.sh"
+  # shellcheck source=tailnet.sh
+  . "$_MIGRATE_PAYLOAD_DIR/tailnet.sh"
 fi
 
 # Print the still-encrypted value of KEY in the GROUP block of a generated wp-secrets.php.

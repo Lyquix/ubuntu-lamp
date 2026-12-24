@@ -607,7 +607,7 @@ _migrate_target_check_external_mysql() {
     || _migrate_target_warn "$prefix $MYSQL_CNF_HOST:$MYSQL_CNF_PORT from this server; allow this server's address on the database server and in its firewall before the cutover, or the sites will not work"
 }
 
-# The fresh install of installer.sh without its questions, driven by MIGRATE_PAYLOAD. Production stays in
+# The fresh install of setup/main.sh without its questions, driven by MIGRATE_PAYLOAD. Production stays in
 # maintenance. Scheduled jobs are held: cron_apply_crontab and setup.env belong to the completion of the cutover,
 # once it has been verified.
 migrate_target_provision() {

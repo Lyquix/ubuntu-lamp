@@ -83,7 +83,7 @@ done
 # The shared modules render the WordPress/WordPress-deploy bundle and WordPress logrotate/CRON only when
 # CONFIGURE_WORDPRESS is 1, and pick the non-WordPress .htaccess otherwise; the installer keeps the WP-CLI
 # bootstrap inside its CONFIGURE_WORDPRESS guard. The end-to-end behaviour is in test-lamp-flow.sh.
-installer=$(<scripts/lib/24.04/installer.sh)
+installer=$(<scripts/lib/24.04/setup/main.sh)
 sites_module=$(<scripts/lib/24.04/setup/sites.sh)
 cron_module=$(<scripts/lib/24.04/setup/cron.sh)
 assert_contains "$sites_module" 'htaccess.nonwordpress.tpl'
@@ -93,11 +93,11 @@ done
 assert_contains "$sites_module" 'SITE_GROUP_WORDPRESS'
 assert_contains "$cron_module" 'lyquix-wp-cron'
 assert_contains "$cron_module" 'wordpress'
-line=$(grep -n -- 'Configure WP-CLI bootstrap' scripts/lib/24.04/installer.sh | grep -v '^[0-9]*:[[:space:]]*#' | head -1 | cut -d: -f1)
+line=$(grep -n -- 'Configure WP-CLI bootstrap' scripts/lib/24.04/setup/main.sh | grep -v '^[0-9]*:[[:space:]]*#' | head -1 | cut -d: -f1)
 [[ -n "$line" ]] || fail "installer no longer mentions Configure WP-CLI bootstrap"
-guard=$(head -n "$line" scripts/lib/24.04/installer.sh | grep -n '^if (( CONFIGURE_WORDPRESS )); then' | tail -1 | cut -d: -f1)
+guard=$(head -n "$line" scripts/lib/24.04/setup/main.sh | grep -n '^if (( CONFIGURE_WORDPRESS )); then' | tail -1 | cut -d: -f1)
 [[ -n "$guard" ]] || fail "Configure WP-CLI bootstrap is not inside a CONFIGURE_WORDPRESS guard"
-closed=$(sed -n "$((guard + 1)),$((line - 1))p" scripts/lib/24.04/installer.sh | grep -c '^fi$' || true)
+closed=$(sed -n "$((guard + 1)),$((line - 1))p" scripts/lib/24.04/setup/main.sh | grep -c '^fi$' || true)
 assert_eq 0 "$closed" "Configure WP-CLI bootstrap stays inside its CONFIGURE_WORDPRESS guard"
 
 echo "PASS: wordpress config"

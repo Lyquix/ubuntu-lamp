@@ -120,9 +120,9 @@ and for running the test suite, not for a production install.
 
 Libraries, commands and templates are organized by effective Ubuntu release:
 
-  * `scripts/lib/<version>/` — shared libraries (`common.sh`, `tailnet.sh`, `firewall.sh`), release profiles
-    (`release.sh`), version helpers (`versioning.sh`, `release-tags.sh`), the strict `setupenv.sh` parser/writer, the
-    shared setup modules under `setup/`, and the versioned installer (`installer.sh`).
+  * `scripts/lib/<version>/` — shared libraries under `shared/` (`common.sh`, `engine.sh`, `merge.sh`, `release.sh`,
+    `setupenv.sh`, `tags.sh`, `versioning.sh`), and the setup modules under `setup/`, including `tailnet.sh`,
+    `firewall.sh`, the shared setup modules and the versioned installer (`main.sh`).
   * `scripts/sbin/<version>/` — command entry points installed to `/usr/local/sbin`.
   * `templates/<version>/` — configuration templates.
 
@@ -234,7 +234,7 @@ EC2 Serial Console, logging in as root with the root password set during setup. 
 | Path | Content |
 | --- | --- |
 | `/root/lamp-setup-*` | Generated files, credentials, logs and update site bundles of a run (root only, `0700`); copy what you need by hand |
-| `/usr/local/lib/lyquix` | Installed flattened library (`common.sh`, `tailnet.sh`, `firewall.sh`, `versioning.sh`, `release-tags.sh`, `release.sh`, `setupenv.sh`, `installer.sh`, `setup/*.sh`), templates under `templates/`; WordPress only: `wp-cron-detect.php`, `wp-cli-bootstrap.php` |
+| `/usr/local/lib/lyquix` | Installed flattened library (`shared/*.sh` and `setup/*.sh`, including `setup/main.sh`, `setup/tailnet.sh`, `setup/firewall.sh`), templates under `templates/`; WordPress only: `wp-cron-detect.php`, `wp-cli-bootstrap.php` |
 | `/usr/local/sbin` | `site-update.sh`, `site-setup.sh`, `secrets-update.sh` (WordPress only), `file-permissions.sh`, `daily-backup.sh`, `certbot-renew.sh`, `apache-bad-bot-blocker.sh`, `site-sync.sh`; WordPress only: `wp-cron.sh` |
 | `/var/www/.wp-cli/config.yml` | WordPress only: WP-CLI bootstrap config |
 | root crontab | Managed block rendered from `templates/24.04/cron/root-crontab.tpl` (installed as `/usr/local/lib/lyquix/templates/cron/root-crontab.tpl`; backup, WP-Cron, maintenance, bad-bot, certificate renewal) |
@@ -253,11 +253,12 @@ EC2 Serial Console, logging in as root with the root password set during setup. 
     `secrets-update.sh`, `file-permissions.sh`, `daily-backup.sh`, `certbot-renew.sh`, `apache-bad-bot-blocker.sh`,
     `site-sync.sh`, `wp-cron.sh`). A newer `scripts/sbin/<version>/` directory may override single files, but none
     exists today.
-  * `scripts/lib/24.04/` — sourced shell libraries (`common.sh`, `tailnet.sh`, `firewall.sh`), version helpers
-    (`versioning.sh`, `release-tags.sh`, `release.sh`), the strict `setupenv.sh` parser/writer, the versioned
-    installer (`installer.sh`), the shared setup/update modules under `setup/` (`engine.sh`, `merge.sh`,
-    `update-run.sh`, `packages.sh`, `assets.sh`, `system.sh`, `apache.sh`, `php.sh`, `mysql.sh`, `modsecurity.sh`,
-    `security.sh`, `cron.sh`, `sites.sh`) and the PHP helpers (`wp-cli-bootstrap.php`, `wp-cron-detect.php`).
+  * `scripts/lib/24.04/` — sourced shell libraries: shared helpers under `shared/` (`common.sh`, `engine.sh`,
+    `merge.sh`, `versioning.sh`, `release.sh`, `setupenv.sh`, `tags.sh`), the versioned installer (`setup/main.sh`),
+    `setup/tailnet.sh`, `setup/firewall.sh`, the shared setup/update modules under `setup/` (`update-run.sh`,
+    `packages.sh`, `assets.sh`, `system.sh`, `apache.sh`, `php.sh`, `mysql.sh`, `modsecurity.sh`, `security.sh`,
+    `cron.sh`, `sites.sh`), the migration modules under `setup/`, and the PHP helpers (`wp-cli-bootstrap.php`,
+    `wp-cron-detect.php`).
   * `scripts/lib/26.04/` — release profile override (`release.sh`).
   * `templates/24.04/` — generated configuration templates, organized as `apache2/`, `public_html/`, `mysql/`,
     `cron/`, `imagemagick/` and `etc/maintenance.html`. `templates/26.04/` holds overrides only (the ImageMagick 7
@@ -269,7 +270,7 @@ EC2 Serial Console, logging in as root with the root password set during setup. 
 The split is deliberate: `scripts/sbin/` holds executable commands with their own arguments and cron paths, while
 `scripts/lib/` holds code that is sourced with `.` and has no command-line interface. `common.sh` provides the shared
 prompts, validation, asset installation, log discovery, site-auth parsing, encryption, template rendering and site-file
-helpers used by every installed command; `tailnet.sh` and `firewall.sh` are self-contained stages of the installer.
+helpers used by every installed command; `setup/tailnet.sh` and `setup/firewall.sh` are self-contained stages of the installer.
 The shared `setup/` modules drive both the fresh installer and `site-update.sh`: each has a read-only `check` pass and
 an `apply` pass with rendered diffs, backups and rollback. Managed config files are replaced atomically through the
 shared engine; the firewall and fail2ban steps also keep their own snapshot/restore logic. The libraries are installed read-only

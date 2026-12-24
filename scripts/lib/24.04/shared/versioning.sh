@@ -101,7 +101,7 @@ resolved_assets() { # resolved_assets ROOT TARGET -> AREA/RELPATH<TAB>SOURCE sor
 # validate_asset_root ROOT TARGET
 # Check the minimum archive shape required before running code from ROOT: scripts/lib/shared/common.sh
 # must resolve for TARGET, and the resolved map must contain at least one scripts/sbin/ asset and at
-# least one templates/ asset. Other entrypoints (shared/release.sh, installer.sh, setup/ modules,
+# least one templates/ asset. Other entrypoints (shared/release.sh, setup/main.sh, other setup/ modules,
 # update/converge.sh) are resolved by their callers with specific error messages. Returns 0 when
 # valid, 1 otherwise.
 validate_asset_root() { # validate_asset_root ROOT TARGET

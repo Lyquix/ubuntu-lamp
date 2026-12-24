@@ -26,15 +26,15 @@ SITE_OWNER=$me SITE_GROUP=$grp WEB_USER=$me LOG_GROUP=$grp
 
 # Every script uses the one installer; no script installs site files as www-data. A second install path would
 # bypass the preflight/staging logic, and web-user ownership would let a compromised site rewrite its own config.
-assert_contains "$(<scripts/lib/24.04/installer.sh)" 'install_site_files "$SETUP_DIR/$domain"'
+assert_contains "$(<scripts/lib/24.04/setup/main.sh)" 'install_site_files "$SETUP_DIR/$domain"'
 assert_contains "$(<scripts/lib/24.04/setup/sites.sh)" 'install_site_files "$bundle" "$site_dir"'
 for script in scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh; do
   assert_contains "$(<"$script")" 'install_site_files "$SETUP_DIR"'
 done
-for script in scripts/lib/24.04/installer.sh scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh scripts/lib/24.04/setup/sites.sh; do
+for script in scripts/lib/24.04/setup/main.sh scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh scripts/lib/24.04/setup/sites.sh; do
   if grep -nE 'install( -m [0-7]+)? -o (www-data|"\$WEB_USER")' "$script"; then fail "$script installs files owned by the web user"; fi
 done
-if grep -nE 'chown -R www-data:www-data /srv/www *$' scripts/lib/24.04/installer.sh; then fail "recursive chown of /srv/www hands installed files back to www-data on a rerun"; fi
+if grep -nE 'chown -R www-data:www-data /srv/www *$' scripts/lib/24.04/setup/main.sh; then fail "recursive chown of /srv/www hands installed files back to www-data on a rerun"; fi
 
 # ---- install_site_files
 # make_setup writes the full set of generated config files (plus .htpasswd and any extra deploy files passed in),
@@ -104,12 +104,12 @@ secure_site_logs "$tmp/newsite"
 assert_file_mode "$tmp/newsite/logs" 750
 ln -s "$tmp" "$tmp/linksite-logs"; mkdir -p "$tmp/linksite"; ln -s "$tmp" "$tmp/linksite/logs"
 assert_exit_code 1 secure_site_logs "$tmp/linksite" 2>/dev/null
-for script in scripts/lib/24.04/installer.sh scripts/sbin/24.04/site-setup.sh; do assert_contains "$(<"$script")" 'secure_site_logs "/srv/www/'; done
+for script in scripts/lib/24.04/setup/main.sh scripts/sbin/24.04/site-setup.sh; do assert_contains "$(<"$script")" 'secure_site_logs "/srv/www/'; done
 
 # ---- Log rotation: site logs are created 0640, never world-readable. logrotate's `create` mode is part of the
 # generated stanza, so a future edit to 0644 would silently expose the rotated deploy logs.
 apache_module=$(<scripts/lib/24.04/setup/apache.sh)
-if grep -nE 'create 6[0-7][4-7]' scripts/lib/24.04/installer.sh scripts/lib/24.04/setup/apache.sh; then
+if grep -nE 'create 6[0-7][4-7]' scripts/lib/24.04/setup/main.sh scripts/lib/24.04/setup/apache.sh; then
   fail "logrotate creates world-readable logs"
 fi
 assert_contains "$apache_module" $'/srv/www/*/logs/access.log {\n\tmonthly\n\tmissingok\n\trotate 12\n\tcompress\n\tnotifempty\n\tcreate 640 www-data adm\n}'
@@ -145,12 +145,12 @@ assert_eq 'release-1.0_x~y' "$(url_encode 'release-1.0_x~y')" "url_encode safe c
 sites_module=$(<scripts/lib/24.04/setup/sites.sh)
 assert_contains "$sites_module" 'branch_q=$(url_encode "${branches[$env]}")'
 assert_contains "$sites_module" 'token=$(rand_hex 32)'
-for script in scripts/lib/24.04/installer.sh scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh; do
+for script in scripts/lib/24.04/setup/main.sh scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh; do
   assert_contains "$(<"$script")" 'sites_prepare_deploy_config'
   if grep -nE '^url_encode\(\)' "$script"; then fail "$script has its own url_encode"; fi
   if grep -n 'openssl rand -base64' "$script"; then fail "$script still makes base64 tokens"; fi
 done
-installer=$(<scripts/lib/24.04/installer.sh)
+installer=$(<scripts/lib/24.04/setup/main.sh)
 
 # ---- Managed root crontab block. The stub keeps the crontab in a file and reproduces `crontab -l` failing when
 # none exists, which is the case that broke the old unguarded implementation. The block fixture is a small
@@ -186,7 +186,7 @@ assert_exit_code 1 crontab_install_block "$tmp/missing" 2>/dev/null
 cron_module=$(<scripts/lib/24.04/setup/cron.sh)
 assert_contains "$installer" 'cron_apply_crontab || die "cannot install the root crontab"'
 assert_contains "$cron_module" 'crontab_install_block "$block"'
-if grep -nE 'crontab -l *>' scripts/lib/24.04/installer.sh scripts/lib/24.04/setup/cron.sh; then fail "unguarded crontab -l"; fi
+if grep -nE 'crontab -l *>' scripts/lib/24.04/setup/main.sh scripts/lib/24.04/setup/cron.sh; then fail "unguarded crontab -l"; fi
 
 # ---- file-permissions.sh: www-data gets the site, never the generated files. The script is run from a copy whose
 # The script copy points at $tmp/lib, and chown is stubbed to record its arguments: that log proves the generated files

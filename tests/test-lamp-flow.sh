@@ -26,7 +26,7 @@ fake_tag=v6.1.0
 fake_version=${fake_tag#v}
 
 # --- Static stage order: each stage banner appears once, in the documented sequence --------------------------
-order() { grep -nF "$1" scripts/lib/24.04/installer.sh | head -1 | cut -d: -f1 || true; }
+order() { grep -nF "$1" scripts/lib/24.04/setup/main.sh | head -1 | cut -d: -f1 || true; }
 starts=(
   '#   STAGE 1 - BOOTSTRAP AND SHARED ASSETS'
   '#   STAGE 2 - ENCRYPTION KEY'
@@ -47,14 +47,14 @@ for marker in "${starts[@]}"; do
   line=$(order "$marker")
   [[ -n "$line" ]] || fail "missing stage marker: $marker"
   (( line > last )) || fail "stage out of order: $marker"
-  [[ $(grep -cF "$marker" scripts/lib/24.04/installer.sh) -eq 1 ]] || fail "stage marker is not unique: $marker"
+  [[ $(grep -cF "$marker" scripts/lib/24.04/setup/main.sh) -eq 1 ]] || fail "stage marker is not unique: $marker"
   last=$line
 done
 
 # Moved blocks sit in their stage: www-data with the base system, tailnet/SSH and the bad-bot/ModSecurity blocks
 # in Security before the firewall and fail2ban, the crontab after the backups and the summary last.
 in_order() { # in_order DESCRIPTION PATTERN... : the first match of each pattern follows the previous one
-  local desc=$1 prev=0 pattern n file=${IN_ORDER_FILE:-scripts/lib/24.04/installer.sh}; shift
+  local desc=$1 prev=0 pattern n file=${IN_ORDER_FILE:-scripts/lib/24.04/setup/main.sh}; shift
   for pattern in "$@"; do
     n=$(grep -nF -- "$pattern" "$file" | head -1 | cut -d: -f1 || true)
     [[ -n "$n" ]] || fail "$desc: missing '$pattern'"
@@ -123,10 +123,11 @@ grep -q '^true ||' "$A/lamp-ubuntu.sh" || fail "could not neutralise the root ch
 # The tailnet and firewall steps are deliberately only half-working: tailnet reports CIDRs but firewall_setup
 # fails, and the bad-bot blocker exits 1. The run must survive all three and list them in the final warnings;
 # that is what the assertions after the run check.
-cat >"$A/scripts/lib/24.04/tailnet.sh" <<'EOF'
+mkdir -p "$A/scripts/lib/24.04/setup"
+cat >"$A/scripts/lib/24.04/setup/tailnet.sh" <<'EOF'
 tailnet_setup() { TAILNET_CIDR4=192.0.2.0/24; TAILNET_CIDR6=2001:db8::/48; echo "tailnet stub" >>"$FAKE_LOG"; }
 EOF
-cat >"$A/scripts/lib/24.04/firewall.sh" <<'EOF'
+cat >"$A/scripts/lib/24.04/setup/firewall.sh" <<'EOF'
 firewall_setup() { echo "firewall stub mode=$FIREWALL_MODE" >>"$FAKE_LOG"; return 1; }
 firewall_fail2ban_ignoreip() {
   if [[ "$FIREWALL_MODE" == public ]]; then printf 'ignoreip = 127.0.0.1/8 ::1\n'; return 0; fi
@@ -314,7 +315,7 @@ assert_combo() { # assert_combo LABEL WORDPRESS(1|0) MYSQL(local|external) TAILN
   assert_eq "$expected_env" "$(<"$R/etc/lyquix/setup.env")" "[$label] setup.env"
   assert_file_mode "$R/etc/lyquix/setup.env" 600
   # Assets are installed from the tag archive flattened under /usr/local, without version directories.
-  [[ -f "$R/usr/local/lib/lyquix/installer.sh" && -f "$R/usr/local/lib/lyquix/shared/setupenv.sh" ]] \
+  [[ -f "$R/usr/local/lib/lyquix/setup/main.sh" && -f "$R/usr/local/lib/lyquix/shared/setupenv.sh" ]] \
     || fail "[$label] versioned assets were not installed flattened"
   [[ ! -e "$R/usr/local/lib/lyquix/24.04" ]] || fail "[$label] version directory was installed"
   # Swappiness is a managed drop-in, not an edit to the distribution's /etc/sysctl.conf.
@@ -417,13 +418,13 @@ assert_contains "$(<"$S/log")" 'a2disconf security'
 assert_not_contains "$(<"$S/log")" 'apache2-conf'
 # Web tier order: Apache is configured before PHP is installed, and the php-fpm Apache conf is enabled only after
 # the PHP-FPM package exists. Bad-bot is optional, so no placeholder is written and Apache never needs it.
-installer=$(<"$A/scripts/lib/24.04/installer.sh")
+installer=$(<"$A/scripts/lib/24.04/setup/main.sh")
 apache_module=$(<"$A/scripts/lib/24.04/setup/apache.sh")
 php_module=$(<"$A/scripts/lib/24.04/setup/php.sh")
 assert_not_contains "$installer" 'BAD_BOT_PLACEHOLDER'
-php_line=$(grep -n 'Installing PHP' "$A/scripts/lib/24.04/installer.sh" | head -1 | cut -d: -f1)
-apache_call=$(grep -n 'apache_apply_fresh' "$A/scripts/lib/24.04/installer.sh" | head -1 | cut -d: -f1)
-php_call=$(grep -n 'php_apply_fresh' "$A/scripts/lib/24.04/installer.sh" | head -1 | cut -d: -f1)
+php_line=$(grep -n 'Installing PHP' "$A/scripts/lib/24.04/setup/main.sh" | head -1 | cut -d: -f1)
+apache_call=$(grep -n 'apache_apply_fresh' "$A/scripts/lib/24.04/setup/main.sh" | head -1 | cut -d: -f1)
+php_call=$(grep -n 'php_apply_fresh' "$A/scripts/lib/24.04/setup/main.sh" | head -1 | cut -d: -f1)
 (( php_line < php_call )) || fail "PHP package install must precede php_apply_fresh"
 (( apache_call < php_line )) || fail "Apache must be configured before PHP is installed"
 assert_contains "$apache_module" 'a2enmod "${APACHE_MODULES_ENABLE[@]}"'
@@ -437,8 +438,8 @@ assert_eq 1 "$(grep -c "^a2enconf php${test_php}-fpm" <<<"$log_first")" "FPM con
 (( fpm_pkg < fpm_conf )) || fail "a2enconf php${test_php}-fpm ran before the PHP-FPM package was installed"
 # Certbot is installed after the whole web tier so the certificate client's snap does not interleave with the
 # Apache/PHP apt installs; first-time issuance stays manual, only the client and its renewal job are installed.
-apache_line=$(grep -n 'apache_apply_fresh' "$A/scripts/lib/24.04/installer.sh" | head -1 | cut -d: -f1)
-certbot_line=$(grep -n 'snap install --classic certbot' "$A/scripts/lib/24.04/installer.sh" | cut -d: -f1)
+apache_line=$(grep -n 'apache_apply_fresh' "$A/scripts/lib/24.04/setup/main.sh" | head -1 | cut -d: -f1)
+certbot_line=$(grep -n 'snap install --classic certbot' "$A/scripts/lib/24.04/setup/main.sh" | cut -d: -f1)
 (( apache_line < certbot_line )) || fail "Certbot must be installed after Apache/PHP"
 (( php_call < certbot_line )) || fail "Certbot must be installed after PHP"
 assert_contains "$apache_module" 'systemctl restart apache2'

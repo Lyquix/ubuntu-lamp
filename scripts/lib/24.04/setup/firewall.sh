@@ -11,7 +11,7 @@
 # firewall.sh - host firewall with tailnet-only or public SSH.
 #
 # This file is sourced, never executed. It is installed as
-# /usr/local/lib/lyquix/firewall.sh (root:root 0644) and sourced by the shared
+# /usr/local/lib/lyquix/setup/firewall.sh (root:root 0644) and sourced by the shared
 # security setup module (fresh install and site-update) after common.sh and
 # tailnet.sh. It uses common.sh for logging, prompts and validate_cidr, and reads
 # the tailnet CIDRs that tailnet_write_env stored; it never sources that env file.

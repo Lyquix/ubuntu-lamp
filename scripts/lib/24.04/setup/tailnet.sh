@@ -9,7 +9,7 @@
 # tailnet.sh - Tailscale/Headscale access and SSH hardening.
 #
 # This file is sourced, never executed. It is installed as
-# /usr/local/lib/lyquix/tailnet.sh (root:root 0644) and sourced by the shared
+# /usr/local/lib/lyquix/setup/tailnet.sh (root:root 0644) and sourced by the shared
 # security setup module (fresh install and site-update) after common.sh. It
 # relies on common.sh for logging/die, prompts, validate_cidr and
 # validate_tailnet_hostname.

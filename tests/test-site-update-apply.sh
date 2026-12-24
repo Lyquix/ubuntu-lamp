@@ -692,7 +692,7 @@ if ! run_archive_dry "$im_case/root" "$im_archive_root" v6.1.0 v6.0.0 "$im_case/
   "SECURITY_TAILNET_ENV_FILE=$im_case/root/etc/lyquix/tailnet.env" \
   "TAILNET_ENV_FILE=$im_case/root/etc/lyquix/tailnet.env" \
   "SECURITY_FAIL2BAN_JAIL=$im_case/root/etc/fail2ban/jail.local" \
-  "SECURITY_FIREWALL_LIB=$repo/scripts/lib/24.04/firewall.sh" \
+  "SECURITY_FIREWALL_LIB=$repo/scripts/lib/24.04/setup/firewall.sh" \
   "FIREWALL_RULES_DIR=$im_case/root/etc/iptables" \
   "SECURITY_IPTABLES_DIR=$im_case/root/etc/iptables" \
   "SECURITY_SSHD_DROPIN_DIR=$im_case/root/etc/ssh/sshd_config.d"; then

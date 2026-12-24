@@ -11,7 +11,7 @@
 #
 # Asset resolution is provided by the archive's newest versioning script (for 24.04, scripts/lib/24.04/shared/versioning.sh; or a
 # newer scripts/lib/<version>/shared/versioning.sh whose effective Ubuntu release is <= the running release).
-# The installer itself lives in scripts/lib/24.04/installer.sh and is invoked once through installer_main.
+# The installer itself lives in scripts/lib/24.04/setup/main.sh and is invoked once through setup_main.
 #
 # With --migrate '<base64-manifest>' (printed by the source server) the launcher runs the site migration instead of
 # the fresh install. An interrupted migration on this server is detected and offered for continuation first.
@@ -145,8 +145,8 @@ COMMON=$(resolve_asset "$ASSET_ROOT" scripts/lib shared/common.sh "$VERSION_ID")
   || { echo "release $LATEST_TAG has no scripts/lib/shared/common.sh for Ubuntu $VERSION_ID" >&2; exit 1; }
 RELEASE=$(resolve_asset "$ASSET_ROOT" scripts/lib shared/release.sh "$VERSION_ID") \
   || { echo "release $LATEST_TAG has no scripts/lib/shared/release.sh for Ubuntu $VERSION_ID" >&2; exit 1; }
-INSTALLER=$(resolve_asset "$ASSET_ROOT" scripts/lib installer.sh "$VERSION_ID") \
-  || { echo "release $LATEST_TAG has no scripts/lib/installer.sh for Ubuntu $VERSION_ID" >&2; exit 1; }
+INSTALLER=$(resolve_asset "$ASSET_ROOT" scripts/lib setup/main.sh "$VERSION_ID") \
+  || { echo "release $LATEST_TAG has no scripts/lib/setup/main.sh for Ubuntu $VERSION_ID" >&2; exit 1; }
 # common.sh must load first: it defines log_error and trap_err used by the ERR trap below.
 . "$COMMON"
 trap trap_err ERR
@@ -163,7 +163,7 @@ if (( MIGRATE_MODE != 0 )); then
   for module in shared/engine shared/merge \
     setup/assets setup/packages setup/system setup/apache setup/php \
     setup/mysql setup/modsecurity setup/security setup/cron setup/sites \
-    shared/setupenv tailnet firewall \
+    shared/setupenv setup/tailnet setup/firewall \
     setup/migrate-common setup/migrate-payload setup/migrate-transfer setup/migrate-target; do
     module_src=$(resolve_asset "$ASSET_ROOT" scripts/lib "$module.sh" "$VERSION_ID") \
       || { echo "release $LATEST_TAG has no scripts/lib/$module.sh for Ubuntu $VERSION_ID" >&2; exit 1; }
@@ -178,4 +178,4 @@ if (( MIGRATE_MODE != 0 )); then
 fi
 
 . "$INSTALLER"
-installer_main
+setup_main

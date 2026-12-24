@@ -16,7 +16,7 @@ set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
 . scripts/lib/24.04/shared/common.sh
-. scripts/lib/24.04/firewall.sh
+. scripts/lib/24.04/setup/firewall.sh
 
 golden=tests/golden
 out=$(mktemp -d)
