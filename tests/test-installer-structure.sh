@@ -85,7 +85,7 @@ for var in LYQUIX_ASSET_ROOT LYQUIX_TEMP_DIR LYQUIX_SETUP_VERSION LYQUIX_UBUNTU_
 done
 for f in lamp-ubuntu.sh scripts/sbin/24.04/*.sh scripts/lib/24.04/*.sh scripts/lib/24.04/setup/*.sh; do
   [[ -f "$f" ]] || continue
-  if grep -nE 'LYQUIX_[A-Z]' "$f" \
+  if grep -nE '(^|[^A-Z0-9_])LYQUIX_[A-Z]' "$f" \
     | grep -vE 'LYQUIX_(ASSET_ROOT|TEMP_DIR|SETUP_VERSION|UBUNTU_RELEASE|ENTRYPOINT|UPDATE_(ARCHIVE_ROOT|TARGET_TAG|FROM_TAG|APT_DONE))([^A-Z0-9_]|$)'; then
     fail "environment-variable override remains in $f"
   fi
