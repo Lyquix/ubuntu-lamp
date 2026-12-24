@@ -26,19 +26,27 @@ assert_eq() {
   [[ "$expected" == "$actual" ]] || fail "$message: expected [$expected], got [$actual]"
 }
 
-# assert_contains HAYSTACK NEEDLE
+# assert_contains HAYSTACK NEEDLE [MESSAGE]
 # Uses a glob comparison, not grep: the needle is matched literally, which matters because most needles in
 # these suites are Apache/Perl regex text containing `.` `[` `(` and friends that must not be reinterpreted.
 assert_contains() {
-  local haystack=$1 needle=$2
-  [[ "$haystack" == *"$needle"* ]] || fail "expected [$needle] in [$haystack]"
+  local haystack=$1 needle=$2 message=${3:-}
+  if [[ -n "$message" ]]; then
+    [[ "$haystack" == *"$needle"* ]] || fail "$message: expected [$needle] in [$haystack]"
+  else
+    [[ "$haystack" == *"$needle"* ]] || fail "expected [$needle] in [$haystack]"
+  fi
 }
 
-# assert_not_contains HAYSTACK NEEDLE
+# assert_not_contains HAYSTACK NEEDLE [MESSAGE]
 # The negative counterpart, used to prove an insecure or unportable directive has not been reintroduced.
 assert_not_contains() {
-  local haystack=$1 needle=$2
-  [[ "$haystack" != *"$needle"* ]] || fail "did not expect [$needle] in [$haystack]"
+  local haystack=$1 needle=$2 message=${3:-}
+  if [[ -n "$message" ]]; then
+    [[ "$haystack" != *"$needle"* ]] || fail "$message: did not expect [$needle] in [$haystack]"
+  else
+    [[ "$haystack" != *"$needle"* ]] || fail "did not expect [$needle] in [$haystack]"
+  fi
 }
 
 # assert_file_mode PATH MODE

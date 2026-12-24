@@ -148,8 +148,8 @@ assert_contains "$(<"$work/race.err")" "a site migration operation is active; wa
 [[ ! -e "$race_path" ]] || fail "race recheck left newly created update lock behind"
 
 # Static integration checks pin the site-sync/update lock coordination.
-grep -q 'migrate_lock_active' scripts/sbin/24.04/site-sync.sh || fail "site-sync missing migration lock check"
-grep -q 'wait for it to finish before running site-sync.sh' scripts/sbin/24.04/site-sync.sh \
+grep -q 'migrate_lock_active' scripts/lib/24.04/sync/main.sh || fail "site-sync missing migration lock check"
+grep -q 'wait for it to finish before running site-sync.sh' scripts/lib/24.04/sync/main.sh \
   || fail "site-sync missing migration lock conflict message"
 grep -q 'migrate_lock_active' scripts/lib/24.04/update/converge.sh || fail "update missing migration lock check"
 grep -q 'wait for it to finish before updating' scripts/lib/24.04/update/converge.sh \

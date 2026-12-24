@@ -84,7 +84,9 @@ for var in LYQUIX_ASSET_ROOT LYQUIX_TEMP_DIR LYQUIX_SETUP_VERSION LYQUIX_UBUNTU_
   assert_contains "$launcher" "export $var="
 done
 for f in lamp-ubuntu.sh scripts/sbin/24.04/*.sh scripts/lib/24.04/*.sh \
-  scripts/lib/24.04/shared/*.sh scripts/lib/26.04/shared/*.sh scripts/lib/24.04/setup/*.sh; do
+  scripts/lib/24.04/shared/*.sh scripts/lib/26.04/*.sh scripts/lib/26.04/shared/*.sh \
+  scripts/lib/24.04/setup/*.sh scripts/lib/24.04/sync/*.sh scripts/lib/24.04/update/*.sh \
+  scripts/lib/24.04/migrate/*.sh; do
   [[ -f "$f" ]] || continue
   if grep -nE '(^|[^A-Z0-9_])LYQUIX_[A-Z]' "$f" \
     | grep -vE 'LYQUIX_(ASSET_ROOT|TEMP_DIR|SETUP_VERSION|UBUNTU_RELEASE|ENTRYPOINT|UPDATE_(ARCHIVE_ROOT|TARGET_TAG|FROM_TAG|APT_DONE))([^A-Z0-9_]|$)'; then

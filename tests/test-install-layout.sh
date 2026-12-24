@@ -98,6 +98,8 @@ for asset in \
   scripts/lib/24.04/setup/modsecurity.sh scripts/lib/24.04/setup/security.sh \
   scripts/lib/24.04/setup/cron.sh scripts/lib/24.04/setup/sites.sh \
   scripts/lib/24.04/update/main.sh scripts/lib/24.04/update/converge.sh \
+  scripts/lib/24.04/sync/main.sh scripts/lib/24.04/sync/config.sh \
+  scripts/lib/24.04/sync/preflight.sh scripts/lib/24.04/sync/transfer.sh \
   scripts/sbin/24.04/site-migrate.sh scripts/sbin/24.04/ssh-gateway.sh \
   scripts/lib/24.04/migrate/common.sh scripts/lib/24.04/migrate/report.sh \
   scripts/lib/24.04/migrate/gateway.sh scripts/lib/24.04/migrate/ssh-wrapper.sh \
@@ -119,7 +121,7 @@ find templates -type f | grep -q . || fail "missing templates"
 assert_exit_code 0 bash -n lamp-ubuntu.sh
 for script_file in scripts/sbin/24.04/*.sh scripts/lib/24.04/*.sh scripts/lib/26.04/*.sh \
   scripts/lib/24.04/shared/*.sh scripts/lib/26.04/shared/*.sh scripts/lib/24.04/setup/*.sh \
-  scripts/lib/24.04/update/*.sh scripts/lib/24.04/migrate/*.sh; do
+  scripts/lib/24.04/update/*.sh scripts/lib/24.04/sync/*.sh scripts/lib/24.04/migrate/*.sh; do
   [[ -f "$script_file" ]] || continue
   assert_exit_code 0 bash -n "$script_file"
 done

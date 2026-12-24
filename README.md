@@ -122,8 +122,8 @@ Libraries, commands and templates are organized by effective Ubuntu release:
 
   * `scripts/lib/<version>/` — shared libraries under `shared/` (`common.sh`, `engine.sh`, `merge.sh`, `release.sh`,
     `setupenv.sh`, `tags.sh`, `versioning.sh`), the setup modules under `setup/`, including `tailnet.sh`,
-    `firewall.sh`, the shared setup modules and the versioned installer (`main.sh`), and the migration modules
-    under `migrate/`.
+    `firewall.sh`, the shared setup modules and the versioned installer (`main.sh`), the update workflow under
+    `update/`, the site-sync workflow under `sync/`, and the migration modules under `migrate/`.
   * `scripts/sbin/<version>/` — command entry points installed to `/usr/local/sbin`.
   * `templates/<version>/` — configuration templates.
 
@@ -258,7 +258,8 @@ EC2 Serial Console, logging in as root with the root password set during setup. 
     `merge.sh`, `versioning.sh`, `release.sh`, `setupenv.sh`, `tags.sh`, `archive.sh`), the versioned installer
     (`setup/main.sh`), `setup/tailnet.sh`, `setup/firewall.sh`, the shared setup modules under `setup/`
     (`packages.sh`, `assets.sh`, `system.sh`, `apache.sh`, `php.sh`, `mysql.sh`, `modsecurity.sh`, `security.sh`,
-    `cron.sh`, `sites.sh`), the update workflow (`update/main.sh`, `update/converge.sh`), the migration modules under
+    `cron.sh`, `sites.sh`), the update workflow (`update/main.sh`, `update/converge.sh`), the site-sync workflow
+    (`sync/main.sh`, `sync/config.sh`, `sync/preflight.sh`, `sync/transfer.sh`), the migration modules under
     `migrate/`, and the PHP helpers (`wp-cli-bootstrap.php`, `wp-cron-detect.php`).
   * `scripts/lib/26.04/` — release profile override (`release.sh`).
   * `templates/24.04/` — generated configuration templates, organized as `apache2/`, `public_html/`, `mysql/`,
