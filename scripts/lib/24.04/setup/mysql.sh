@@ -185,18 +185,20 @@ EOF
   return 0
 }
 
-# mysql_initialize_root_credentials
-# Fresh-install local root setup: prompt for the new root password, switch
-# root@localhost to caching_sha2_password, write MYSQL_CNF atomically and run
-# mysql_secure_sql through that option file. The password stays out of argv
-# and logs and is unset immediately after the option file is written.
-mysql_initialize_root_credentials() {
-  local mysqlrootpsw
-  ask_password "Enter NEW password for MySQL root: " mysqlrootpsw
+# mysql_initialize_root_credentials_value PASSWORD
+# Noninteractive local root setup for callers that already hold the new root
+# password (migration provisioning): switch root@localhost to
+# caching_sha2_password, write MYSQL_CNF atomically and run mysql_secure_sql
+# through that option file. The password stays out of argv and logs and the
+# local copy is unset immediately after the option file is written.
+mysql_initialize_root_credentials_value() { # PASSWORD
+  local mysqlrootpsw=${1:-}
+  [[ -n "$mysqlrootpsw" ]] || { log_error "mysql_initialize_root_credentials_value: password required"; return 1; }
   mysql -u root <<SQL || return 1
 ALTER USER 'root'@'localhost' IDENTIFIED WITH caching_sha2_password BY '$(sql_str "$mysqlrootpsw")';
 SQL
   if ! write_mysql_cnf "$MYSQL_CNF" "$mysqlrootpsw"; then
+    unset mysqlrootpsw
     log_error "cannot write $MYSQL_CNF safely"
     return 1
   fi
@@ -208,10 +210,61 @@ SQL
   return 0
 }
 
+# mysql_initialize_root_credentials
+# Fresh-install local root setup: prompt for the new root password, then apply
+# it through mysql_initialize_root_credentials_value.
+mysql_initialize_root_credentials() {
+  local mysqlrootpsw rc=0
+  ask_password "Enter NEW password for MySQL root: " mysqlrootpsw
+  mysql_initialize_root_credentials_value "$mysqlrootpsw" || rc=$?
+  unset mysqlrootpsw
+  return "$rc"
+}
+
+# mysql_configure_external_connection_values HOST PORT ADMIN_USER ADMIN_PASSWORD [--no-verify]
+# Noninteractive external server configuration: validate the values, write
+# MYSQL_CNF and verify the client connection through mysql_apply_fresh. Sets
+# MYSQL_HOST, MYSQL_PORT, MYSQL_ADMIN_USER, MYSQL_ACCOUNT_HOST=%. Returns 0 or 1.
+# --no-verify writes the configuration without connecting, for a server that does
+# not admit this host yet (migration provisioning).
+mysql_configure_external_connection_values() { # HOST PORT ADMIN_USER ADMIN_PASSWORD [--no-verify]
+  local host=${1:-} port=${2:-3306} user=${3:-} password=${4:-}
+  [[ -n "$host" ]] || { log_error "mysql_configure_external_connection_values: host required"; return 1; }
+  [[ -z "${5:-}" || "$5" == --no-verify ]] \
+    || { log_error "mysql_configure_external_connection_values: unknown option $5"; return 1; }
+  if ! valid_tcp_port "$port"; then
+    log_error "invalid MySQL port: $port (use 1-65535)"
+    return 1
+  fi
+  # Canonical decimal form, so 03306 is treated as the default port below.
+  port=$((10#$port))
+  [[ -n "$user" && -n "$password" ]] || { log_error "mysql_configure_external_connection_values: admin user and password required"; return 1; }
+  # WordPress takes a non-default port as host:port, which is ambiguous for an IPv6 literal.
+  if [[ "$port" != 3306 && "$host" == *:* ]]; then
+    log_error "use a host name instead of an IPv6 address with a non-default MySQL port"
+    return 1
+  fi
+  # The application accounts are created for any host: the web server's egress address is not known here.
+  MYSQL_HOST=$host MYSQL_PORT=$port MYSQL_ADMIN_USER=$user MYSQL_ACCOUNT_HOST="%"
+  if ! write_mysql_cnf "$MYSQL_CNF" "$password" "$MYSQL_CNF_OWNER" "$host" "$port" "$user"; then
+    unset password
+    log_error "cannot write $MYSQL_CNF safely"
+    return 1
+  fi
+  unset password
+  if [[ "${5:-}" != --no-verify ]] && ! mysql_apply_fresh; then
+    log_error "cannot connect to MySQL at $host:$port as $user"
+    return 1
+  fi
+  echo "$MYSQL_CNF created successfully"
+  return 0
+}
+
 # mysql_configure_external_connection
 # Prompt for an external MySQL server's host, port, admin user and password,
-# validate them, write MYSQL_CNF and verify the client connection. Sets
-# MYSQL_HOST, MYSQL_PORT, MYSQL_ADMIN_USER, MYSQL_ACCOUNT_HOST=%. Returns 0 or 1.
+# then configure and verify the connection through
+# mysql_configure_external_connection_values. Sets MYSQL_HOST, MYSQL_PORT,
+# MYSQL_ADMIN_USER, MYSQL_ACCOUNT_HOST=%. Returns 0 or 1.
 mysql_configure_external_connection() {
   ask_nonempty "MySQL host: " MYSQL_HOST
   MYSQL_PORT=3306
@@ -224,25 +277,10 @@ mysql_configure_external_connection() {
   MYSQL_PORT=$((10#$MYSQL_PORT))
   ask_nonempty "MySQL admin user: " MYSQL_ADMIN_USER
   ask_password "MySQL admin password: " MYSQL_ADMIN_PASSWORD
-  # The application accounts are created for any host: the web server's egress address is not known here.
-  MYSQL_ACCOUNT_HOST="%"
-  # WordPress takes a non-default port as host:port, which is ambiguous for an IPv6 literal.
-  if [[ "$MYSQL_PORT" != 3306 && "$MYSQL_HOST" == *:* ]]; then
-    log_error "use a host name instead of an IPv6 address with a non-default MySQL port"
-    return 1
-  fi
-  if ! write_mysql_cnf "$MYSQL_CNF" "$MYSQL_ADMIN_PASSWORD" "$MYSQL_CNF_OWNER" \
-    "$MYSQL_HOST" "$MYSQL_PORT" "$MYSQL_ADMIN_USER"; then
-    log_error "cannot write $MYSQL_CNF safely"
-    return 1
-  fi
+  local rc=0
+  mysql_configure_external_connection_values "$MYSQL_HOST" "$MYSQL_PORT" "$MYSQL_ADMIN_USER" "$MYSQL_ADMIN_PASSWORD" || rc=$?
   unset MYSQL_ADMIN_PASSWORD
-  if ! mysql_apply_fresh; then
-    log_error "cannot connect to MySQL at $MYSQL_HOST:$MYSQL_PORT as $MYSQL_ADMIN_USER"
-    return 1
-  fi
-  echo "$MYSQL_CNF created successfully"
-  return 0
+  return "$rc"
 }
 
 # Render zz-lyquix.cnf from the template using mysql_sizing values computed from DB_MB and PM_MAX_CHILDREN.

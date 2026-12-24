@@ -84,6 +84,16 @@ validate_tailnet_authkey() { [[ "$1" =~ ^[A-Za-z0-9._:-]{8,512}$ ]]; }
 # because the web user must not become an SSH/sudo login.
 validate_tailnet_username() { [[ "$1" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "$1" != root && "$1" != www-data ]]; }
 
+# _tailnet_password_hash_valid HASH
+# Return 0 when HASH has a crypt(3) shape ("$id$...") with no colon, whitespace
+# or control characters, so it cannot corrupt or add a record in chpasswd -e
+# input.
+_tailnet_password_hash_valid() {
+  local hash=${1:-}
+  [[ -n "$hash" && "$hash" != *[[:space:]:[:cntrl:]]* ]] || return 1
+  [[ "$hash" =~ ^\$[0-9A-Za-z]+\$[^:[:space:][:cntrl:]]+$ ]]
+}
+
 # Public key line: plain "<type> <base64> [comment]" with no leading options, so the restrictions below cannot be bypassed
 # validate_tailnet_pubkey LINE
 # Accept exactly one plain public key line: a supported key type, a base64 blob
@@ -288,20 +298,37 @@ tailnet_create_user() {
 
 # The password is for sudo and never for SSH
 # tailnet_set_passwords
-# Set TAILNET_USER_PASSWORD and, when one was collected, TAILNET_ROOT_PASSWORD
-# through chpasswd reading "user:password" from stdin (never argv). Both variables
-# are unset immediately after use so they do not leak into later steps or the
-# environment. Called only after key-only sshd has been verified and reloaded, so
-# a failed hardening changes no password. Root is only set when it had no usable
-# password.
+# Set TAILNET_USER_PASSWORD or TAILNET_USER_PASSWORD_HASH and, when one was
+# collected, TAILNET_ROOT_PASSWORD or TAILNET_ROOT_PASSWORD_HASH through
+# chpasswd reading "user:password" from stdin (never argv). Hashes are applied
+# with `chpasswd -e`. All four variables are unset immediately after use so
+# they do not leak into later steps or the environment. Called only after
+# key-only sshd has been verified and reloaded, so a failed hardening changes
+# no password. Root is only set when it had no usable password or when a
+# noninteractive caller supplies a root hash.
 tailnet_set_passwords() {
-  printf '%s:%s\n' "$TAILNET_USER" "$TAILNET_USER_PASSWORD" | chpasswd || die "cannot set password for $TAILNET_USER"
-  unset TAILNET_USER_PASSWORD
+  if [[ -n "${TAILNET_USER_PASSWORD_HASH:-}" ]]; then
+    _tailnet_password_hash_valid "$TAILNET_USER_PASSWORD_HASH" || die "invalid password hash for $TAILNET_USER"
+    printf '%s:%s\n' "$TAILNET_USER" "$TAILNET_USER_PASSWORD_HASH" | chpasswd -e || die "cannot set password hash for $TAILNET_USER"
+  elif [[ -n "${TAILNET_USER_PASSWORD:-}" ]]; then
+    printf '%s:%s\n' "$TAILNET_USER" "$TAILNET_USER_PASSWORD" | chpasswd || die "cannot set password for $TAILNET_USER"
+  else
+    die "missing password or hash for $TAILNET_USER"
+  fi
+  unset TAILNET_USER_PASSWORD TAILNET_USER_PASSWORD_HASH
   log_msg "Password set for $TAILNET_USER (not logged)"
   # Root is never locked; only set when it has no usable password
-  if [[ -n "${TAILNET_ROOT_PASSWORD:-}" ]]; then
+  local root_updated=0
+  if [[ -n "${TAILNET_ROOT_PASSWORD_HASH:-}" ]]; then
+    _tailnet_password_hash_valid "$TAILNET_ROOT_PASSWORD_HASH" || die "invalid root password hash"
+    printf 'root:%s\n' "$TAILNET_ROOT_PASSWORD_HASH" | chpasswd -e || die "cannot set root password hash"
+    root_updated=1
+  elif [[ -n "${TAILNET_ROOT_PASSWORD:-}" ]]; then
     printf 'root:%s\n' "$TAILNET_ROOT_PASSWORD" | chpasswd || die "cannot set root password"
-    unset TAILNET_ROOT_PASSWORD
+    root_updated=1
+  fi
+  unset TAILNET_ROOT_PASSWORD TAILNET_ROOT_PASSWORD_HASH
+  if (( root_updated )); then
     log_msg "Root password set for provider console (not logged)"
   else
     log_msg "Root password already set; kept for provider console access"
@@ -542,12 +569,42 @@ tailnet_write_env() {
 #   prompt/validate everything -> install the package -> join the tailnet ->
 #   create the shared user -> install authorized_keys -> harden and verify sshd ->
 #   set passwords -> write the non-secret env file.
+# With TAILNET_NONINTERACTIVE=1 the prompt is skipped and the TAILNET_*
+# globals (login server, auth key, hostname, CIDRs, user, keys and the shared
+# user password hash, plus the optional root password hash) must already be set
+# and valid; invalid or missing values die before any system change.
 # In particular, passwords are changed last so a failure in any earlier step
 # cannot leave the operator with password authentication disabled and no working
 # key. The final message asks the operator to test `ssh` + `sudo -i` from a
 # tailnet machine before firewall.sh closes public SSH.
 tailnet_setup() {
-  tailnet_prompt
+  local key extra_user key_count=0
+  if [[ "${TAILNET_NONINTERACTIVE:-0}" == 1 ]]; then
+    validate_tailnet_login_server "${TAILNET_LOGIN_SERVER:-}" || die "invalid tailnet login server"
+    validate_tailnet_authkey "${TAILNET_AUTH_KEY:-}" || die "invalid tailnet pre-auth key"
+    validate_tailnet_hostname "${TAILNET_HOSTNAME:-}" || die "invalid tailnet hostname"
+    validate_cidr "${TAILNET_CIDR4:-}" 4 || die "invalid tailnet IPv4 CIDR"
+    validate_cidr "${TAILNET_CIDR6:-}" 6 || die "invalid tailnet IPv6 CIDR"
+    validate_tailnet_username "${TAILNET_USER:-}" || die "invalid tailnet username"
+    [[ -n "${TAILNET_USER_PASSWORD_HASH:-}" ]] || die "missing tailnet shared user password hash"
+    _tailnet_password_hash_valid "${TAILNET_USER_PASSWORD_HASH:-}" || die "invalid tailnet shared user password hash"
+    if [[ -n "${TAILNET_ROOT_PASSWORD_HASH:-}" ]]; then
+      _tailnet_password_hash_valid "$TAILNET_ROOT_PASSWORD_HASH" || die "invalid tailnet root password hash"
+    fi
+    if [[ "${TAILNET_SSH_EXTRA_USERS:-}" == *[[:cntrl:]]* ]]; then
+      die "invalid extra SSH user"
+    fi
+    for extra_user in ${TAILNET_SSH_EXTRA_USERS:-}; do
+      validate_tailnet_username "$extra_user" || die "invalid extra SSH user: $extra_user"
+    done
+    if declare -p TAILNET_KEYS >/dev/null 2>&1; then key_count=${#TAILNET_KEYS[@]}; fi
+    (( key_count > 0 )) || die "no tailnet public keys"
+    for key in "${TAILNET_KEYS[@]}"; do
+      validate_tailnet_pubkey "$key" || die "invalid tailnet public key"
+    done
+  else
+    tailnet_prompt
+  fi
   tailnet_install_package
   tailnet_up
   tailnet_create_user
