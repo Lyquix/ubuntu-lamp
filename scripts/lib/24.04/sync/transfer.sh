@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Version: 6.0.0
 # sync/transfer.sh - site-sync maintenance, database dump/import, file copy, URL rewrite and backups.
-# Sourced by site-sync.sh after sync/preflight.sh.
+# Sourced by site-sync.sh after sync/preflight.sh. Installs static maintenance assets, toggles maintenance
+# with Apache validation/reload, rewrites URLs, copies public_html, runs WP-CLI/deploy/hooks and handles backups.
 
 # Entry-point guard: executable entry points set LYQUIX_ENTRYPOINT=1 before sourcing libraries.
 if [[ "${BASH_SOURCE[0]}" == "$0" || "${LYQUIX_ENTRYPOINT:-}" != 1 ]]; then

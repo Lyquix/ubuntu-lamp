@@ -1,6 +1,8 @@
 # shellcheck shell=bash
 # Version: 6.0.0
-# Strict parser/writer for /etc/lyquix/setup.env. The env file is parsed as key=value data and never sourced as shell code.
+# Strict parser/writer for /etc/lyquix/setup.env. The file is parsed as key=value data and is never sourced as
+# shell code. setup_env_read validates the five required keys and ownership; setup_env_write writes an atomic
+# 0600 file for setup_main, site-update and migration target finalization.
 
 # Entry-point guard: executable entry points set LYQUIX_ENTRYPOINT=1 before sourcing libraries.
 if [[ "${BASH_SOURCE[0]}" == "$0" || "${LYQUIX_ENTRYPOINT:-}" != 1 ]]; then
@@ -10,6 +12,7 @@ fi
 
 SETUP_ENV_OWNER=${SETUP_ENV_OWNER:-root:root}
 
+# Atomically write the validated setup.env keys as a 0600 file and verify its owner.
 setup_env_write() { # setup_env_write FILE VERSION WP MYSQL_MODE TAILNET DEPLOY
   local file=$1 version=$2 wp=$3 mode=$4 tailnet=$5 deploy=$6 dir tmp owner=${SETUP_ENV_OWNER}
   [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { log_error "invalid setup version: $version"; return 1; }
@@ -26,6 +29,7 @@ setup_env_write() { # setup_env_write FILE VERSION WP MYSQL_MODE TAILNET DEPLOY
   verify_mysql_cnf "$file" "$owner"
 }
 
+# Parse setup.env as strict key=value data into SETUP_VERSION and feature flags.
 setup_env_read() { # setup_env_read FILE
   local file=$1 line key val ver="" wp="" mode="" tailnet="" deploy=""
   local seen_ver=0 seen_wp=0 seen_mode=0 seen_tailnet=0 seen_deploy=0

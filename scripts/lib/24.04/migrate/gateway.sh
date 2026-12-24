@@ -3,6 +3,11 @@
 # Restricted command set the migration source exposes to the target over SSH. It runs as root on behalf of a
 # temporary user, so ORIGINAL_COMMAND is untrusted input: it is split into words, never evaluated, and anything
 # not explicitly accepted returns non-zero.
+#
+# Accepted command shapes: hello, state-get NAME, state-set NAME VALUE, payload-get NAME and
+# rsync --server --sender ... PATH. The session token arrives only in MIGRATE_GATEWAY_TOKEN and rsync paths are
+# checked against the session allowlist. Functions: migrate_gateway_allowed_state, migrate_gateway_token_check,
+# migrate_gateway_write_state, migrate_gateway_path_allowed, migrate_gateway_rsync, migrate_gateway_main.
 
 # Entry-point guard: executable entry points set LYQUIX_ENTRYPOINT=1 before sourcing libraries.
 if [[ "${BASH_SOURCE[0]}" == "$0" || "${LYQUIX_ENTRYPOINT:-}" != 1 ]]; then
@@ -10,6 +15,7 @@ if [[ "${BASH_SOURCE[0]}" == "$0" || "${LYQUIX_ENTRYPOINT:-}" != 1 ]]; then
   exit 1
 fi
 
+# Return 0 for state names that the target gateway may read or write.
 migrate_gateway_allowed_state() { # NAME
   case "$1" in
     connected|config-ready|install-complete|initial-copy-done|ready-for-final-sync|final-sync-ready|final-sync-done|ready-for-cutover|cutover-verified|failed|aborted) return 0;;
@@ -17,6 +23,7 @@ migrate_gateway_allowed_state() { # NAME
   esac
 }
 
+# Compare a supplied session token with the root-only token file.
 migrate_gateway_token_check() { # SESSION TOKEN
   local s=$1 t=$2 expected
   [[ -f "$s/token" && ! -L "$s/token" ]] || return 1
@@ -24,6 +31,7 @@ migrate_gateway_token_check() { # SESSION TOKEN
   [[ -n "$expected" && "$t" == "$expected" ]]
 }
 
+# Atomically write a validated target control-state value with mode 0600.
 migrate_gateway_write_state() { # SESSION NAME VALUE
   local s=$1 name=$2 value=$3 tmp
   migrate_gateway_allowed_state "$name" || return 1
@@ -32,6 +40,7 @@ migrate_gateway_write_state() { # SESSION NAME VALUE
   printf '%s' "$value" >"$tmp" && chmod 600 "$tmp" && mv -f "$tmp" "$s/control/target/$name"
 }
 
+# Validate an rsync path against the session allowlist without following symlinks.
 migrate_gateway_path_allowed() { # SESSION FULL_PATH
   local s=$1 full=$2 real prefix
   # The character set excludes whitespace, shell metacharacters and the wildcards rsync would expand itself.

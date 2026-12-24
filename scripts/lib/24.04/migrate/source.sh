@@ -75,6 +75,7 @@ _migrate_source_update_check() { # FILE
   if grep -qE "$drift" "$out"; then log_error "source is still not up to date"; return 1; fi
 }
 
+# Run the update dry-run check, reject drift and save its redacted output.
 migrate_preflight_update_check() {
   local out rc=0
   out=$(umask 077; mktemp "${TMPDIR:-/tmp}/lyquix-dryrun.XXXXXX") || return 1
@@ -147,6 +148,7 @@ migrate_source_address() {
   done
 }
 
+# Validate a plain IPv4/IPv6 address without zones, mapped forms or special ranges.
 _migrate_source_valid_ip() {
   python3 -c '
 import ipaddress, sys
@@ -167,6 +169,7 @@ migrate_source_find_client_ip() { # DIR
   printf '%s\n' "$ip"
 }
 
+# Pick the first unused TCP port in the 41000-41999 migration range.
 migrate_pick_port() {
   local p listening
   for ((p = 41000; p <= 41999; p++)); do
@@ -188,6 +191,7 @@ _migrate_source_state_ensure() { # DIR
     || { log_error "not an active source migration session: $1"; return 1; }
 }
 
+# Write the dedicated sshd config for the temporary migration access.
 _migrate_source_write_sshd_config() { # DIR PORT USER
   local dir=$1 port=$2 user=$3
   ( umask 077; cat >"$dir/sshd_config" <<EOF
@@ -226,6 +230,7 @@ _migrate_source_write_sudoers() { # FILE USER
   fi
 }
 
+# Create the temporary user, SSH key, sshd config, sudoers rule and firewall rule.
 _migrate_source_create_access() { # DIR ADDRESS PORT
   local dir=$1 address=$2 port=$3 user pass token fp suffix sudoers pid i
   token=$(rand_hex 24) && pass=$(rand_hex 16) && suffix=$(rand_hex 4) || return 1
@@ -274,6 +279,7 @@ _migrate_source_create_access() { # DIR ADDRESS PORT
   fi
 }
 
+# Validate session values, write the temporary access files, start sshd and open the firewall.
 migrate_source_prepare_session() { # DIR ADDRESS PORT
   local dir=$1 address=$2 port=$3
   [[ -n "${LYQUIX_SETUP_VERSION:-}" ]] || { log_error "LYQUIX_SETUP_VERSION is required"; return 1; }
@@ -293,6 +299,7 @@ migrate_source_prepare_session() { # DIR ADDRESS PORT
   fi
 }
 
+# Print the base64 manifest for the session from stored state and credentials.
 migrate_source_manifest() { # DIR -> base64 manifest
   local dir=$1 user pass address port hostkey
   address=$(migrate_state_get "$dir" temp_address) && port=$(migrate_state_get "$dir" temp_port) \
@@ -456,6 +463,7 @@ _migrate_source_cutover_phase() { # DIR
   esac
 }
 
+# Disable maintenance mode on the source and record that maintenance is inactive.
 _migrate_source_restore_service() { # DIR
   migrate_maintenance_disable \
     || { log_error "cannot disable maintenance mode; fix Apache and run site-migrate.sh again"; return 1; }
@@ -469,6 +477,7 @@ _migrate_source_remove_session_files() { # DIR
     "$1"/.databases.sql.* "$1"/.payload.* "$1"/.allow.*
 }
 
+# Print the source-side completion summary and session record path.
 _migrate_source_summary() { # DIR
   printf '\nMigration complete: maintenance is off on this server and temporary access is removed.\n'
   printf -- '- Writes made on the new server after cutover are not on this old server; keep it only as a stale rollback copy.\n'
@@ -478,6 +487,7 @@ _migrate_source_summary() { # DIR
   printf 'Session record: %s\n' "$1"
 }
 
+# Record cutover verification, restore service, remove temporary files and mark complete.
 _migrate_source_complete() { # DIR
   local dir=$1
   migrate_source_write_state "$dir" cutover-verified verified && migrate_state_mark "$dir" cutover-verified || return 1
@@ -506,6 +516,7 @@ _migrate_source_abort() { # DIR [failed|aborted REASON]
   printf 'Migration aborted: service restored and temporary access removed. Do not reuse the new server.\n'
 }
 
+# Handle an active-session failure or interruption, preserving cutover sessions for resume.
 _migrate_source_fail() { # DIR failed|aborted REASON
   [[ "$(migrate_state_get "$1" status 2>/dev/null)" == active ]] || return 0
   if _migrate_source_cutover_phase "$1"; then
@@ -516,6 +527,7 @@ _migrate_source_fail() { # DIR failed|aborted REASON
   _migrate_source_abort "$1" "$2" "$3"
 }
 
+# Validate and resume an interrupted source migration session.
 migrate_source_resume() { # DIR
   local dir=$1 status rc=0
   [[ "$(migrate_state_get "$dir" role 2>/dev/null)" == source ]] \
@@ -552,6 +564,7 @@ _migrate_source_print_command() { # DIR
   printf "  bash /root/lamp-ubuntu.sh --migrate '%s'\n\n" "$manifest"
 }
 
+# Run a SQL query through the MySQL client using the root option file.
 _migrate_source_mysql() { # SQL
   "${MIGRATE_MYSQL_BIN:-mysql}" --defaults-extra-file="${MYSQL_CNF:-/root/.my.cnf}" --default-character-set=utf8mb4 \
     --batch --skip-column-names -e "$1" </dev/null
@@ -668,6 +681,7 @@ _migrate_source_confirm() {
   ask_yes_no "Is this address and port reachable from the new server?" y || return 2
 }
 
+# Export data, open temporary access, wait for target milestones, dump final DB and complete.
 _migrate_source_run() { # DIR ROTATE ADDRESS PORT
   local dir=$1 rotate=$2 address=$3 port=$4 name
   migrate_source_prepare_all "$dir" "$rotate" || return 1
@@ -697,6 +711,7 @@ _migrate_source_run() { # DIR ROTATE ADDRESS PORT
   _migrate_source_complete "$dir"
 }
 
+# EXIT trap: record failures/interruptions, discard preflight state and clean temporary output.
 _migrate_source_on_exit() {
   local rc=$?
   trap - EXIT
@@ -714,6 +729,7 @@ _migrate_source_on_exit() {
   exit "$rc"
 }
 
+# Source command main: run preflight and confirmation, acquire the lock, then start the migration.
 migrate_source_main() {
   local fn dir rotate=0 address port rc=0 MIGRATE_UPDATE_DRYRUN_OUTPUT
   MIGRATE_SOURCE_SESSION="" MIGRATE_SOURCE_DRYRUN_TMP="" MIGRATE_SOURCE_PREPARED="" MIGRATE_SOURCE_UNMIGRATED=()

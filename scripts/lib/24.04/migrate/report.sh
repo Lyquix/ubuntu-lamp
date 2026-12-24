@@ -59,10 +59,12 @@ _migrate_report_redact_stream() {
     -e "s/($flag$user:)$word/\1<redacted>/g"
 }
 
+# Redact secret-looking values from one report line.
 migrate_report_redact() { # LINE
   printf '%s\n' "$1" | _migrate_report_redact_stream
 }
 
+# List manually installed packages that are not part of the baseline or required sets.
 migrate_report_package_diff() { # MANUAL_FILE BASELINE_FILE REQUIRED_FILE
   LC_ALL=C comm -23 \
     <(LC_ALL=C comm -23 <(LC_ALL=C sort -u "$1") <(LC_ALL=C sort -u "$2")) \
@@ -98,6 +100,7 @@ _migrate_report_seed_baseline() {
     awk '$1 ~ /^(required|important|standard)$/ { print $2 }'
 }
 
+# Report installed packages outside the setup baseline and required package sets.
 migrate_report_packages() {
   local manual base required
   local apt_mark=${MIGRATE_APT_MARK_BIN:-apt-mark}
@@ -142,6 +145,7 @@ migrate_report_enabled_extras() { # ENABLED_DIR EXPECTED_LIST_FILE
   done | LC_ALL=C sort -u
 }
 
+# Print redacted extra lines that a managed file has beyond its template.
 migrate_report_extra_lines() { # PATH EXPECTED_FILE [TRUSTED_REGEX]
   local path=$1 expected=$2 trusted=${3:-} tmp rc=0
   [[ -f "$path" && -f "$expected" ]] || return 0
@@ -169,6 +173,7 @@ _migrate_report_standard_vhosts() (
   for key in "${SITES_SSL_VHOSTS[@]}"; do basename -- "$key"; done
 )
 
+# Report enabled Apache vhosts that the setup does not manage.
 migrate_report_vhosts() {
   local dir=${SITES_ENABLED_DIR:-/etc/apache2/sites-enabled} expected="" file
   if [[ "${MIGRATE_SKIP_APACHE_DISCOVERY:-0}" == 1 ]] || ! expected=$(_migrate_report_standard_vhosts); then
@@ -196,6 +201,7 @@ _migrate_report_dryrun_extras() {
   rm -f "$tmp"
 }
 
+# Report Apache modules, configs and directives not owned by the setup.
 migrate_report_apache() {
   local expected module name file
   local mods_dir=${APACHE_MODS_ENABLED:-/etc/apache2/mods-enabled}
@@ -230,6 +236,7 @@ migrate_report_apache() {
   migrate_report_vhosts
 }
 
+# Report extra PHP configs, pools and modules outside the managed PHP setup.
 migrate_report_php_files() {
   local dir=${MIGRATE_PHP_CONF_DIR:-/etc/php/${PHP_VERSION:-8.3}/fpm/conf.d}
   local pool_dir=${MIGRATE_PHP_POOL_DIR:-/etc/php/${PHP_VERSION:-8.3}/fpm/pool.d}
@@ -349,6 +356,7 @@ _migrate_report_unlisted() { # DIR [PATTERN...]
   done
 }
 
+# Report unmanaged files in ModSecurity, fail2ban, sshd and MySQL directories.
 migrate_report_other_service_files() {
   local mysql_dir=${MIGRATE_MYSQL_ETC_DIR:-/etc/mysql}
   _migrate_report_unlisted "${MODSEC_CONF_DIR:-/etc/modsecurity}" lyquix.conf lyquix-nonprod.conf security2.conf \
@@ -360,6 +368,7 @@ migrate_report_other_service_files() {
   _migrate_report_unlisted "$mysql_dir/mysql.conf.d" zz-lyquix.cnf mysqld.cnf mysql.cnf
 }
 
+# Report root crontab entries outside the managed block and custom systemd units.
 migrate_report_cron_systemd() {
   local systemd_dir=${MIGRATE_SYSTEMD_DIR:-/etc/systemd/system} crontab="" file
 
@@ -384,6 +393,7 @@ migrate_report_cron_systemd() {
     ! -path "$systemd_dir/mysql.service.d/override.conf" 2>/dev/null | LC_ALL=C sort
 }
 
+# Report unexpected files under /etc/lyquix and unmanaged local scripts.
 migrate_report_other_files() {
   local etc_dir=${MIGRATE_LYQUIX_ETC_DIR:-/etc/lyquix} entry dir
 
@@ -404,6 +414,7 @@ migrate_report_other_files() {
   done
 }
 
+# Print a report section title and run its collector function.
 _migrate_report_section() { # TITLE FUNCTION
   printf '\n== %s ==\n' "$1"
   "$2" || printf '(section incomplete)\n'
@@ -421,6 +432,7 @@ migrate_report_append_databases() { # OUTFILE LOGFILE NAME...
   printf '%s\n' "$text"
 }
 
+# Generate the root-only unmanaged configuration report and optional log.
 migrate_report_generate() { # OUTFILE [LOGFILE]
   local out=$1 log=${2:-} tmp
   if [[ -L "$out" || -d "$out" || ( -n "$log" && -L "$log" ) ]]; then

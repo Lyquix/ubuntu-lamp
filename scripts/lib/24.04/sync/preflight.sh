@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Version: 6.0.0
 # sync/preflight.sh - site-sync preflight checks, action preview and disk-space estimation.
-# Sourced by site-sync.sh after sync/config.sh.
+# Sourced by site-sync.sh after sync/config.sh. All checks are read-only: production maintenance includes,
+# master-push warnings, file/DB previews, source size estimation and target disk-space validation.
 
 # Entry-point guard: executable entry points set LYQUIX_ENTRYPOINT=1 before sourcing libraries.
 if [[ "${BASH_SOURCE[0]}" == "$0" || "${LYQUIX_ENTRYPOINT:-}" != 1 ]]; then
@@ -325,6 +326,7 @@ sync_check_disk_space() {
   backup_need=$((target_dump + target_archive))
   temp_dir="${TMPDIR:-/tmp}"
 
+  # Accumulate the required bytes for a path on its filesystem for the disk-space check.
   _sync_add_requirement() { # _sync_add_requirement LABEL PATH BYTES
     local label=$1 path=$2 bytes=$3 p dev
     p=$(sync_existing_parent "$path")

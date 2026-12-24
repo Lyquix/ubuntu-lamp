@@ -62,6 +62,7 @@ Must be run as root. The installed setup version is read from /etc/lyquix/setup.
 EOF
 }
 
+# Exit with the root-required error unless the updater runs as root.
 update_require_root() {
 [[ $EUID -eq 0 ]] || { echo "This script must be run as root!" >&2; exit 1; }
 }
@@ -256,6 +257,7 @@ update_run_delta() {
   return 0
 }
 
+# Remove one temporary download directory and drop it from the tracked list.
 update_cleanup_one() {
   local target=$1 dir
   local -a keep=()
@@ -275,6 +277,7 @@ update_cleanup_one() {
   fi
 }
 
+# Remove every still-tracked temporary download directory.
 update_cleanup_tmp() {
   local dir
   if (( ${#UPDATE_TMP_DIRS[@]} > 0 )); then
@@ -512,6 +515,7 @@ update_bootstrap_main() {
   return 0
 }
 
+# Parse the command line, handle help/root checks and dispatch archive or bootstrap mode.
 update_main() {
   local dry_run=0 help=0 arg
   for arg in "$@"; do

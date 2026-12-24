@@ -122,7 +122,9 @@ _migrate_read_mysql_cnf_value() { # FILE NAME
   done
   printf '%s' "$out"
 }
+# Read the password from the [client] section of a MySQL option file.
 migrate_read_mysql_cnf_password() { _migrate_read_mysql_cnf_value "$1" password; } # FILE
+# Read the user from the [client] section of a MySQL option file.
 migrate_read_mysql_cnf_user() { _migrate_read_mysql_cnf_value "$1" user; }         # FILE
 
 # Print the server timezone name; return 1 unless it names an existing zoneinfo file.
@@ -152,6 +154,7 @@ _migrate_payload_collect_mysql() {
   MYSQL_HOST=$MYSQL_CNF_HOST MYSQL_PORT=$MYSQL_CNF_PORT
 }
 
+# Discover the WordPress encryption key and IV from Apache or wpcli.env.
 _migrate_payload_collect_encryption() {
   local conf=${APACHE_CONF:-/etc/apache2/conf-available/lyquix.conf} env_file=${WPCLI_ENV_FILE:-/etc/lyquix/wpcli.env}
   ENC_KEY=$(_apache_read_enc_material "$conf" apache WPCONFIG_ENCKEY) || return 1
@@ -190,6 +193,7 @@ _migrate_payload_collect_database() { # GROUP ENV
   SITE_ENV_DBHOST["$key"]=${db[DB_HOST]}
 }
 
+# Discover one site group: environments, WordPress/deploy/database settings and salts.
 _migrate_payload_collect_group() { # GROUP
   local group=$1 env key name value file
   if [[ "${CONFIGURE_WORDPRESS:-1}" != 0 ]] && _sites_live_file "$group" wp-secrets.php >/dev/null; then
@@ -227,6 +231,7 @@ _migrate_payload_collect_group() { # GROUP
   done
 }
 
+# Discover all site groups and populate the SITE_* payload arrays.
 _migrate_payload_collect_sites() {
   local group vhost target records=""
   SITE_GROUP_WORDPRESS=() SITE_GROUP_SALT=()
@@ -268,6 +273,7 @@ _migrate_payload_password_hash() { # USER
   if [[ "$hash" == \$* ]]; then printf '%s' "$hash"; fi
 }
 
+# Discover tailnet control URL, CIDRs, shared user, keys and password hashes.
 _migrate_payload_collect_tailnet() {
   local env_file=${SECURITY_TAILNET_ENV_FILE:-/etc/lyquix/tailnet.env}
   local dropin_dir=${SECURITY_SSHD_DROPIN_DIR:-/etc/ssh/sshd_config.d} home file user
@@ -305,6 +311,7 @@ _migrate_payload_collect_tailnet() {
   [[ -n "$TAILNET_USER_PASSWORD_HASH" ]] || { log_error "migration: no password hash for $TAILNET_USER"; return 1; }
 }
 
+# Collect root password hash/authorized keys and, when enabled, tailnet access facts.
 _migrate_payload_collect_access() {
   local file=${MIGRATE_ROOT_AUTHORIZED_KEYS:-/root/.ssh/authorized_keys} line
   TAILNET_LOGIN_SERVER="" TAILNET_CIDR4="" TAILNET_CIDR6="" TAILNET_USER="" TAILNET_EXTRA_USERS=""
@@ -341,6 +348,7 @@ migrate_payload_collect_source() {
 # The files the PHP deploy script uses to reach private repositories, below ~www-data/.ssh.
 _MIGRATE_DEPLOY_SSH_FILES=(php-git-deploy_key php-git-deploy_key.pub config known_hosts)
 
+# Print the www-data deploy SSH directory (~/.ssh) used for private repository deploy keys.
 migrate_deploy_ssh_dir() {
   local home=${MIGRATE_WWW_HOME:-}
   [[ -n "$home" ]] || home=$(getent passwd www-data | cut -d: -f6) || return 1
@@ -407,6 +415,7 @@ _migrate_payload_add_element() { # FILE ARRAY INDEX KEY
   migrate_payload_add "$1" "$4" "${_migrate_array[$3]}"
 }
 
+# Serialize the discovered payload values, omitting rotated secrets when ROTATE=1.
 _migrate_payload_write() { # FILE ROTATE SOURCE_PATHS
   local file=$1 rotate=$2 paths=$3 name group env key groups keep_dbpass=1
   if [[ "$rotate" == 1 && "${MYSQL_MODE:-local}" != external ]]; then keep_dbpass=0; fi
@@ -480,6 +489,7 @@ migrate_payload_export() { # OUTDIR ROTATE
   fi
 }
 
+# Discover the source server configuration and export the payload into OUTDIR.
 migrate_payload_discover_source() { # OUTDIR ROTATE
   if [[ "${MIGRATE_TEST_PRECOLLECT:-}" != 1 ]]; then
     migrate_payload_collect_source || return 1
@@ -516,6 +526,7 @@ _migrate_payload_lines() { # KEY
   [[ "${REPLY//$'\n'/}" != *[[:cntrl:]]* ]] || { log_error "migration payload: invalid $1"; return 1; }
 }
 
+# Validate and load all SITE_* payload fields for one group into the arrays.
 _migrate_payload_load_site() { # GROUP
   local group=$1 env key name domain_seen
   local text='^[^[:cntrl:]]+$' flag='^[01]$'
@@ -583,6 +594,7 @@ _migrate_payload_load_site() { # GROUP
   done
 }
 
+# Validate and load root/tailnet access fields from the payload.
 _migrate_payload_load_access() {
   local line user
   TAILNET_LOGIN_SERVER="" TAILNET_CIDR4="" TAILNET_CIDR6="" TAILNET_USER="" TAILNET_EXTRA_USERS=""
@@ -700,6 +712,7 @@ migrate_payload_ssl_records() {
   done <<<"${SSL_VHOSTS:-}"
 }
 
+# Fail with an error when a required secret value is empty.
 _migrate_payload_require_secret() { # VALUE KEY
   [[ -n "$1" ]] || { log_error "migration payload: missing $2"; return 1; }
 }

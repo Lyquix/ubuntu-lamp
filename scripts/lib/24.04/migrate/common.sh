@@ -2,6 +2,11 @@
 # shellcheck shell=bash
 # Version: 6.0.0
 # Shared migration state, manifest, payload, lock and maintenance helpers. Sourced, never executed.
+#
+# Owns the session directory layout, base64 manifest encoding/decoding, payload file building/loading,
+# cross-operation locking with update/sync and Apache maintenance toggling for the source, target and gateway
+# roles. Overrides honored: MIGRATE_STATE_ROOT, MIGRATE_LOCK_FILE, MAINTENANCE_CONF, MAINTENANCE_PAGE and
+# TEMPLATE_DIR.
 
 # Entry-point guard: executable entry points set LYQUIX_ENTRYPOINT=1 before sourcing libraries.
 if [[ "${BASH_SOURCE[0]}" == "$0" || "${LYQUIX_ENTRYPOINT:-}" != 1 ]]; then
@@ -22,11 +27,15 @@ MIGRATE_RESUME_DIR=""
 MIGRATE_PAYLOAD_FILE=""
 declare -gA MIGRATE_PAYLOAD=()
 
+# Return 1 with an error unless the migration command runs as root.
 migrate_require_root() { [[ "${EUID:-$(id -u)}" -eq 0 ]] || { log_error "site migration must run as root"; return 1; }; }
 
+# Print a UTC timestamp session identifier (YYYYMMDDTHHMMSSZ).
 migrate_new_session_id() { date -u +%Y%m%dT%H%M%SZ; }
+# Print the state directory path for SESSION_ID under MIGRATE_STATE_ROOT.
 migrate_session_dir() { printf '%s/%s\n' "${MIGRATE_STATE_ROOT%/}" "$1"; }
 
+# Create a 0700 session directory with state/control subdirectories and role metadata.
 migrate_state_init() { # SESSION_DIR ROLE RELEASE_TAG
   local dir=$1 role=$2 rel=$3
   case "$role" in source|target) ;; *) log_error "migrate_state_init: invalid role $role"; return 1;; esac
@@ -42,6 +51,7 @@ migrate_state_init() { # SESSION_DIR ROLE RELEASE_TAG
   migrate_state_mark "$dir" prepared
 }
 
+# Atomically write one validated state value as a 0600 regular file.
 migrate_state_set() { # SESSION_DIR KEY VALUE
   local dir=$1 key=$2 value=$3 file tmp
   [[ "$key" =~ ^[a-z][a-z0-9_]{0,40}$ ]] || { log_error "invalid state key: $key"; return 1; }
@@ -49,9 +59,12 @@ migrate_state_set() { # SESSION_DIR KEY VALUE
   tmp=$(umask 077; mktemp "$dir/state/.state.XXXXXX") || return 1
   { printf '%s' "$value" >"$tmp" && chmod 600 "$tmp" && mv -f "$tmp" "$file"; } || { rm -f "$tmp"; return 1; }
 }
+# Print one state value; missing or symlinked state files return 1.
 migrate_state_get() { local f="$1/state/$2"; [[ -f "$f" && ! -L "$f" ]] || return 1; cat -- "$f"; }
+# Record the session milestone name and its UTC timestamp.
 migrate_state_mark() { migrate_state_set "$1" milestone "$2" && migrate_state_set "$1" milestone_time "$(date -u +%Y-%m-%dT%H:%M:%SZ)"; }
 
+# Print active state directories for ROLE (source or target), if any.
 migrate_find_interrupted_session() { # ROLE -> print compatible session dirs
   local role=$1 dir r s
   [[ -d "$MIGRATE_STATE_ROOT" ]] || return 1
@@ -85,6 +98,7 @@ migrate_prompt_resume() { # ROLE
   return 1
 }
 
+# Encode validated host/port/user/password/host-key values as a base64 manifest.
 migrate_manifest_encode() { # HOST PORT USER PASSWORD HOST_KEY
   local host=$1 port=$2 user=$3 password=$4 hostkey=$5
   [[ "$host" =~ ^[A-Za-z0-9._:-]+$ ]] || return 1
@@ -95,6 +109,7 @@ migrate_manifest_encode() { # HOST PORT USER PASSWORD HOST_KEY
   printf 'HOST=%s\nPORT=%s\nUSER=%s\nPASSWORD=%s\nHOST_KEY=%s\n' "$host" "$port" "$user" "$password" "$hostkey" | base64 -w0
 }
 
+# Strictly decode a base64 manifest into MIGRATE_MANIFEST_* globals.
 migrate_manifest_decode() { # BASE64
   local b64=$1 tmp line key value ok=1
   local host="" port="" user="" password="" hostkey=""
@@ -136,12 +151,14 @@ migrate_manifest_decode() { # BASE64
   return 0
 }
 
+# Create a new 0600 payload file with its header and target directory.
 migrate_payload_begin() {
   local f=$1
   [[ -n "$f" ]] || return 1
   ( umask 077; : >"$f" ) && chmod 600 "$f" || return 1
   MIGRATE_PAYLOAD_FILE=$f
 }
+# Append one base64-encoded key/value record to a payload file.
 migrate_payload_add() { # KEY VALUE | FILE KEY VALUE
   local f key value
   if (( $# == 3 )); then f=$1 key=$2 value=$3
@@ -152,6 +169,7 @@ migrate_payload_add() { # KEY VALUE | FILE KEY VALUE
   [[ "$key" =~ ^[A-Za-z0-9_.:-]{1,512}$ ]] || { log_error "invalid payload key: $key"; return 1; }
   printf '%s\t%s\n' "$key" "$(printf '%s' "$value" | base64 -w0)" >>"$f"
 }
+# Atomically move a completed payload file into place with mode 0600.
 migrate_payload_end() {
   local f=$1 tmp bad=0
   [[ -f "$f" && ! -L "$f" ]] || return 1
@@ -161,6 +179,7 @@ migrate_payload_end() {
   { sort -t $'\t' -k1,1 "$f" >"$tmp" && chmod 600 "$tmp" && mv -f "$tmp" "$f"; } || { rm -f "$tmp"; return 1; }
   if [[ "$f" == "$MIGRATE_PAYLOAD_FILE" ]]; then MIGRATE_PAYLOAD_FILE=""; fi
 }
+# Parse a payload file as data into the MIGRATE_PAYLOAD associative array.
 migrate_payload_load() { # FILE -> global associative MIGRATE_PAYLOAD
   local f=$1 line key b64 value seen tmp ok=1
   local -A local_payload=()
@@ -220,6 +239,7 @@ migrate_check_disk_space() { # MARGIN_KB PATH KB [PATH KB...]
   return "$rc"
 }
 
+# Acquire the migration lock and reject conflicts with update/sync locks or sessions.
 migrate_lock_acquire() {
   local dir sync_lock legacy_sync_lock sync_state update_lock conflict=""
   dir=$(dirname "$MIGRATE_LOCK_FILE")
@@ -252,8 +272,10 @@ migrate_lock_acquire() {
     return 1
   fi
 }
+# Release the migration lock file descriptor without disturbing stderr.
 migrate_lock_release() { { exec 8>&-; } 2>/dev/null || true; }
 
+# Enable Apache maintenance mode and reload Apache after validation.
 migrate_maintenance_enable() {
   local page="$MAINTENANCE_PAGE" conf="$MAINTENANCE_CONF" disabled="$MAINTENANCE_CONF_DISABLED"
   local page_tpl="$TEMPLATE_DIR/etc/maintenance.html" conf_tpl="$TEMPLATE_DIR/apache2/maintenance.conf.tpl"
@@ -272,6 +294,7 @@ migrate_maintenance_enable() {
   if [[ ! -f "$page" && -r "$page_tpl" ]]; then install -m 644 "$page_tpl" "$page" || return 1; fi
   [[ -f "$page" ]] || return 1
 }
+# Disable Apache maintenance mode and reload Apache after validation.
 migrate_maintenance_disable() {
   local conf="$MAINTENANCE_CONF" disabled="$MAINTENANCE_CONF_DISABLED"
   if [[ -f "$conf" ]]; then

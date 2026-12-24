@@ -39,6 +39,7 @@ _migrate_transfer_path_safe() { # PATH
   [[ -n "$path" && "${real%/}" == "$path" ]]
 }
 
+# Validate source paths and write the sorted 0600 rsync allowlist.
 migrate_transfer_build_allowlist_paths() { # SOURCE_PATHS OUT_ALLOW
   local src=$1 out=$2 line tmp
   local -a paths=()
@@ -55,6 +56,7 @@ migrate_transfer_build_allowlist_paths() { # SOURCE_PATHS OUT_ALLOW
     || { rm -f "$tmp"; return 1; }
 }
 
+# Build the session allowlist from the exported source.paths file.
 migrate_transfer_build_allowlist() { # DIR
   migrate_transfer_build_allowlist_paths "$1/source.paths" "$1/allow"
 }
@@ -77,6 +79,7 @@ _migrate_transfer_databases() {
   printf '%s\n' "${names[@]}" | LC_ALL=C sort -u
 }
 
+# Dump the migrated local databases into the session payload directory.
 migrate_transfer_dump_local() { # DIR PAYLOAD_FILE [OUTFILE]
   local dir=$1 payload=$2 out=${3:-$1/databases.sql} list tmp
   local -a names=()
@@ -101,6 +104,7 @@ migrate_transfer_dump_local() { # DIR PAYLOAD_FILE [OUTFILE]
     || { rm -f "$tmp"; log_error "database dump failed"; return 1; }
 }
 
+# Import the migration dump into the target local MySQL schemas.
 migrate_transfer_mysql_import() { # PAYLOAD_FILE DUMP_FILE
   local payload=$1 dump=$2 list db
   local -a mysql=("${MIGRATE_MYSQL_BIN:-mysql}" --defaults-extra-file="${MYSQL_CNF:-/root/.my.cnf}")

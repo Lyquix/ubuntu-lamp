@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Version: 6.0.0
 # sync/config.sh - site-sync environment discovery and optional site-sync.env rule parsing/validation.
-# Sourced by site-sync.sh after sync/main.sh.
+# Sourced by site-sync.sh after sync/main.sh. Discovers enabled production/staging/development vhosts, reads
+# include/exclude rules and hook settings as data and validates the resulting site configuration.
 
 # Entry-point guard: executable entry points set LYQUIX_ENTRYPOINT=1 before sourcing libraries.
 if [[ "${BASH_SOURCE[0]}" == "$0" || "${LYQUIX_ENTRYPOINT:-}" != 1 ]]; then

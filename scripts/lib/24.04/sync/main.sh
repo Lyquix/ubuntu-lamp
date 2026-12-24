@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Version: 6.0.0
-# sync/main.sh - site-sync entrypoint orchestration: global configuration, CLI parsing, state, locks,
-# cleanup traps, status/abort commands and the launch/sync workflow. Sourced by site-sync.sh.
+# sync/main.sh - site-sync entrypoint orchestration. Sourced by site-sync.sh.
+#
+# Defines the shared globals (paths, operation/site state and effective site-sync.env rules), lock and session
+# state helpers, cleanup traps, interactive selection, status/abort commands and sync_main.
 
 # Entry-point guard: executable entry points set LYQUIX_ENTRYPOINT=1 before sourcing libraries.
 if [[ "${BASH_SOURCE[0]}" == "$0" || "${LYQUIX_ENTRYPOINT:-}" != 1 ]]; then
@@ -414,6 +416,7 @@ sync_main() {
   sync_write_state maintenance "$BACKUP_DIR"
   TRANSACTION_STARTED=1
 
+  # Run the before hooks, dump/import the database, rewrite URLs, copy files, deploy and run after hooks.
   _sync_finish_transaction() {
     sync_run_hook_phase before "${EFFECTIVE_BEFORE[@]}" || return 1
     if [[ "$EFFECTIVE_DB_MODE" == all ]]; then

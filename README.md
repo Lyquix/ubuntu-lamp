@@ -127,8 +127,9 @@ Libraries, commands and templates are organized by effective Ubuntu release:
     `sites.sh`, `tailnet.sh`, `firewall.sh`).
   * `scripts/lib/<version>/sync/` — site-sync workflow (`main.sh`, `config.sh`, `preflight.sh`, `transfer.sh`).
   * `scripts/lib/<version>/update/` — site-update workflow (`main.sh`, `converge.sh`).
-  * `scripts/lib/<version>/migrate/` — migration modules (`common.sh`, `report.sh`, `payload.sh`, `transfer.sh`,
-    `gateway.sh`, `ssh-wrapper.sh`, `source.sh`, `target.sh`).
+  * `scripts/lib/<version>/migrate/` — migration entry library and modules (`main.sh`, `common.sh`, `report.sh`,
+    `payload.sh`, `transfer.sh`, `gateway.sh`, `ssh-wrapper.sh`, `source.sh`, `target.sh`).
+  * `scripts/lib/<version>/wp/` — WordPress runtime PHP helpers (`wp-cli-bootstrap.php`, `wp-cron-detect.php`).
   * `scripts/sbin/<version>/` — thin command entry points installed to `/usr/local/sbin` (`site-update.sh`,
     `site-setup.sh`, `secrets-update.sh`, `file-permissions.sh`, `daily-backup.sh`, `certbot-renew.sh`,
     `apache-bad-bot-blocker.sh`, `site-sync.sh`, `wp-cron.sh`, `site-migrate.sh`) plus the internal `ssh-gateway.sh`
@@ -139,7 +140,7 @@ For a server running Ubuntu `R`, assets from every version directory `<= R` are 
 file in a newer version tree overrides the same relative path from an older tree, and all other files are inherited.
 `24.04/` is the base tree; `26.04/` currently provides the release profile override
 (`scripts/lib/26.04/shared/release.sh`) and the ImageMagick 7 policy override. Installed files preserve their
-workflow directories under `/usr/local/lib/lyquix/` (`shared/`, `setup/`, `sync/`, `update/`, `migrate/`), templates
+workflow directories under `/usr/local/lib/lyquix/` (`shared/`, `setup/`, `sync/`, `update/`, `migrate/`, `wp/`), templates
 under `/usr/local/lib/lyquix/templates/`, and commands directly under `/usr/local/sbin/`.
 
 ### Supported releases
@@ -244,7 +245,7 @@ EC2 Serial Console, logging in as root with the root password set during setup. 
 | Path | Content |
 | --- | --- |
 | `/root/lamp-setup-*` | Generated files, credentials, logs and update site bundles of a run (root only, `0700`); copy what you need by hand |
-| `/usr/local/lib/lyquix` | Installed library tree (`shared/*.sh`, `setup/*.sh` including `setup/main.sh`, `setup/tailnet.sh` and `setup/firewall.sh`, `sync/*.sh`, `update/*.sh` and `migrate/*.sh`), templates under `templates/`; WordPress only: `wp-cron-detect.php`, `wp-cli-bootstrap.php` |
+| `/usr/local/lib/lyquix` | Installed library tree (`shared/*.sh`, `setup/*.sh` including `setup/main.sh`, `setup/tailnet.sh` and `setup/firewall.sh`, `sync/*.sh`, `update/*.sh`, `migrate/*.sh`, and `wp/*.php`), templates under `templates/`; WordPress only: `wp/wp-cron-detect.php`, `wp/wp-cli-bootstrap.php` |
 | `/usr/local/sbin` | `site-update.sh`, `site-setup.sh`, `secrets-update.sh` (WordPress only), `file-permissions.sh`, `daily-backup.sh`, `certbot-renew.sh`, `apache-bad-bot-blocker.sh`, `site-sync.sh`, `site-migrate.sh`; WordPress only: `wp-cron.sh`; internal `ssh-gateway.sh` invoked through sudo by `migrate/ssh-wrapper.sh` |
 | `/var/www/.wp-cli/config.yml` | WordPress only: WP-CLI bootstrap config |
 | root crontab | Managed block rendered from `templates/24.04/cron/root-crontab.tpl` (installed as `/usr/local/lib/lyquix/templates/cron/root-crontab.tpl`; backup, WP-Cron, maintenance, bad-bot, certificate renewal) |
@@ -271,9 +272,9 @@ EC2 Serial Console, logging in as root with the root password set during setup. 
     `tailnet.sh`, `firewall.sh`).
   * `scripts/lib/24.04/update/` — `main.sh`, `converge.sh`.
   * `scripts/lib/24.04/sync/` — `main.sh`, `config.sh`, `preflight.sh`, `transfer.sh`.
-  * `scripts/lib/24.04/migrate/` — `common.sh`, `report.sh`, `payload.sh`, `transfer.sh`, `gateway.sh`,
+  * `scripts/lib/24.04/migrate/` — `main.sh`, `common.sh`, `report.sh`, `payload.sh`, `transfer.sh`, `gateway.sh`,
     `ssh-wrapper.sh`, `source.sh`, `target.sh`.
-  * `scripts/lib/24.04/` — PHP helpers (`wp-cli-bootstrap.php`, `wp-cron-detect.php`).
+  * `scripts/lib/24.04/wp/` — PHP helpers (`wp-cli-bootstrap.php`, `wp-cron-detect.php`).
   * `scripts/lib/26.04/shared/release.sh` — release profile override.
   * `templates/24.04/` — generated configuration templates, organized as `apache2/`, `public_html/`, `mysql/`,
     `cron/`, `imagemagick/` and `etc/maintenance.html`. `templates/26.04/` holds overrides only (the ImageMagick 7
@@ -469,7 +470,7 @@ does not spawn cron on page loads. The managed root crontab (rendered from `temp
 from system cron instead of waiting for front-end traffic. It parses the enabled Apache virtual hosts (`ServerName`,
 `DocumentRoot`, `SetEnv WPCONFIG_ENVNAME`, SSL, one request per resolved document root, TLS vhost
 preferred), tokenizes each `wp-config.php` with
-`/usr/local/lib/lyquix/wp-cron-detect.php`, and requests `/wp-cron.php` only for sites with an active
+`/usr/local/lib/lyquix/wp/wp-cron-detect.php`, and requests `/wp-cron.php` only for sites with an active
 `DISABLE_WP_CRON` of `true`/`1`. Requests go to `127.0.0.1` through `curl --resolve`, with `--fail` and
 `--max-time 60`. Production is requested as the canonical hostname recorded in the vhost's
 `SetEnv WPCONFIG_CANONICAL_HOST`, because the production `.htaccess` redirects every other name to it. For older

@@ -38,6 +38,7 @@ unset _modsecurity_script_dir _modsec_dep
 
 if ! declare -F warn_later >/dev/null 2>&1; then
   declare -ga WARNINGS=()
+  # Log a non-fatal warning and append it to the final summary list.
   warn_later() { log_error "$*"; WARNINGS+=("$*"); }
 fi
 
