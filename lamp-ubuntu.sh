@@ -163,16 +163,15 @@ if (( MIGRATE_MODE != 0 )); then
   for module in shared/engine shared/merge shared/setupenv \
     setup/assets setup/packages setup/system setup/apache setup/php \
     setup/mysql setup/modsecurity setup/security setup/cron setup/sites \
-    setup/tailnet setup/firewall \
-    migrate/common migrate/payload migrate/transfer migrate/target; do
+    setup/tailnet setup/firewall migrate/main; do
     module_src=$(resolve_asset "$ASSET_ROOT" scripts/lib "$module.sh" "$VERSION_ID") \
       || { echo "release $LATEST_TAG has no scripts/lib/$module.sh for Ubuntu $VERSION_ID" >&2; exit 1; }
     . "$module_src"
   done
   if (( MIGRATE_MODE == 1 )); then
-    migrate_target_main manifest "$MIGRATE_MANIFEST"
+    migrate_main target manifest "$MIGRATE_MANIFEST"
   else
-    migrate_target_main resume "$MIGRATE_TARGET_SESSION_DIR"
+    migrate_main target resume "$MIGRATE_TARGET_SESSION_DIR"
   fi
   exit 0
 fi

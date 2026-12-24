@@ -18,7 +18,7 @@ for file in lamp-ubuntu.sh scripts/sbin/24.04/site-migrate.sh scripts/sbin/24.04
   done
 done
 assert_contains "$(<lamp-ubuntu.sh)" 'Continue this session?'
-assert_contains "$(<scripts/sbin/24.04/site-migrate.sh)" 'migrate_prompt_resume source'
+assert_contains "$(<scripts/lib/24.04/migrate/main.sh)" 'migrate_prompt_resume source'
 assert_contains "$(<scripts/lib/24.04/migrate/common.sh)" 'Continue this migration session?'
 assert_exit_code 2 bash scripts/sbin/24.04/site-migrate.sh resume >/dev/null 2>&1
 
@@ -47,11 +47,11 @@ export PATH="$work/bin:$PATH"
 
 # --- Source -------------------------------------------------------------------------------------------------------
 export MIGRATE_STATE_ROOT="$work/source-state"
-sed 's/^migrate_require_root$/true/' scripts/sbin/24.04/site-migrate.sh >"$work/site-migrate.sh"
-grep -qx true "$work/site-migrate.sh" || fail "could not neutralise the root check"
+cp -R scripts/lib/24.04 "$work/source-lib"
+sed -i 's/^migrate_require_root() .*/migrate_require_root() { :; }/' "$work/source-lib/migrate/common.sh"
 site_migrate() { # STDIN -> rc, out
   rc=0
-  out=$(printf "$1" | LIB_DIR="$repo/scripts/lib/24.04" bash "$work/site-migrate.sh" 2>&1) || rc=$?
+  out=$(printf "$1" | LIB_DIR="$work/source-lib" bash scripts/sbin/24.04/site-migrate.sh 2>&1) || rc=$?
 }
 
 source_session() { # ID MILESTONE

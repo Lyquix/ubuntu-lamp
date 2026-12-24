@@ -69,8 +69,19 @@ for file in scripts/lib/24.04/migrate/*.sh; do
 done
 
 ssh_gateway=$(<scripts/sbin/24.04/ssh-gateway.sh)
-grep -qxF 'migrate_gateway_main "$@"' <<<"$ssh_gateway" || fail "ssh-gateway.sh must call migrate_gateway_main \"\$@\""
+if grep -nE '^[[:space:]]*[a-zA-Z_][a-zA-Z0-9_]*[[:space:]]*\(\)' <<<"$ssh_gateway"; then
+  fail "ssh-gateway.sh entrypoint must not define shell functions"
+fi
+grep -qxF 'migrate_main gateway "$@"' <<<"$ssh_gateway" || fail "ssh-gateway.sh must call migrate_main gateway \"\$@\""
 site_migrate=$(<scripts/sbin/24.04/site-migrate.sh)
-assert_contains "$site_migrate" '. "$LIB_DIR/migrate/' "site-migrate.sh must source \$LIB_DIR/migrate/ libraries"
+if grep -nE '^[[:space:]]*[a-zA-Z_][a-zA-Z0-9_]*[[:space:]]*\(\)' <<<"$site_migrate"; then
+  fail "site-migrate.sh entrypoint must not define shell functions"
+fi
+assert_contains "$site_migrate" '. "$LIB_DIR/migrate/main.sh"' "site-migrate.sh must source \$LIB_DIR/migrate/main.sh"
+grep -qxF 'migrate_main source' <<<"$site_migrate" || fail "site-migrate.sh must call migrate_main source"
+assert_contains "$(<lamp-ubuntu.sh)" 'migrate_main target manifest "$MIGRATE_MANIFEST"'
+assert_contains "$(<lamp-ubuntu.sh)" 'migrate_main target resume "$MIGRATE_TARGET_SESSION_DIR"'
+
+[[ -f scripts/lib/24.04/migrate/main.sh ]] || fail "missing scripts/lib/24.04/migrate/main.sh"
 
 echo "PASS: entry-point guard"
