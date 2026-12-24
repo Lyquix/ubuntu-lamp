@@ -94,9 +94,22 @@ for asset in \
   scripts/lib/24.04/setup/apache.sh scripts/lib/24.04/setup/php.sh scripts/lib/24.04/setup/mysql.sh \
   scripts/lib/24.04/setup/modsecurity.sh scripts/lib/24.04/setup/security.sh \
   scripts/lib/24.04/setup/cron.sh scripts/lib/24.04/setup/sites.sh \
-  scripts/lib/24.04/setup/update-run.sh; do
+  scripts/lib/24.04/setup/update-run.sh \
+  scripts/sbin/24.04/site-migrate.sh scripts/sbin/24.04/site-migrate-gateway.sh \
+  scripts/lib/24.04/setup/migrate-common.sh scripts/lib/24.04/setup/migrate-report.sh \
+  scripts/lib/24.04/setup/migrate-gateway.sh scripts/lib/24.04/setup/migrate-ssh-wrapper.sh \
+  scripts/lib/24.04/setup/migrate-payload.sh scripts/lib/24.04/setup/migrate-transfer.sh \
+  scripts/lib/24.04/setup/migrate-source.sh scripts/lib/24.04/setup/migrate-target.sh; do
   [[ -f "$asset" ]] || fail "missing asset: $asset"
 done
+# The sudoers rule and the forced command name installed paths, so the asset mapping must produce them.
+resolved=$(LYQUIX_ENTRYPOINT=1 bash -c '. scripts/lib/24.04/versioning.sh; resolved_assets "$PWD" 24.04' | cut -f1)
+for key in scripts/sbin/site-migrate.sh scripts/sbin/site-migrate-gateway.sh scripts/lib/setup/migrate-ssh-wrapper.sh; do
+  grep -qxF "$key" <<<"$resolved" || fail "not installed by the asset stage: $key"
+done
+migrate_source=$(<scripts/lib/24.04/setup/migrate-source.sh)
+assert_contains "$migrate_source" '/usr/local/sbin/site-migrate-gateway.sh'
+assert_contains "$migrate_source" '/usr/local/lib/lyquix/setup/migrate-ssh-wrapper.sh'
 find templates -type f | grep -q . || fail "missing templates"
 
 # Syntax-check the launcher, installer and every shipped shell asset before relying on any of them.

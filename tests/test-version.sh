@@ -37,6 +37,16 @@ for file in scripts/lib/24.04/installer.sh scripts/lib/24.04/release-tags.sh \
   scripts/lib/24.04/setup/cron.sh scripts/lib/24.04/setup/sites.sh \
   scripts/lib/24.04/setup/update-run.sh \
   scripts/sbin/24.04/site-update.sh \
+  scripts/lib/24.04/setup/migrate-common.sh scripts/lib/24.04/setup/migrate-report.sh \
+  scripts/lib/24.04/setup/migrate-gateway.sh scripts/lib/24.04/setup/migrate-ssh-wrapper.sh \
+  scripts/lib/24.04/setup/migrate-payload.sh scripts/lib/24.04/setup/migrate-transfer.sh \
+  scripts/lib/24.04/setup/migrate-source.sh scripts/lib/24.04/setup/migrate-target.sh \
+  scripts/sbin/24.04/site-migrate.sh scripts/sbin/24.04/site-migrate-gateway.sh \
+  tests/test-migrate-common.sh tests/test-migrate-gateway.sh tests/test-migrate-helpers.sh \
+  tests/test-migrate-locks.sh tests/test-migrate-payload.sh tests/test-migrate-report.sh \
+  tests/test-migrate-source-flow.sh tests/test-migrate-source-session.sh tests/test-migrate-transfer.sh \
+  tests/test-migrate-target-preflight.sh tests/test-migrate-target-provision.sh \
+  tests/test-migrate-target-complete.sh tests/test-migrate-flow.sh tests/test-migrate-resume.sh \
   tests/test-setup-cron.sh tests/test-setup-sites.sh tests/test-site-update-chain.sh \
   tests/test-site-update-apply.sh tests/test-site-update-integration.sh \
   tests/test-site-update-public-html.sh; do

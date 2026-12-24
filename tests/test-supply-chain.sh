@@ -53,12 +53,25 @@ assert_not_contains "$modsecurity_sh" 'rm -rf /etc/modsecurity/rules"'
 # launcher's ubuntu-lamp archive comes from a validated vX.Y.Z tag. Every other
 # /master/ URL would be an unpinned moving dependency, so the allowlist is
 # asserted across all network-using scripts.
-unexpected=$(grep -nE 'https?://[^ ]*/master/' lamp-ubuntu.sh scripts/lib/24.04/installer.sh \
+migration=(scripts/lib/24.04/setup/migrate-{common,report,gateway,ssh-wrapper,payload,transfer,source,target}.sh
+  scripts/sbin/24.04/site-migrate.sh scripts/sbin/24.04/site-migrate-gateway.sh)
+for file in "${migration[@]}"; do
+  [[ -f "$file" ]] || fail "missing $file"
+done
+unexpected=$(grep -nE 'https?://[^ ]*/master/' "${migration[@]}" lamp-ubuntu.sh scripts/lib/24.04/installer.sh \
   scripts/lib/24.04/setup/modsecurity.sh scripts/lib/24.04/setup/security.sh \
   scripts/lib/24.04/setup/sites.sh \
   scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh \
   | grep -vE 'Lyquix/php-git-deploy/master/deploy\.php|Lyquix/ubuntu-lamp/archive/refs/tags/' || true)
 [[ -z "$unexpected" ]] || fail "unpinned master download: $unexpected"
+
+# The command the migration source prints downloads the launcher of its own release tag, never a branch.
+migrate_source=$(<scripts/lib/24.04/setup/migrate-source.sh)
+assert_contains "$migrate_source" 'tag="v${LYQUIX_SETUP_VERSION#v}"'
+assert_contains "$migrate_source" 'https://raw.githubusercontent.com/Lyquix/ubuntu-lamp/%s/lamp-ubuntu.sh'
+unpinned=$(grep -nF 'raw.githubusercontent.com/Lyquix/ubuntu-lamp/' "${migration[@]}" \
+  | grep -vF 'Lyquix/ubuntu-lamp/%s/lamp-ubuntu.sh' || true)
+[[ -z "$unpinned" ]] || fail "unpinned launcher download: $unpinned"
 
 # Behavioural check of the CRS/plugin install functions against a fake /etc/modsecurity.
 work=$(mktemp -d)
