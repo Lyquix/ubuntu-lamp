@@ -788,3 +788,4 @@ The root-run maintenance utilities are installed under `/usr/local/sbin`:
     plan/diff preview, CLI `deploy.php` deploys and end-of-run rollback. See [docs/site-sync.md](docs/site-sync.md).
   * `site-update.sh` — check/update an existing server to the newest tagged release; version tag chain and delta
     scripts, dry-run drift report, backups, per-module rollback and optional site bundle copy. See [docs/site-update.md](docs/site-update.md).
+  * `site-migrate.sh` — replicate the server onto a new host; source-to-target setup/data copy, optional secret rotation, unmanaged-config report, maintenance cutover and reboot-safe resume. See [docs/site-migrate.md](docs/site-migrate.md).
