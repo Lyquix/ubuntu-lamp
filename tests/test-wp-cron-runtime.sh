@@ -17,7 +17,7 @@ set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 repo=$PWD
 . tests/lib.sh
-. scripts/lib/24.04/common.sh
+. scripts/lib/24.04/shared/common.sh
 
 # Probe everything up front so a missing tool produces one clear skip instead of
 # a confusing failure halfway through the Apache setup.

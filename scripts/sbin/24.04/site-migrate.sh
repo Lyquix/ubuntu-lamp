@@ -6,7 +6,7 @@ LYQUIX_ENTRYPOINT=1
 set -Eeuo pipefail
 if (($#)); then echo "Usage: site-migrate.sh" >&2; exit 2; fi
 LIB_DIR=${LIB_DIR:-/usr/local/lib/lyquix}
-for f in common.sh setupenv.sh; do . "$LIB_DIR/$f"; done
+for f in shared/common.sh shared/setupenv.sh; do . "$LIB_DIR/$f"; done
 for f in migrate-common migrate-report migrate-payload migrate-transfer migrate-source; do . "$LIB_DIR/setup/$f.sh"; done
 migrate_require_root
 rc=0; migrate_prompt_resume source || rc=$?

@@ -97,7 +97,7 @@ ssh-keygen -q -t rsa -b 2048 -N '' -C 'dev two' -f "$work/k2"
 ssh-keygen -q -t ecdsa -b 256 -N '' -f "$work/k3"
 key1=$(<"$work/k1.pub"); key2=$(<"$work/k2.pub"); key3=$(<"$work/k3.pub")
 
-. scripts/lib/24.04/common.sh
+. scripts/lib/24.04/shared/common.sh
 . scripts/lib/24.04/tailnet.sh
 assert_exit_code 0 validate_tailnet_pubkey "$key1"
 assert_exit_code 0 validate_tailnet_pubkey "$key2"

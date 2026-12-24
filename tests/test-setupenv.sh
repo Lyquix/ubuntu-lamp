@@ -3,8 +3,8 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
-. scripts/lib/24.04/common.sh
-. scripts/lib/24.04/setupenv.sh
+. scripts/lib/24.04/shared/common.sh
+. scripts/lib/24.04/shared/setupenv.sh
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 export SETUP_ENV_OWNER="$(id -un):$(id -gn)"
@@ -21,7 +21,7 @@ assert_eq 6.0.0 "$SETUP_VERSION"
 assert_eq local "$MYSQL_MODE"
 # Invalid values and unknown keys fail.
 printf 'SETUP_VERSION=6.0.0\nCONFIGURE_WORDPRESS=yes\n' >"$file"
-assert_exit_code 1 bash -c 'LYQUIX_ENTRYPOINT=1; . scripts/lib/24.04/common.sh; . scripts/lib/24.04/setupenv.sh; setup_env_read "$1"' _ "$file"
+assert_exit_code 1 bash -c 'LYQUIX_ENTRYPOINT=1; . scripts/lib/24.04/shared/common.sh; . scripts/lib/24.04/shared/setupenv.sh; setup_env_read "$1"' _ "$file"
 printf 'SETUP_VERSION=6.0.0\nCONFIGURE_WORDPRESS=1\nMYSQL_MODE=local\nUSE_TAILNET=1\nDEPLOY_ENABLED=1\nEXTRA=1\n' >"$file"
-assert_exit_code 1 bash -c 'LYQUIX_ENTRYPOINT=1; . scripts/lib/24.04/common.sh; . scripts/lib/24.04/setupenv.sh; setup_env_read "$1"' _ "$file"
+assert_exit_code 1 bash -c 'LYQUIX_ENTRYPOINT=1; . scripts/lib/24.04/shared/common.sh; . scripts/lib/24.04/shared/setupenv.sh; setup_env_read "$1"' _ "$file"
 echo "PASS: setup env"

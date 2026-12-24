@@ -85,7 +85,7 @@ command -v perl >/dev/null || skip "lamp flow test (perl not installed)"
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 R="$W/root"; B="$W/bin"; S="$W/state"; A="$W/assets"
-mkdir -p "$R" "$B" "$S" "$A/scripts/lib/24.04" "$A/scripts/sbin/24.04" "$A/templates/24.04"
+mkdir -p "$R" "$B" "$S" "$A/scripts/lib/24.04/shared" "$A/scripts/sbin/24.04" "$A/templates/24.04"
 
 # --- Sandboxed copy of the repository: absolute paths point into the fake root -------------------------------
 # Rewrite the paths the installer would touch to live under $ROOT. The negative lookbehind avoids retargeting
@@ -102,8 +102,8 @@ cp -r templates/24.04/. "$A/templates/24.04/"
 cp -R scripts/lib/24.04/* "$A/scripts/lib/24.04/"
 cp scripts/sbin/24.04/* "$A/scripts/sbin/24.04/"
 if [[ $UBUNTU_VERSION == 26.04 ]]; then
-  mkdir -p "$A/scripts/lib/26.04" "$A/templates/26.04/imagemagick"
-  cp scripts/lib/26.04/release.sh "$A/scripts/lib/26.04/"
+  mkdir -p "$A/scripts/lib/26.04/shared" "$A/templates/26.04/imagemagick"
+  cp scripts/lib/26.04/shared/release.sh "$A/scripts/lib/26.04/shared/release.sh"
   cp templates/26.04/imagemagick/policy.xml.tpl "$A/templates/26.04/imagemagick/"
 fi
 # Retarget every script asset so the installer edits and sources files under the fake root.
@@ -116,10 +116,10 @@ done < <(find "$A/scripts" -type f -print0)
 retarget lamp-ubuntu.sh | sed 's/^\[\[ \$EUID -eq 0 \]\] ||/true ||/' >"$A/lamp-ubuntu.sh"
 grep -q '^true ||' "$A/lamp-ubuntu.sh" || fail "could not neutralise the root check"
 {
-  retarget scripts/lib/24.04/common.sh
+  retarget scripts/lib/24.04/shared/common.sh
   # Downloads are replaced by local archives with the expected layout (checksums are tested in test-supply-chain.sh)
   printf '%s\n' 'download_verified() { cp "$FAKE_DL/$(basename "$1")" "$2"; }'
-} >"$A/scripts/lib/24.04/common.sh"
+} >"$A/scripts/lib/24.04/shared/common.sh"
 # The tailnet and firewall steps are deliberately only half-working: tailnet reports CIDRs but firewall_setup
 # fails, and the bad-bot blocker exits 1. The run must survive all three and list them in the final warnings;
 # that is what the assertions after the run check.
@@ -314,7 +314,7 @@ assert_combo() { # assert_combo LABEL WORDPRESS(1|0) MYSQL(local|external) TAILN
   assert_eq "$expected_env" "$(<"$R/etc/lyquix/setup.env")" "[$label] setup.env"
   assert_file_mode "$R/etc/lyquix/setup.env" 600
   # Assets are installed from the tag archive flattened under /usr/local, without version directories.
-  [[ -f "$R/usr/local/lib/lyquix/installer.sh" && -f "$R/usr/local/lib/lyquix/setupenv.sh" ]] \
+  [[ -f "$R/usr/local/lib/lyquix/installer.sh" && -f "$R/usr/local/lib/lyquix/shared/setupenv.sh" ]] \
     || fail "[$label] versioned assets were not installed flattened"
   [[ ! -e "$R/usr/local/lib/lyquix/24.04" ]] || fail "[$label] version directory was installed"
   # Swappiness is a managed drop-in, not an edit to the distribution's /etc/sysctl.conf.

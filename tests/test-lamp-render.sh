@@ -127,7 +127,7 @@ assert_contains "$script" 'ENC_IV=$(rand_hex 16)'
 # closing brace at column 0, which is correct for these single-level functions and avoids running the installer.
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-. scripts/lib/24.04/common.sh
+. scripts/lib/24.04/shared/common.sh
 
 # Extract the functions under test from the installer
 for fn in hosts_has_entry; do
@@ -156,7 +156,7 @@ if hosts_has_entry 127.0.1.1 commented "$work/hosts"; then fail "comment text ma
 if hosts_has_entry 127.0.1.1 localhost "$work/hosts"; then fail "name from another address matched"; fi
 if hosts_has_entry 127.0.1.1 myhos "$work/hosts"; then fail "partial name matched"; fi
 
-# ---- install_site_files (scripts/lib/24.04/common.sh), as scripts/lib/24.04/installer.sh calls it
+# ---- install_site_files (scripts/lib/24.04/shared/common.sh), as scripts/lib/24.04/installer.sh calls it
 # This is the common all-or-nothing installer used by the installer, site-setup.sh and secrets-update.sh. The stub
 # replaces install(1) so the test runs unprivileged, remembers the requested mode and drops -o/-g; STUB_FAIL_ON
 # makes exactly the Nth copy fail, which is how a mid-bundle failure is simulated. run_install resets the counter
@@ -299,7 +299,7 @@ if command -v php >/dev/null; then
 fi
 # An unresolved placeholder is an error: a config file shipped with "{{DOMAIN}}" would silently serve the wrong
 # host. No output file may be left behind for a later step to install.
-assert_exit_code 1 bash -c 'LYQUIX_ENTRYPOINT=1; . scripts/lib/24.04/common.sh; render_template templates/24.04/public_html/htaccess.production.tpl "$1" 0600' _ "$work/unresolved" 2>/dev/null
+assert_exit_code 1 bash -c 'LYQUIX_ENTRYPOINT=1; . scripts/lib/24.04/shared/common.sh; render_template templates/24.04/public_html/htaccess.production.tpl "$1" 0600' _ "$work/unresolved" 2>/dev/null
 [[ ! -e "$work/unresolved" ]] || fail "unresolved render must not leave output"
 
 # ---- Expected non-zero commands may not abort the run under the ERR trap (see also test-lamp-flow.sh). Each of

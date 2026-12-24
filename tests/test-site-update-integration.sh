@@ -166,12 +166,12 @@ make_runnable "$script_rel" "$work/site-update.sh"
 # a fixture delta script under updates/<version>/update.sh, and an archive root ubuntu-lamp-<version>.
 base_fixture="$work/fixture-base"
 build_base_fixture() {
-  local root=$1 lib="$1/scripts/lib/24.04" setup="$1/scripts/lib/24.04/setup"
-  mkdir -p "$lib/setup" "$1/scripts/sbin/24.04" "$1/templates"
-  cp scripts/lib/24.04/common.sh scripts/lib/24.04/setupenv.sh scripts/lib/24.04/release-tags.sh \
-    scripts/lib/24.04/versioning.sh scripts/lib/24.04/release.sh "$lib/"
-  cp scripts/lib/24.04/setup/merge.sh scripts/lib/24.04/setup/engine.sh \
-    scripts/lib/24.04/setup/packages.sh scripts/lib/24.04/setup/assets.sh \
+  local root=$1 lib="$1/scripts/lib/24.04" shared="$1/scripts/lib/24.04/shared" setup="$1/scripts/lib/24.04/setup"
+  mkdir -p "$shared" "$setup" "$1/scripts/sbin/24.04" "$1/templates"
+  cp scripts/lib/24.04/shared/common.sh scripts/lib/24.04/shared/setupenv.sh scripts/lib/24.04/shared/tags.sh \
+    scripts/lib/24.04/shared/versioning.sh scripts/lib/24.04/shared/release.sh \
+    scripts/lib/24.04/shared/engine.sh scripts/lib/24.04/shared/merge.sh "$shared/"
+  cp scripts/lib/24.04/setup/packages.sh scripts/lib/24.04/setup/assets.sh \
     scripts/lib/24.04/setup/apache.sh scripts/lib/24.04/setup/sites.sh \
     scripts/lib/24.04/setup/update-run.sh "$setup/"
   make_runnable "$script_rel" "$1/scripts/sbin/24.04/site-update.sh"
@@ -378,7 +378,7 @@ seed_sites_case() { # ROOT
   TEMPLATE_DIR="$tpl" bash -c '
     set -Eeuo pipefail
     LYQUIX_ENTRYPOINT=1
-    . "$1/scripts/lib/24.04/common.sh"
+    . "$1/scripts/lib/24.04/shared/common.sh"
     shift
     render_template "$TEMPLATE_DIR/public_html/wp-secrets.php.tpl" "$0/wp-secrets.php" 0600 "$@"
   ' "$live" "$fixture_root" "${args[@]}" "${salt_args[@]}" || fail "cannot render fixture wp-secrets"
@@ -387,7 +387,7 @@ seed_sites_case() { # ROOT
     bash -c '
       set -Eeuo pipefail
       LYQUIX_ENTRYPOINT=1
-      . "$1/scripts/lib/24.04/common.sh"
+      . "$1/scripts/lib/24.04/shared/common.sh"
       out=$2 tpl=$3 mode=$4; shift 4
       render_template "$tpl" "$out" "$mode" "$@"
     ' _ "$fixture_root" "$out" "$TEMPLATE_DIR/$tpl_file" "$mode" "$@" || return 1

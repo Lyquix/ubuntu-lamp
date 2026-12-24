@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 me=$(id -un); grp=$(id -gn)
 
-. scripts/lib/24.04/common.sh
+. scripts/lib/24.04/shared/common.sh
 MYSQL_CNF_OWNER="$me:$grp"
 SETUP_ENV_OWNER="$me:$grp"
 export MYSQL_CNF_OWNER SETUP_ENV_OWNER
@@ -85,7 +85,7 @@ EOF
 chmod +x "$stubs"/*
 export PATH="$stubs:$PATH"
 
-. scripts/lib/24.04/setup/engine.sh
+. scripts/lib/24.04/shared/engine.sh
 . scripts/lib/24.04/setup/system.sh
 
 # Default path/ownership values are production-safe.

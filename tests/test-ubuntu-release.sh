@@ -9,8 +9,8 @@ cd "$(dirname "$0")/.."
 . tests/lib.sh
 
 launcher=$(<lamp-ubuntu.sh)
-release24=$(<scripts/lib/24.04/release.sh)
-release26=$(<scripts/lib/26.04/release.sh)
+release24=$(<scripts/lib/24.04/shared/release.sh)
+release26=$(<scripts/lib/26.04/shared/release.sh)
 
 # The launcher parses the release itself and validates it before anything is downloaded or sourced.
 assert_contains "$launcher" 'OS_RELEASE=/etc/os-release'
@@ -31,7 +31,7 @@ assert_contains "$release24" 'IMAGEMAGICK_POLICY=/etc/ImageMagick-6/policy.xml'
 assert_contains "$release24" 'IMAGEMAGICK_TEMPLATE=imagemagick/policy.xml.tpl'
 assert_contains "$release24" 'PQ_TLS_GROUPS='
 assert_contains "$release24" 'TAILNET_UBUNTU_SUITE=noble'
-assert_contains "$release26" '. "$_lyquix_release_dir/../24.04/release.sh"'
+assert_contains "$release26" '. "$_lyquix_release_dir/../../24.04/shared/release.sh"'
 assert_contains "$release26" 'UBUNTU_RELEASE=26.04'
 assert_contains "$release26" 'UBUNTU_CODENAME=resolute'
 assert_contains "$release26" 'PHP_VERSION=8.5'
@@ -44,14 +44,14 @@ assert_contains "$release26" 'TAILNET_UBUNTU_SUITE=resolute'
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 fixture="$work/fixture/src/ubuntu-lamp-6.1.0"
-mkdir -p "$fixture/scripts/lib/24.04" "$fixture/scripts/lib/26.04" \
+mkdir -p "$fixture/scripts/lib/24.04/shared" "$fixture/scripts/lib/26.04/shared" \
   "$fixture/scripts/sbin/24.04" "$fixture/templates/24.04/apache2" "$fixture/templates/26.04/apache2"
-cp scripts/lib/24.04/versioning.sh scripts/lib/24.04/release.sh "$fixture/scripts/lib/24.04/"
-cp scripts/lib/26.04/release.sh "$fixture/scripts/lib/26.04/"
+cp scripts/lib/24.04/shared/versioning.sh scripts/lib/24.04/shared/release.sh "$fixture/scripts/lib/24.04/shared/"
+cp scripts/lib/26.04/shared/release.sh "$fixture/scripts/lib/26.04/shared/"
 echo tpl24 >"$fixture/templates/24.04/apache2/a.tpl"
 echo tpl26 >"$fixture/templates/26.04/apache2/a.tpl"
 echo cmd >"$fixture/scripts/sbin/24.04/site-setup.sh"
-cat >"$fixture/scripts/lib/24.04/common.sh" <<'EOF'
+cat >"$fixture/scripts/lib/24.04/shared/common.sh" <<'EOF'
 trap_err() { exit 1; }
 EOF
 cat >"$fixture/scripts/lib/24.04/installer.sh" <<'EOF'
@@ -149,7 +149,7 @@ assert_contains "$log2804" 'env_release=28.04'
 assert_contains "$log2804" 'env_version=6.1.0'
 grep -qE '^asset=templates/apache2/a\.tpl source=.*/templates/26\.04/apache2/a\.tpl$' <<<"$log2804" \
   || fail "28.04 did not resolve the 26.04 template override"
-grep -qE '^asset=scripts/lib/common\.sh source=.*/scripts/lib/24\.04/common\.sh$' <<<"$log2804" \
+grep -qE '^asset=scripts/lib/shared/common\.sh source=.*/scripts/lib/24\.04/shared/common\.sh$' <<<"$log2804" \
   || fail "28.04 did not inherit the 24.04 library"
 
 # I5: an empty or malformed tags response and an archive missing a required library both stop with a message.

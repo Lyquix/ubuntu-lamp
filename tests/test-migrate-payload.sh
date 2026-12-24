@@ -5,7 +5,7 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
-. scripts/lib/24.04/common.sh
+. scripts/lib/24.04/shared/common.sh
 . scripts/lib/24.04/setup/migrate-common.sh
 . scripts/lib/24.04/setup/migrate-payload.sh
 

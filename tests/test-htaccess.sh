@@ -67,12 +67,12 @@ assert_contains "$(<scripts/lib/24.04/installer.sh)" 'sites_bundle_render "$SETU
 for script in scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh; do
   assert_contains "$(<"$script")" 'sites_bundle_render_to "$SETUP_DIR" "$domain" fresh'
 done
-# One shared installer (scripts/lib/24.04/common.sh): config files 0440 in public_html, .htpasswd 0640 in the site root
+# One shared installer (scripts/lib/24.04/shared/common.sh): config files 0440 in public_html, .htpasswd 0640 in the site root
 # 0440 means Apache's group can read the config but neither the site nor a compromised process can rewrite its
 # own deny rules. .htpasswd lives in the site root, outside public_html, so it is readable by Apache but never
 # served as a document.
-assert_contains "$(<scripts/lib/24.04/common.sh)" 'dests+=("$site_dir/public_html/$name"); modes+=(0440)'
-assert_contains "$(<scripts/lib/24.04/common.sh)" 'dests+=("$site_dir/.htpasswd"); modes+=(0640)'
+assert_contains "$(<scripts/lib/24.04/shared/common.sh)" 'dests+=("$site_dir/public_html/$name"); modes+=(0440)'
+assert_contains "$(<scripts/lib/24.04/shared/common.sh)" 'dests+=("$site_dir/.htpasswd"); modes+=(0640)'
 # The three callers must delegate to that single implementation. Failing when a script grows its own installer
 # function prevents the copies from drifting and installing different modes or file sets.
 assert_contains "$(<scripts/lib/24.04/installer.sh)" 'install_site_files "$SETUP_DIR/$domain"'

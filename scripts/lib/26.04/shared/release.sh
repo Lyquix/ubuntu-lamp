@@ -9,10 +9,10 @@ if [[ "${BASH_SOURCE[0]}" == "$0" || "${LYQUIX_ENTRYPOINT:-}" != 1 ]]; then
 fi
 
 _lyquix_release_dir=$(dirname "${BASH_SOURCE[0]}")
-if [[ -f "$_lyquix_release_dir/../24.04/release.sh" ]]; then
-  . "$_lyquix_release_dir/../24.04/release.sh"
+if [[ -f "$_lyquix_release_dir/../../24.04/shared/release.sh" ]]; then
+  . "$_lyquix_release_dir/../../24.04/shared/release.sh"
 else
-  # Installed flat layout (/usr/local/lib/lyquix/release.sh): there is no sibling 24.04 profile, and the
+  # Installed flat layout (/usr/local/lib/lyquix/shared/release.sh): there is no sibling 24.04 profile, and the
   # only value this profile does not override is the policy template name.
   : "${IMAGEMAGICK_TEMPLATE:=imagemagick/policy.xml.tpl}"
 fi

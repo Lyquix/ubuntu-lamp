@@ -6,7 +6,7 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
-. scripts/lib/24.04/common.sh
+. scripts/lib/24.04/shared/common.sh
 . scripts/lib/24.04/setup/migrate-common.sh
 . scripts/lib/24.04/setup/migrate-target.sh
 
@@ -251,7 +251,7 @@ provision() { ( # NAME
   local dir="$work/$1"
   mkdir -p "$dir/vhosts" "$dir/www" "$dir/session/state"
   calls="$dir/calls" stdin="$dir/chpasswd.in"
-  . scripts/lib/24.04/release.sh
+  . scripts/lib/24.04/shared/release.sh
   . scripts/lib/24.04/setup/packages.sh
   note() { printf '%s\n' "$*" >>"$calls"; }
   for fn in packages_update_system system_apply_fresh system_apply_unattended_upgrades apache_apply_fresh \

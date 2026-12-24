@@ -99,13 +99,14 @@ resolved_assets() { # resolved_assets ROOT TARGET -> AREA/RELPATH<TAB>SOURCE sor
 }
 
 # validate_asset_root ROOT TARGET
-# Check the minimum archive shape required before running code from ROOT: scripts/lib/common.sh must
-# resolve for TARGET, and the resolved map must contain at least one scripts/sbin/ asset and at least
-# one templates/ asset. Other entrypoints (release.sh, installer.sh, setup modules, update-run.sh)
-# are resolved by their callers with specific error messages. Returns 0 when valid, 1 otherwise.
+# Check the minimum archive shape required before running code from ROOT: scripts/lib/shared/common.sh
+# must resolve for TARGET, and the resolved map must contain at least one scripts/sbin/ asset and at
+# least one templates/ asset. Other entrypoints (shared/release.sh, installer.sh, setup/ modules,
+# update/converge.sh) are resolved by their callers with specific error messages. Returns 0 when
+# valid, 1 otherwise.
 validate_asset_root() { # validate_asset_root ROOT TARGET
   local root=$1 target=$2 assets line has_sbin=0 has_templates=0
-  resolve_asset "$root" scripts/lib common.sh "$target" >/dev/null || return 1
+  resolve_asset "$root" scripts/lib shared/common.sh "$target" >/dev/null || return 1
   # Capture the map once and scan it in-shell. Piping resolved_assets into `grep -q` could fail
   # under pipefail with SIGPIPE if grep exits early on a large asset tree.
   assets=$(resolved_assets "$root" "$target") || return 1

@@ -388,7 +388,7 @@ assert_not_contains "$(cat "$tmp/curl.stdin."* 2>/dev/null || true)" 'prodsecret
 # installer and run through logrotate's debug parser with a temp state file.
 # "size 100M" (not weekly) and "rotate 8" are the intended retention policy.
 if command -v logrotate >/dev/null; then
-  ( . scripts/lib/24.04/common.sh; . scripts/lib/24.04/setup/engine.sh; . scripts/lib/24.04/setup/cron.sh
+  ( . scripts/lib/24.04/shared/common.sh; . scripts/lib/24.04/shared/engine.sh; . scripts/lib/24.04/setup/cron.sh
     _cron_expected_wp_cron_logrotate "$tmp/lyquix-wp-cron.logrotate" )
   assert_contains "$(<"$tmp/lyquix-wp-cron.logrotate")" 'rotate 8'
   assert_contains "$(<"$tmp/lyquix-wp-cron.logrotate")" 'size 100M'

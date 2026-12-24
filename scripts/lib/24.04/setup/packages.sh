@@ -18,9 +18,9 @@ fi
 
 _packages_script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 if ! declare -F log_msg >/dev/null 2>&1; then
-  for _packages_dep in "$_packages_script_dir/../common.sh" "$_packages_script_dir/../../24.04/common.sh"; do
+  for _packages_dep in "$_packages_script_dir/../shared/common.sh" "$_packages_script_dir/../../24.04/shared/common.sh"; do
     if [[ -f "$_packages_dep" ]]; then
-      # shellcheck source=../common.sh
+      # shellcheck source=../shared/common.sh
       . "$_packages_dep"
       break
     fi
@@ -30,24 +30,24 @@ if [[ -z "${PHP_VERSION:-}" ]]; then
   _packages_lib_dir=$(cd -- "$_packages_script_dir/.." && pwd)
   _packages_release=""
   if [[ -n "${LYQUIX_UBUNTU_RELEASE:-}" ]]; then
-    for _packages_dep in "$_packages_lib_dir/versioning.sh" "$_packages_lib_dir/../versioning.sh" "$_packages_lib_dir/../../24.04/versioning.sh"; do
+    for _packages_dep in "$_packages_lib_dir/shared/versioning.sh" "$_packages_lib_dir/../24.04/shared/versioning.sh" "$_packages_lib_dir/../../24.04/shared/versioning.sh"; do
       if [[ -f "$_packages_dep" ]]; then
-        # shellcheck source=../versioning.sh
+        # shellcheck source=../shared/versioning.sh
         . "$_packages_dep"
         break
       fi
     done
     if declare -F ubuntu_version_le >/dev/null 2>&1; then
       for _packages_dir in "$_packages_lib_dir"/../[0-9][0-9].[0-9][0-9]; do
-        [[ -f "$_packages_dir/release.sh" ]] || continue
+        [[ -f "$_packages_dir/shared/release.sh" ]] || continue
         if ubuntu_version_le "${_packages_dir##*/}" "$LYQUIX_UBUNTU_RELEASE"; then
-          _packages_release="$_packages_dir/release.sh"
+          _packages_release="$_packages_dir/shared/release.sh"
         fi
       done
     fi
   fi
   if [[ -z "$_packages_release" ]]; then
-    for _packages_dep in "$_packages_lib_dir/release.sh" "$_packages_lib_dir/../../24.04/release.sh"; do
+    for _packages_dep in "$_packages_lib_dir/shared/release.sh" "$_packages_lib_dir/../../24.04/shared/release.sh"; do
       if [[ -f "$_packages_dep" ]]; then
         _packages_release=$_packages_dep
         break
@@ -55,7 +55,7 @@ if [[ -z "${PHP_VERSION:-}" ]]; then
     done
   fi
   if [[ -n "$_packages_release" ]]; then
-    # shellcheck source=../release.sh
+    # shellcheck source=../shared/release.sh
     . "$_packages_release"
   fi
   unset _packages_lib_dir _packages_dir _packages_versioning

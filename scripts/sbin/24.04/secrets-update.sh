@@ -48,7 +48,7 @@
 #   files are 0600 in /root and installed as root:www-data 0440/0640.
 #
 # Related files:
-#   scripts/lib/24.04/common.sh, templates/24.04/*.tpl, scripts/sbin/24.04/site-setup.sh,
+#   scripts/lib/24.04/shared/common.sh, templates/24.04/*.tpl, scripts/sbin/24.04/site-setup.sh,
 #   scripts/sbin/24.04/file-permissions.sh, scripts/sbin/24.04/wp-cron.sh.
 
 # Fail fast: -e stops on an unchecked command, -u rejects unset variables, -o pipefail keeps the
@@ -66,8 +66,8 @@ set -Eeuo pipefail
 # setup/sites.sh and setup/mysql.sh provide the shared vhost, bundle, provisioning and password
 # helper implementations.
 LIB_DIR=/usr/local/lib/lyquix
-[[ -r "$LIB_DIR/common.sh" ]] || { echo "Missing $LIB_DIR/common.sh, run lamp-ubuntu.sh first" >&2; exit 1; }
-. "$LIB_DIR/common.sh"
+[[ -r "$LIB_DIR/shared/common.sh" ]] || { echo "Missing $LIB_DIR/shared/common.sh, run lamp-ubuntu.sh first" >&2; exit 1; }
+. "$LIB_DIR/shared/common.sh"
 [[ -r "$LIB_DIR/setup/sites.sh" ]] || { echo "Missing $LIB_DIR/setup/sites.sh, run lamp-ubuntu.sh first" >&2; exit 1; }
 . "$LIB_DIR/setup/sites.sh"
 [[ -r "$LIB_DIR/setup/mysql.sh" ]] || { echo "Missing $LIB_DIR/setup/mysql.sh, run lamp-ubuntu.sh first" >&2; exit 1; }

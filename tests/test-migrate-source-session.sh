@@ -5,7 +5,7 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
-. scripts/lib/24.04/common.sh
+. scripts/lib/24.04/shared/common.sh
 . scripts/lib/24.04/setup/migrate-common.sh
 . scripts/lib/24.04/setup/migrate-source.sh
 . tests/migrate-fixture.sh
@@ -348,8 +348,8 @@ drift_lines=(
   'Update available'
   'Missing packages: fail2ban jq'
   'Asset missing: /usr/local/sbin/site-update.sh'
-  'Asset missing (not a regular file): /usr/local/lib/lyquix/common.sh'
-  'Asset outdated: /usr/local/lib/lyquix/common.sh'
+  'Asset missing (not a regular file): /usr/local/lib/lyquix/shared/common.sh'
+  'Asset outdated: /usr/local/lib/lyquix/shared/common.sh'
   'Asset mode mismatch: /usr/local/sbin/site-update.sh (expected 750, found 755)'
   'Asset owner mismatch: /usr/local/sbin/site-update.sh (expected root:root, found ubuntu:ubuntu)'
   'Apache check: outdated /etc/apache2/conf-available/lyquix.conf'

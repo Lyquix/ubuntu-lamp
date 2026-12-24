@@ -9,8 +9,8 @@
 # effective-Ubuntu asset tree, sources the shared libraries and hands off to the versioned installer. Nothing is
 # installed or sourced from an unvalidated archive.
 #
-# Asset resolution is provided by the archive's newest versioning script (for 24.04, scripts/lib/24.04/versioning.sh; or a
-# newer scripts/lib/<version>/versioning.sh whose effective Ubuntu release is <= the running release).
+# Asset resolution is provided by the archive's newest versioning script (for 24.04, scripts/lib/24.04/shared/versioning.sh; or a
+# newer scripts/lib/<version>/shared/versioning.sh whose effective Ubuntu release is <= the running release).
 # The installer itself lives in scripts/lib/24.04/installer.sh and is invoked once through installer_main.
 #
 # With --migrate '<base64-manifest>' (printed by the source server) the launcher runs the site migration instead of
@@ -120,10 +120,10 @@ ASSET_ROOT=$(find "$ASSET_DIR" -mindepth 1 -maxdepth 1 -type d -name 'ubuntu-lam
 # Source the newest versioning.sh whose effective Ubuntu version is <= the running release.
 VERSIONING=""
 for d in "$ASSET_ROOT"/scripts/lib/[0-9][0-9].[0-9][0-9]; do
-  [[ -d "$d" && -f "$d/versioning.sh" ]] || continue
+  [[ -d "$d" && -f "$d/shared/versioning.sh" ]] || continue
   ver=${d##*/}
   [[ "$(printf '%s\n%s\n' "$ver" "$VERSION_ID" | sort -V | head -n 1)" == "$ver" ]] || continue
-  VERSIONING="$d/versioning.sh"
+  VERSIONING="$d/shared/versioning.sh"
 done
 [[ -n "$VERSIONING" ]] || { echo "release $LATEST_TAG has no usable effective-Ubuntu versioning asset" >&2; exit 1; }
 . "$VERSIONING"
@@ -134,17 +134,17 @@ EFFECTIVE_RELEASE=$(ubuntu_release_effective "$OS_RELEASE") || {
   echo "Unsupported Ubuntu release: ${PRETTY_NAME:-unknown}. This installer supports Ubuntu 24.04 and newer." >&2; exit 1; }
 [[ "$EFFECTIVE_RELEASE" == "$VERSION_ID" ]] || {
   echo "Unsupported Ubuntu release: ${PRETTY_NAME:-unknown}. This installer supports Ubuntu 24.04 and newer." >&2; exit 1; }
-# Require the versioned tree to resolve at least common.sh, one scripts/sbin asset and one template.
+# Require the versioned tree to resolve at least shared/common.sh, one scripts/sbin asset and one template.
 validate_asset_root "$ASSET_ROOT" "$VERSION_ID" \
   || { echo "release $LATEST_TAG archive is missing versioned asset directories" >&2; exit 1; }
 
 # --- Source the entrypoint libraries from the validated archive ---
 
 # Resolve each entrypoint through the effective-Ubuntu overlay; resolve_asset rejects symlinks.
-COMMON=$(resolve_asset "$ASSET_ROOT" scripts/lib common.sh "$VERSION_ID") \
-  || { echo "release $LATEST_TAG has no scripts/lib/common.sh for Ubuntu $VERSION_ID" >&2; exit 1; }
-RELEASE=$(resolve_asset "$ASSET_ROOT" scripts/lib release.sh "$VERSION_ID") \
-  || { echo "release $LATEST_TAG has no scripts/lib/release.sh for Ubuntu $VERSION_ID" >&2; exit 1; }
+COMMON=$(resolve_asset "$ASSET_ROOT" scripts/lib shared/common.sh "$VERSION_ID") \
+  || { echo "release $LATEST_TAG has no scripts/lib/shared/common.sh for Ubuntu $VERSION_ID" >&2; exit 1; }
+RELEASE=$(resolve_asset "$ASSET_ROOT" scripts/lib shared/release.sh "$VERSION_ID") \
+  || { echo "release $LATEST_TAG has no scripts/lib/shared/release.sh for Ubuntu $VERSION_ID" >&2; exit 1; }
 INSTALLER=$(resolve_asset "$ASSET_ROOT" scripts/lib installer.sh "$VERSION_ID") \
   || { echo "release $LATEST_TAG has no scripts/lib/installer.sh for Ubuntu $VERSION_ID" >&2; exit 1; }
 # common.sh must load first: it defines log_error and trap_err used by the ERR trap below.
@@ -160,8 +160,10 @@ export LYQUIX_SETUP_VERSION=${LATEST_TAG#v}
 export LYQUIX_UBUNTU_RELEASE=$VERSION_ID
 
 if (( MIGRATE_MODE != 0 )); then
-  for module in setup/engine setup/merge setup/assets setup/packages setup/system setup/apache setup/php \
-    setup/mysql setup/modsecurity setup/security setup/cron setup/sites setupenv tailnet firewall \
+  for module in shared/engine shared/merge \
+    setup/assets setup/packages setup/system setup/apache setup/php \
+    setup/mysql setup/modsecurity setup/security setup/cron setup/sites \
+    shared/setupenv tailnet firewall \
     setup/migrate-common setup/migrate-payload setup/migrate-transfer setup/migrate-target; do
     module_src=$(resolve_asset "$ASSET_ROOT" scripts/lib "$module.sh" "$VERSION_ID") \
       || { echo "release $LATEST_TAG has no scripts/lib/$module.sh for Ubuntu $VERSION_ID" >&2; exit 1; }

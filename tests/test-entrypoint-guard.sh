@@ -20,11 +20,11 @@ for file in lamp-ubuntu.sh scripts/sbin/24.04/*.sh; do
 done
 
 # Direct execution fails even when the marker is supplied in the environment.
-out=$(env LYQUIX_ENTRYPOINT=1 bash scripts/lib/24.04/common.sh 2>&1) && fail "direct execution of a library must fail"
+out=$(env LYQUIX_ENTRYPOINT=1 bash scripts/lib/24.04/shared/common.sh 2>&1) && fail "direct execution of a library must fail"
 assert_contains "$out" 'is a library and must be sourced from a Lyquix entry point'
-out=$(env -u LYQUIX_ENTRYPOINT bash -c '. scripts/lib/24.04/common.sh' 2>&1) && fail "sourcing a library without the marker must fail"
+out=$(env -u LYQUIX_ENTRYPOINT bash -c '. scripts/lib/24.04/shared/common.sh' 2>&1) && fail "sourcing a library without the marker must fail"
 assert_contains "$out" 'is a library and must be sourced from a Lyquix entry point'
-env -u LYQUIX_ENTRYPOINT LYQUIX_ENTRYPOINT=1 bash -c '. scripts/lib/24.04/common.sh; declare -F log_msg >/dev/null' \
+env -u LYQUIX_ENTRYPOINT LYQUIX_ENTRYPOINT=1 bash -c '. scripts/lib/24.04/shared/common.sh; declare -F log_msg >/dev/null' \
   || fail "a marked entry point must be able to source a library"
 
 echo "PASS: entry-point guard"

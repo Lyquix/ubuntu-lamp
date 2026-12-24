@@ -5,7 +5,7 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
-. scripts/lib/24.04/common.sh
+. scripts/lib/24.04/shared/common.sh
 
 # 2048 MB host: 256 MB OS reserve, 25% DB budget, 75% web budget (85% PHP / 15% Apache).
 sizing_memory_budget 2048 0

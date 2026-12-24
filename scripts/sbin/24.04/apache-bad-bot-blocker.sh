@@ -81,7 +81,7 @@
 #     dollars, malformed escapes and invalid IPs are rejected (read_entries).
 #
 # RELATED FILES
-#   scripts/lib/24.04/common.sh (logging, die, require_root),
+#   scripts/lib/24.04/shared/common.sh (logging, die, require_root),
 #   lamp-ubuntu.sh (installs this script, includes the generated file,
 #   configures the 05:00 cron entry and logrotate),
 #   tests/test-bad-bot.sh (unit and real-Apache checks).
@@ -128,8 +128,8 @@ LOCK_FILE="${BAD_BOT_LOCK_FILE:-/var/run/apache-bad-bot-blocker.lock}"
 # common.sh supplies die(), require_root(), trap_err() and the log helpers. It is
 # installed by the same installer as this script, so a missing file means the
 # server is half installed: report the fix instead of continuing.
-[[ -r "$LIB_DIR/common.sh" ]] || { echo "Missing $LIB_DIR/common.sh, run lamp-ubuntu.sh first" >&2; exit 1; }
-. "$LIB_DIR/common.sh"
+[[ -r "$LIB_DIR/shared/common.sh" ]] || { echo "Missing $LIB_DIR/shared/common.sh, run lamp-ubuntu.sh first" >&2; exit 1; }
+. "$LIB_DIR/shared/common.sh"
 trap trap_err ERR
 # BAD_BOT_ALLOW_NONROOT exists only so the test suite can exercise validation
 # without root. A production run must be root: it rewrites an Apache include and

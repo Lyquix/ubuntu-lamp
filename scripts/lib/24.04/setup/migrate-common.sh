@@ -9,7 +9,7 @@ if [[ "${BASH_SOURCE[0]}" == "$0" || "${LYQUIX_ENTRYPOINT:-}" != 1 ]]; then
   exit 1
 fi
 _script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-if ! declare -F log_error >/dev/null 2>&1; then . "$_script_dir/../common.sh"; fi
+if ! declare -F log_error >/dev/null 2>&1; then . "$_script_dir/../shared/common.sh"; fi
 unset _script_dir
 : "${MIGRATE_STATE_ROOT:=/var/lib/lyquix/site-migrate}"
 : "${MIGRATE_LOCK_FILE:=/run/lock/lyquix-site-migrate.lock}"

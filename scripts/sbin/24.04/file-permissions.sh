@@ -18,7 +18,7 @@
 #   - "Fix ALL sites?" and "Fix ONLY the WordPress themes files?" (Y/N, validated);
 #   - when not all sites, a numbered folder chosen from the directories under SITE_ROOT.
 #   SITE_ROOT defaults to /srv/www and can be overridden in the environment (used by the tests).
-#   The shared library is read from $LIB_DIR/common.sh.
+#   The shared library is read from $LIB_DIR/shared/common.sh.
 #
 # Side effects:
 #   - ownership and modes of regular files/directories below each selected site or theme;
@@ -34,7 +34,7 @@
 #   access logs carry deploy webhook tokens.
 #
 # Related files:
-#   scripts/lib/24.04/common.sh (SITE_CONFIG_FILES, SITE_DEPLOY_FILES, secure_site_logs,
+#   scripts/lib/24.04/shared/common.sh (SITE_CONFIG_FILES, SITE_DEPLOY_FILES, secure_site_logs,
 #   restore_site_file_ownership), scripts/sbin/24.04/site-setup.sh, scripts/sbin/24.04/secrets-update.sh,
 #   scripts/sbin/24.04/wp-cron.sh.
 
@@ -48,8 +48,8 @@
 LYQUIX_ENTRYPOINT=1
 
 LIB_DIR=/usr/local/lib/lyquix
-[[ -r "$LIB_DIR/common.sh" ]] || { echo "Missing $LIB_DIR/common.sh, run lamp-ubuntu.sh first" >&2; exit 1; }
-. "$LIB_DIR/common.sh"
+[[ -r "$LIB_DIR/shared/common.sh" ]] || { echo "Missing $LIB_DIR/shared/common.sh, run lamp-ubuntu.sh first" >&2; exit 1; }
+. "$LIB_DIR/shared/common.sh"
 
 SITE_ROOT="${SITE_ROOT:-/srv/www}"
 DIVIDER="\n***************************************\n\n"

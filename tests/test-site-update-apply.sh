@@ -20,7 +20,7 @@ done
 assert_contains "$(<"$script_rel")" 'update-run.sh'
 assert_contains "$(<"$update_run_rel")" 'Apply the update and run apt-get update and apt-get upgrade now?'
 assert_contains "$(<"$update_run_rel")" 'run: site-update.sh --dry-run'
-assert_contains "$(<"scripts/lib/24.04/setup/merge.sh")" 'keep or discard?'
+assert_contains "$(<"scripts/lib/24.04/shared/merge.sh")" 'keep or discard?'
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -189,12 +189,12 @@ make_runnable "$script_rel" "$work/site-update.sh"
 # Task 12 orchestration, with real engine/assets/packages/apache/sites behavior exercised where it matters.
 fixture_root="$work/fixture/ubuntu-lamp-6.1.0"
 build_fixture_root() { # build_fixture_root ROOT
-  local root=$1 lib="$1/scripts/lib/24.04" setup="$1/scripts/lib/24.04/setup"
-  mkdir -p "$lib/setup" "$1/scripts/sbin/24.04" "$1/templates"
-  cp scripts/lib/24.04/common.sh scripts/lib/24.04/setupenv.sh scripts/lib/24.04/release-tags.sh \
-    scripts/lib/24.04/versioning.sh scripts/lib/24.04/release.sh "$lib/"
-  cp scripts/lib/24.04/setup/merge.sh scripts/lib/24.04/setup/engine.sh \
-    scripts/lib/24.04/setup/packages.sh scripts/lib/24.04/setup/assets.sh \
+  local root=$1 lib="$1/scripts/lib/24.04" shared="$1/scripts/lib/24.04/shared" setup="$1/scripts/lib/24.04/setup"
+  mkdir -p "$shared" "$setup" "$1/scripts/sbin/24.04" "$1/templates"
+  cp scripts/lib/24.04/shared/common.sh scripts/lib/24.04/shared/setupenv.sh scripts/lib/24.04/shared/tags.sh \
+    scripts/lib/24.04/shared/versioning.sh scripts/lib/24.04/shared/release.sh \
+    scripts/lib/24.04/shared/engine.sh scripts/lib/24.04/shared/merge.sh "$shared/"
+  cp scripts/lib/24.04/setup/packages.sh scripts/lib/24.04/setup/assets.sh \
     scripts/lib/24.04/setup/apache.sh scripts/lib/24.04/setup/sites.sh \
     scripts/lib/24.04/setup/update-run.sh "$setup/"
   make_runnable "$script_rel" "$1/scripts/sbin/24.04/site-update.sh"
@@ -378,7 +378,7 @@ seed_sites_case() { # seed_sites_case ROOT
   TEMPLATE_DIR="$tpl" bash -c '
     set -Eeuo pipefail
     LYQUIX_ENTRYPOINT=1
-    . "$1/scripts/lib/24.04/common.sh"
+    . "$1/scripts/lib/24.04/shared/common.sh"
     shift
     render_template "$TEMPLATE_DIR/public_html/wp-secrets.php.tpl" "$0/wp-secrets.php" 0600 "$@"
   ' "$live" "$fixture_root" "${args[@]}" "${salt_args[@]}" || fail "cannot render fixture wp-secrets"
@@ -388,7 +388,7 @@ seed_sites_case() { # seed_sites_case ROOT
     bash -c '
       set -Eeuo pipefail
       LYQUIX_ENTRYPOINT=1
-      . "$1/scripts/lib/24.04/common.sh"
+      . "$1/scripts/lib/24.04/shared/common.sh"
       out=$2 tpl=$3 mode=$4; shift 4
       render_template "$tpl" "$out" "$mode" "$@"
     ' _ "$fixture_root" "$out" "$TEMPLATE_DIR/$tpl_file" "$mode" "$@" || return 1
@@ -934,8 +934,8 @@ mkdir -p "$lock_probe"
 (
   export UPDATE_LOCK_DIR="$lock_probe/site-update" UPDATE_SYNC_LOCK_DIR="$lock_probe/site-sync"
   export ENGINE_DRY_RUN=0
-  . scripts/lib/24.04/common.sh
-  . scripts/lib/24.04/setup/engine.sh
+  . scripts/lib/24.04/shared/common.sh
+  . scripts/lib/24.04/shared/engine.sh
   . "$update_run_rel"
   update_acquire_lock || exit 1
   [[ -d "$UPDATE_LOCK_DIR/lock" ]] || { echo "lock dir not created" >&2; exit 1; }
@@ -1042,9 +1042,9 @@ mkdir -p "$helper_case"
   export APACHE_CONF="$helper_case/none"
   export SECURITY_SSHD_CONFIG="$helper_case/sshd_config"
   printf 'X11Forwarding yes\n' >"$SECURITY_SSHD_CONFIG"
-  . scripts/lib/24.04/common.sh
-  . scripts/lib/24.04/release.sh
-  . scripts/lib/24.04/setup/engine.sh
+  . scripts/lib/24.04/shared/common.sh
+  . scripts/lib/24.04/shared/release.sh
+  . scripts/lib/24.04/shared/engine.sh
   . "$update_run_rel"
   ENGINE_DRY_RUN=1 update_service_validate_reload apache || exit 1
   [[ ! -s "$FAKE_CALLS" ]] || { echo "dry-run service helper ran commands" >&2; exit 1; }
@@ -1078,9 +1078,9 @@ mkdir -p "$rb_case/files"
   export TMPDIR="$rb_case" PATH="$stubs:$PATH"
   export SECURITY_SSHD_CONFIG="$rb_case/files/sshd_config" SECURITY_FAIL2BAN_JAIL="$rb_case/files/jail.local"
   export SECURITY_SSHD_DROPIN_DIR="$rb_case/files/sshd_config.d" IMAGEMAGICK_POLICY="$rb_case/files/policy.xml"
-  . scripts/lib/24.04/common.sh
-  . scripts/lib/24.04/release.sh
-  . scripts/lib/24.04/setup/engine.sh
+  . scripts/lib/24.04/shared/common.sh
+  . scripts/lib/24.04/shared/release.sh
+  . scripts/lib/24.04/shared/engine.sh
   export IMAGEMAGICK_POLICY="$rb_case/files/policy.xml"
   . "$update_run_rel"
   ENGINE_DRY_RUN=0

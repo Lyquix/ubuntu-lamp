@@ -4,8 +4,8 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
-. scripts/lib/24.04/setup/merge.sh
-. scripts/lib/24.04/setup/engine.sh
+. scripts/lib/24.04/shared/merge.sh
+. scripts/lib/24.04/shared/engine.sh
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/etc"

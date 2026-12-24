@@ -28,7 +28,7 @@ assert_contains "$sites_module" 'PRODUCTION_CANONICAL="$canonical"'
 # Shared library, error trap and shared logger (no local log_msg). Running on a provisioned server means using the
 # installed library by default, while the override keeps a checkout and this test working.
 assert_contains "$script" 'LIB_DIR=/usr/local/lib/lyquix'
-assert_contains "$script" '. "$LIB_DIR/common.sh"'
+assert_contains "$script" '. "$LIB_DIR/shared/common.sh"'
 assert_contains "$script" 'trap trap_err ERR'
 
 assert_contains "$script" 'SETUP_DIR=$(setup_dir_create)'
@@ -96,9 +96,9 @@ chmod +x "$tmp/bin/curl" "$tmp/bin/htpasswd"
 
 # Source the shared helpers and define the functions under test without running the script's top level. sed stops
 # at the first closing brace in column 0, which matches these functions' style.
-source_lib=scripts/lib/24.04/common.sh
+source_lib=scripts/lib/24.04/shared/common.sh
 . "$source_lib"
-. scripts/lib/24.04/setup/engine.sh
+. scripts/lib/24.04/shared/engine.sh
 . scripts/lib/24.04/setup/sites.sh
 . scripts/lib/24.04/setup/mysql.sh
 MYSQL_CNF_OWNER=$(id -un):$(id -gn)
@@ -255,8 +255,8 @@ create_line=${sql%%ALTER USER*}; assert_contains "$create_line" 'CREATE USER'
 # directories. The test user stands in for root:www-data because the suite runs unprivileged; the real defaults
 # are asserted separately, and test-site-files.sh covers the installer in depth.
 SITE_ROOT="$tmp/www"; SITE_OWNER=$(id -un); SITE_GROUP=$(id -gn)
-assert_contains "$(<scripts/lib/24.04/common.sh)" 'SITE_OWNER=root'
-assert_contains "$(<scripts/lib/24.04/common.sh)" 'SITE_GROUP=www-data'
+assert_contains "$(<scripts/lib/24.04/shared/common.sh)" 'SITE_OWNER=root'
+assert_contains "$(<scripts/lib/24.04/shared/common.sh)" 'SITE_GROUP=www-data'
 assert_not_contains "$script" 'WEB_USER'
 assert_contains "$script" 'install_site_files "$SETUP_DIR" "$site" --force --backup "$SETUP_DIR/previous/${domains[$env]}"'
 declare -A domains=([production]=example.com [staging]=stg.example.com [development]=dev.example.org)

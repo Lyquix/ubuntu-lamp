@@ -5,7 +5,7 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
-. scripts/lib/24.04/release.sh
+. scripts/lib/24.04/shared/release.sh
 . scripts/lib/24.04/setup/packages.sh
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
@@ -59,7 +59,7 @@ done
 # The 26.04 release profile selects PHP 8.5 packages, including when packages.sh resolves the profile itself
 # from the versioned tree.
 req26=$(env MYSQL_MODE=external CONFIGURE_WORDPRESS=1 USE_TAILNET=0 DEPLOY_ENABLED=0 \
-  bash -c 'LYQUIX_ENTRYPOINT=1; . scripts/lib/26.04/release.sh; . scripts/lib/24.04/setup/packages.sh; packages_required')
+  bash -c 'LYQUIX_ENTRYPOINT=1; . scripts/lib/26.04/shared/release.sh; . scripts/lib/24.04/setup/packages.sh; packages_required')
 assert_has_pkg "$req26" 'php8.5-fpm'
 assert_no_pkg "$req26" 'php8.3-fpm'
 req26_auto=$(env LYQUIX_UBUNTU_RELEASE=26.04 MYSQL_MODE=external CONFIGURE_WORDPRESS=1 USE_TAILNET=0 DEPLOY_ENABLED=0 \
@@ -162,9 +162,9 @@ assert_eq $'-y -q --fix-missing update\n-y -q upgrade' "$(<"$apt_log")" "apt upd
   assert_eq root "$ASSET_GROUP" "default asset group" )
 
 assets_root="$work/assets"
-mkdir -p "$assets_root/scripts/lib/24.04" "$assets_root/scripts/lib/26.04" \
+mkdir -p "$assets_root/scripts/lib/24.04/shared" "$assets_root/scripts/lib/26.04/shared" \
   "$assets_root/scripts/sbin/24.04" "$assets_root/templates/24.04/etc" "$assets_root/templates/26.04/etc"
-printf 'common-24\n' >"$assets_root/scripts/lib/24.04/common.sh"
+printf 'common-24\n' >"$assets_root/scripts/lib/24.04/shared/common.sh"
 printf 'override-26\n' >"$assets_root/scripts/lib/26.04/override.sh"
 printf '#!/bin/bash\necho tool\n' >"$assets_root/scripts/sbin/24.04/tool.sh"
 printf 'template-24\n' >"$assets_root/templates/24.04/etc/example.tpl"
@@ -203,7 +203,7 @@ run_assets() { # DRY_RUN OWNER GROUP FUNCTION [ARGS...]
 : >"$install_log"
 run_assets 1 root root assets_check >"$work/assets-missing.out" 2>&1 || fail "assets_check missing failed"
 missing_out=$(<"$work/assets-missing.out")
-assert_contains "$missing_out" "Asset missing: $asset_lib/common.sh"
+assert_contains "$missing_out" "Asset missing: $asset_lib/shared/common.sh"
 assert_not_contains "$missing_out" 'override.sh'
 assert_contains "$missing_out" "Asset missing: $asset_sbin/tool.sh"
 assert_contains "$missing_out" "Asset missing: $asset_tpl/etc/example.tpl"
@@ -212,16 +212,16 @@ assert_eq "" "$(<"$install_log")" "assets_check must not call install"
 
 # Apply installs the resolved tree flattened with 0644/0750 and root:root.
 run_assets 0 root root assets_apply >/dev/null || fail "assets_apply failed"
-assert_eq 'common-24' "$(<"$asset_lib/common.sh")" "library asset installed"
+assert_eq 'common-24' "$(<"$asset_lib/shared/common.sh")" "library asset installed"
 assert_eq '#!/bin/bash
 echo tool' "$(<"$asset_sbin/tool.sh")" "sbin asset installed"
 assert_eq 'template-24' "$(<"$asset_tpl/etc/example.tpl")" "template asset installed"
-assert_file_mode "$asset_lib/common.sh" 644
+assert_file_mode "$asset_lib/shared/common.sh" 644
 assert_file_mode "$asset_sbin/tool.sh" 750
 assert_file_mode "$asset_tpl/etc/example.tpl" 644
 [[ ! -e "$asset_lib/24.04" && ! -e "$asset_tpl/etc/24.04" ]] || fail "version directories leaked into destinations"
 assert_contains "$(<"$install_log")" "-d -m 755 -o root -g root"
-grep -qE -- "-m 0644 -o root -g root .*/scripts/lib/24.04/common.sh $asset_lib/common.sh" "$install_log" \
+grep -qE -- "-m 0644 -o root -g root .*/scripts/lib/24.04/shared/common.sh $asset_lib/shared/common.sh" "$install_log" \
   || fail "library install mode/owner mismatch: $(<"$install_log")"
 grep -qE -- "-m 0750 -o root -g root .*/scripts/sbin/24.04/tool.sh $asset_sbin/tool.sh" "$install_log" \
   || fail "sbin install mode/owner mismatch: $(<"$install_log")"
@@ -231,34 +231,34 @@ grep -qE -- "-m 0644 -o root -g root .*/templates/24.04/etc/example.tpl $asset_t
 
 # Owner mismatch is reported (files were created by the unprivileged test user, expected root).
 run_assets 1 root root assets_check >"$work/assets-owner.out" 2>&1 || fail "assets_check owner failed"
-assert_contains "$(<"$work/assets-owner.out")" "Asset owner mismatch: $asset_lib/common.sh"
+assert_contains "$(<"$work/assets-owner.out")" "Asset owner mismatch: $asset_lib/shared/common.sh"
 
 # Outdated and mode mismatches are reported; apply updates only the drifted files.
-printf 'common-changed\n' >"$asset_lib/common.sh"
+printf 'common-changed\n' >"$asset_lib/shared/common.sh"
 chmod 600 "$asset_tpl/etc/example.tpl"
 me=$(id -un); grp=$(id -gn)
 run_assets 1 "$me" "$grp" assets_check >"$work/assets-drift.out" 2>&1 || fail "assets_check drift failed"
 drift_out=$(<"$work/assets-drift.out")
-assert_contains "$drift_out" "Asset outdated: $asset_lib/common.sh"
+assert_contains "$drift_out" "Asset outdated: $asset_lib/shared/common.sh"
 assert_contains "$drift_out" "Asset mode mismatch: $asset_tpl/etc/example.tpl (expected 644, found 600)"
 assert_contains "$drift_out" 'common-changed'
 : >"$install_log"
 run_assets 0 "$me" "$grp" assets_apply >/dev/null || fail "assets_apply repair failed"
-assert_eq 'common-24' "$(<"$asset_lib/common.sh")" "outdated asset restored"
+assert_eq 'common-24' "$(<"$asset_lib/shared/common.sh")" "outdated asset restored"
 assert_file_mode "$asset_tpl/etc/example.tpl" 644
-grep -q -- "$asset_lib/common.sh" "$install_log" || fail "outdated asset not reinstalled"
+grep -q -- "$asset_lib/shared/common.sh" "$install_log" || fail "outdated asset not reinstalled"
 grep -q -- "$asset_tpl/etc/example.tpl" "$install_log" || fail "mode-mismatched asset not reinstalled"
 [[ "$(<"$install_log")" != *"$asset_sbin/tool.sh"* ]] || fail "matching asset was rewritten"
 clean_out=$(run_assets 1 "$me" "$grp" assets_check 2>&1) || fail "assets_check clean failed"
 assert_eq "" "$clean_out" "assets_check reports no drift when matching"
 
 # Dry-run apply is read-only and does not invoke install.
-printf 'common-dry\n' >"$asset_lib/common.sh"
+printf 'common-dry\n' >"$asset_lib/shared/common.sh"
 : >"$install_log"
 dry_out=$(run_assets 1 "$me" "$grp" assets_apply 2>&1) || fail "assets_apply dry-run failed"
-assert_contains "$dry_out" "Asset outdated: $asset_lib/common.sh"
+assert_contains "$dry_out" "Asset outdated: $asset_lib/shared/common.sh"
 assert_eq "" "$(<"$install_log")" "dry-run assets_apply must not call install"
-assert_eq 'common-dry' "$(<"$asset_lib/common.sh")" "dry-run assets_apply must not modify files"
+assert_eq 'common-dry' "$(<"$asset_lib/shared/common.sh")" "dry-run assets_apply must not modify files"
 
 # 26.04 resolves overrides over inherited 24.04 files and installs to canonical paths.
 asset_lib="$work/install26/lib"; asset_sbin="$work/install26/sbin"; asset_tpl="$work/install26/templates"
@@ -266,7 +266,7 @@ asset_lib="$work/install26/lib"; asset_sbin="$work/install26/sbin"; asset_tpl="$
 ASSET_RELEASE=26.04 run_assets 0 root root assets_apply >/dev/null || fail "assets_apply 26.04 failed"
 assert_eq 'template-26' "$(<"$asset_tpl/etc/example.tpl")" "26.04 template override installed"
 assert_eq 'override-26' "$(<"$asset_lib/override.sh")" "26.04 library override installed"
-assert_eq 'common-24' "$(<"$asset_lib/common.sh")" "26.04 inherited 24.04 library"
+assert_eq 'common-24' "$(<"$asset_lib/shared/common.sh")" "26.04 inherited 24.04 library"
 
 # A missing/unresolvable asset tree is an error, not a silent success.
 if ( export PATH="$stubs:$PATH" LYQUIX_ASSET_ROOT="$work/no-such-tree" LYQUIX_UBUNTU_RELEASE=24.04

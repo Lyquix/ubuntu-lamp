@@ -83,20 +83,20 @@ update_host_ubuntu_version() {
 # update_load_installed_libs: load the root-owned helpers needed for bootstrap discovery and setup.env parsing.
 update_load_installed_libs() {
   local file
-  for file in common.sh setupenv.sh release-tags.sh versioning.sh; do
+  for file in shared/common.sh shared/setupenv.sh shared/tags.sh shared/versioning.sh; do
     if [[ ! -f "$LIB_DIR/$file" || -L "$LIB_DIR/$file" ]]; then
       echo "ERROR: missing installed library: $LIB_DIR/$file" >&2
       return 1
     fi
   done
   # shellcheck source=/dev/null
-  . "$LIB_DIR/common.sh"
+  . "$LIB_DIR/shared/common.sh"
   # shellcheck source=/dev/null
-  . "$LIB_DIR/setupenv.sh"
+  . "$LIB_DIR/shared/setupenv.sh"
   # shellcheck source=/dev/null
-  . "$LIB_DIR/release-tags.sh"
+  . "$LIB_DIR/shared/tags.sh"
   # shellcheck source=/dev/null
-  . "$LIB_DIR/versioning.sh"
+  . "$LIB_DIR/shared/versioning.sh"
 }
 
 # update_read_setup_env: parse SETUP_ENV_FILE strictly as data and report missing/invalid files clearly.
@@ -116,7 +116,7 @@ update_read_setup_env() {
 update_discover_tags() {
   local tags line
   local -a valid=()
-  if ! tags=$(release_tags_list); then
+  if ! tags=$(tags_list); then
     log_error "cannot discover Lyquix/ubuntu-lamp release tags"
     return 1
   fi
@@ -206,11 +206,11 @@ update_select_archive_versioning() {
       continue
     fi
     ver=${dir##*/}
-    if [[ ! -f "$dir/versioning.sh" || -L "$dir/versioning.sh" ]]; then
+    if [[ ! -f "$dir/shared/versioning.sh" || -L "$dir/shared/versioning.sh" ]]; then
       continue
     fi
     if [[ "$(printf '%s\n%s\n' "$ver" "$target" | sort -V | head -n 1)" == "$ver" ]]; then
-      versioning="$dir/versioning.sh"
+      versioning="$dir/shared/versioning.sh"
     fi
   done
   if [[ -z "$versioning" ]]; then
@@ -256,8 +256,8 @@ update_download_tag() {
       return 1
     fi
   fi
-  if ! declare -F release_archive_url >/dev/null 2>&1; then
-    log_error "update_download_tag: release-tags helper is not loaded"
+  if ! declare -F tag_archive_url >/dev/null 2>&1; then
+    log_error "update_download_tag: tags helper is not loaded"
     return 1
   fi
   if ! ( umask 077; mkdir -p -- "$dest" ); then
@@ -268,7 +268,7 @@ update_download_tag() {
     log_error "cannot secure temporary directory: $dest"
     return 1
   fi
-  if ! url=$(release_archive_url "$tag"); then
+  if ! url=$(tag_archive_url "$tag"); then
     log_error "invalid release tag: $tag"
     return 1
   fi
@@ -423,12 +423,12 @@ update_archive_main() {
     echo "ERROR: release $target_tag archive is missing versioned asset directories" >&2
     return 1
   fi
-  if ! common_file=$(resolve_asset "$root" scripts/lib common.sh "$host_version"); then
-    echo "ERROR: release $target_tag archive is missing common.sh" >&2
+  if ! common_file=$(resolve_asset "$root" scripts/lib shared/common.sh "$host_version"); then
+    echo "ERROR: release $target_tag archive is missing shared/common.sh" >&2
     return 1
   fi
-  if ! setupenv_file=$(resolve_asset "$root" scripts/lib setupenv.sh "$host_version"); then
-    echo "ERROR: release $target_tag archive is missing setupenv.sh" >&2
+  if ! setupenv_file=$(resolve_asset "$root" scripts/lib shared/setupenv.sh "$host_version"); then
+    echo "ERROR: release $target_tag archive is missing shared/setupenv.sh" >&2
     return 1
   fi
   # shellcheck source=/dev/null

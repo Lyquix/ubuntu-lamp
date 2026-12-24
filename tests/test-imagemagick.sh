@@ -10,14 +10,14 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
-. scripts/lib/24.04/common.sh
+. scripts/lib/24.04/shared/common.sh
 
 script=$(<scripts/lib/24.04/installer.sh)
 security_sh=$(<scripts/lib/24.04/setup/security.sh)
 template6=$(<templates/24.04/imagemagick/policy.xml.tpl)
 template7=$(<templates/26.04/imagemagick/policy.xml.tpl)
-release24=$(<scripts/lib/24.04/release.sh)
-release26=$(<scripts/lib/26.04/release.sh)
+release24=$(<scripts/lib/24.04/shared/release.sh)
+release26=$(<scripts/lib/26.04/shared/release.sh)
 
 # The policy is security configuration, so it belongs to the security stage rather than the PHP package setup.
 # The release profile selects the ImageMagick 6 (24.04) or 7 (26.04) path and the resolved template path. The stock

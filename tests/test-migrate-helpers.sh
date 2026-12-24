@@ -3,7 +3,7 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
-. scripts/lib/24.04/common.sh
+. scripts/lib/24.04/shared/common.sh
 . scripts/lib/24.04/setup/mysql.sh
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
@@ -16,7 +16,7 @@ SH
 chmod +x "$work/bin/mysql"
 # Noninteractive root init writes the cnf with the given password; no prompt reads stdin.
 PATH="$work/bin:$PATH" MYSQL_CNF="$work/my.cnf" LYQUIX_ENTRYPOINT=1 \
-  bash -c '. scripts/lib/24.04/common.sh; MYSQL_CNF_OWNER="$(id -un):$(id -gn)"; . scripts/lib/24.04/setup/mysql.sh; mysql_initialize_root_credentials_value "R00t pass"' </dev/null
+  bash -c '. scripts/lib/24.04/shared/common.sh; MYSQL_CNF_OWNER="$(id -un):$(id -gn)"; . scripts/lib/24.04/setup/mysql.sh; mysql_initialize_root_credentials_value "R00t pass"' </dev/null
 grep -q 'password="R00t pass"' "$work/my.cnf" || fail "root password not written"
 assert_file_mode "$work/my.cnf" 600
 assert_eq "$(id -un):$(id -gn)" "$(stat -c '%U:%G' "$work/my.cnf")" "root cnf owner"
@@ -54,7 +54,7 @@ chmod +x "$work/bin/chpasswd"
 cat >"$work/tailnet-setup.sh" <<'SH'
 #!/usr/bin/env bash
 set -Eeuo pipefail
-. scripts/lib/24.04/common.sh
+. scripts/lib/24.04/shared/common.sh
 . scripts/lib/24.04/tailnet.sh
 TAILNET_KEYS=("${TEST_TAILNET_KEY:-}")
 tailnet_install_package() { printf 'install\n' >>"$TAILNET_CALLS"; }

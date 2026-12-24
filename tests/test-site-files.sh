@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Version: 6.0.0
-# Shared site-file helpers in scripts/lib/24.04/common.sh: install_site_files, restore_site_file_ownership, secure_site_logs,
+# Shared site-file helpers in scripts/lib/24.04/shared/common.sh: install_site_files, restore_site_file_ownership, secure_site_logs,
 # write_site_auth, url_encode, the managed root crontab block; and file-permissions.sh, which must leave the
 # generated files root-owned.
 #
@@ -10,7 +10,7 @@ set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 repo=$PWD
 . tests/lib.sh
-. scripts/lib/24.04/common.sh
+. scripts/lib/24.04/shared/common.sh
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -191,7 +191,7 @@ if grep -nE 'crontab -l *>' scripts/lib/24.04/installer.sh scripts/lib/24.04/set
 # ---- file-permissions.sh: www-data gets the site, never the generated files. The script is run from a copy whose
 # The script copy points at $tmp/lib, and chown is stubbed to record its arguments: that log proves the generated files
 # are never handed to the web user even transiently, which a final mode check alone could not show.
-fp_lib="$tmp/lib"; mkdir -p "$fp_lib"; cp scripts/lib/24.04/common.sh "$fp_lib/common.sh"
+fp_lib="$tmp/lib"; mkdir -p "$fp_lib/shared"; cp scripts/lib/24.04/shared/common.sh "$fp_lib/shared/common.sh"
 fp_script="$tmp/file-permissions.sh"; sed "s#^LIB_DIR=.*#LIB_DIR=$fp_lib#" scripts/sbin/24.04/file-permissions.sh >"$fp_script"
 www="$tmp/www"; s1="$www/one.example.com"
 mkdir -p "$s1/public_html/wp-content/themes/t1/node_modules/.bin" "$s1/logs"

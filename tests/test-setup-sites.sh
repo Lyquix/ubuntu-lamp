@@ -60,8 +60,8 @@ printf '<?php // downloaded deploy fixture\n' >"$out"
 EOF
 chmod +x "$stubs"/*
 
-. scripts/lib/24.04/common.sh
-. scripts/lib/24.04/setup/engine.sh
+. scripts/lib/24.04/shared/common.sh
+. scripts/lib/24.04/shared/engine.sh
 
 export TEMPLATE_DIR="$PWD/templates/24.04"
 export SITES_ENABLED_DIR="$work/apache/sites-enabled"

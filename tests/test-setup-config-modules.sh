@@ -98,9 +98,9 @@ exit 0
 EOF
 chmod +x "$stubs"/*
 
-. scripts/lib/24.04/release.sh
-. scripts/lib/24.04/common.sh
-. scripts/lib/24.04/setup/engine.sh
+. scripts/lib/24.04/shared/release.sh
+. scripts/lib/24.04/shared/common.sh
+. scripts/lib/24.04/shared/engine.sh
 MYSQL_CNF_OWNER="$me:$grp"
 SETUP_ENV_OWNER="$me:$grp"
 export MYSQL_CNF_OWNER SETUP_ENV_OWNER

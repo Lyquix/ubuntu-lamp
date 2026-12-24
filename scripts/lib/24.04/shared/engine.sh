@@ -31,8 +31,8 @@ if ! declare -F merge_template_file >/dev/null 2>&1; then
   . "$_engine_script_dir/merge.sh"
 fi
 if ! declare -F log_msg >/dev/null 2>&1; then
-  # shellcheck source=../common.sh
-  . "$_engine_script_dir/../common.sh"
+  # shellcheck source=common.sh
+  . "$_engine_script_dir/common.sh"
 fi
 unset _engine_script_dir
 

@@ -32,8 +32,8 @@ assert_not_contains "$apache_security" 'SSLProtocol TLSv1.2'
 # Post-quantum hybrid key exchange is rendered on 26.04, where Apache uses OpenSSL 3.5. Ubuntu 24.04 links
 # OpenSSL 3.0 and would reject the group name, so the 24.04 profile passes an empty value.
 assert_contains "$apache_security" '{{PQ_TLS_GROUPS}}'
-release24=$(<scripts/lib/24.04/release.sh)
-release26=$(<scripts/lib/26.04/release.sh)
+release24=$(<scripts/lib/24.04/shared/release.sh)
+release26=$(<scripts/lib/26.04/shared/release.sh)
 assert_contains "$release24" 'PQ_TLS_GROUPS='
 assert_not_contains "$release24" 'SSLOpenSSLConfCmd'
 assert_contains "$release26" 'SSLOpenSSLConfCmd Groups X25519MLKEM768:X25519:prime256v1:secp384r1'

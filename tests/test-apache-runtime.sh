@@ -17,7 +17,7 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
-. scripts/lib/24.04/common.sh
+. scripts/lib/24.04/shared/common.sh
 
 # Probe every dependency up front; a partial environment would produce a
 # confusing mid-test failure instead of one clear skip.

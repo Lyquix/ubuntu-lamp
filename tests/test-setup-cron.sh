@@ -25,8 +25,8 @@ fi
 EOF
 chmod +x "$stubs/crontab"
 
-. scripts/lib/24.04/common.sh
-. scripts/lib/24.04/setup/engine.sh
+. scripts/lib/24.04/shared/common.sh
+. scripts/lib/24.04/shared/engine.sh
 
 export TEMPLATE_DIR="$PWD/templates/24.04"
 export LOGROTATE_DIR="$work/logrotate.d"

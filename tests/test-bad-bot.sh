@@ -20,13 +20,13 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
-. scripts/lib/24.04/common.sh
+. scripts/lib/24.04/shared/common.sh
 
 repo=$PWD
 fixtures=$repo/tests/fixtures/bad-bot
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/lib"
+mkdir -p "$work/lib/shared"
 script=$work/apache-bad-bot-blocker.sh
 sed "s#^LIB_DIR=.*#LIB_DIR=$work/lib#" "$repo/scripts/sbin/24.04/apache-bad-bot-blocker.sh" >"$script"
 
@@ -36,8 +36,8 @@ assert_exit_code 0 bash -n "$script"
 # in production; only the external commands are faked. The fake curl maps each
 # URL to a fixture by basename, which keeps the expected content stable while
 # still asserting which URLs were requested.
-mkdir -p "$work/lib" "$work/bin" "$work/etc"
-cp scripts/lib/24.04/common.sh "$work/lib/common.sh"
+mkdir -p "$work/lib/shared" "$work/bin" "$work/etc"
+cp scripts/lib/24.04/shared/common.sh "$work/lib/shared/common.sh"
 cat >"$work/bin/curl" <<'FAKE'
 #!/bin/bash
 out=""; url=""

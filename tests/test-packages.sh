@@ -69,8 +69,8 @@ run_modsec() {
     }
     systemctl() { echo "systemctl $*" >>"$work/calls"; }
     set -E; trap 'exit 1' ERR
-    . scripts/lib/24.04/common.sh
-    . scripts/lib/24.04/setup/engine.sh
+    . scripts/lib/24.04/shared/common.sh
+    . scripts/lib/24.04/shared/engine.sh
     export MODSEC_CONF_DIR="$work/modsecurity"
     export MODSEC_APACHE_MODS_DIR="$work/apache2/mods-available"
     export MODSEC_LOGROTATE_DIR="$work/logrotate.d"
@@ -164,8 +164,8 @@ run_vhosts() { # run_vhosts [ENGINE]
   local engine=${1:-On}
   sed "s/^MODSEC_NONPROD_ENGINE=.*/MODSEC_NONPROD_ENGINE=$engine/" "$work/vhosts.sh" >"$work/vhosts.run.sh"
   (
-    . scripts/lib/24.04/common.sh
-    . scripts/lib/24.04/setup/engine.sh
+    . scripts/lib/24.04/shared/common.sh
+    . scripts/lib/24.04/shared/engine.sh
     export MODSEC_CONF_DIR="$work/modsecurity" MODSEC_OWNER="$me" MODSEC_GROUP="$grp" ENGINE_DRY_RUN=0
     . scripts/lib/24.04/setup/modsecurity.sh
     . scripts/lib/24.04/setup/sites.sh

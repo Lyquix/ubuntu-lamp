@@ -89,8 +89,8 @@ export MODSEC_APACHE_MODS_DIR="$srv/apache2/mods-available"
 export MODSEC_AUDIT_LOG="$srv/logs/modsec_audit.log"
 export MODSEC_DATA_DIR="$srv/data"
 export MODSEC_OWNER="\$(id -un)" MODSEC_GROUP="\$(id -gn)" ENGINE_DRY_RUN=0
-. "$repo/scripts/lib/24.04/common.sh"
-. "$repo/scripts/lib/24.04/setup/engine.sh"
+. "$repo/scripts/lib/24.04/shared/common.sh"
+. "$repo/scripts/lib/24.04/shared/engine.sh"
 . "$repo/scripts/lib/24.04/setup/modsecurity.sh"
 engine_init 0 "$srv/engine-backup" || exit 1
 EOF

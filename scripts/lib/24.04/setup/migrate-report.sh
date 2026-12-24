@@ -14,12 +14,12 @@ fi
 
 _MIGRATE_REPORT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 if ! declare -F log_msg >/dev/null 2>&1; then
-  # shellcheck source=../common.sh
-  . "$_MIGRATE_REPORT_DIR/../common.sh"
+  # shellcheck source=../shared/common.sh
+  . "$_MIGRATE_REPORT_DIR/../shared/common.sh"
 fi
 if ! declare -F merge_template_file >/dev/null 2>&1; then
   # shellcheck source=merge.sh
-  . "$_MIGRATE_REPORT_DIR/merge.sh"
+  . "$_MIGRATE_REPORT_DIR/../shared/merge.sh"
 fi
 if ! declare -F packages_required >/dev/null 2>&1; then
   # shellcheck source=packages.sh
@@ -72,7 +72,7 @@ migrate_report_package_diff() { # MANUAL_FILE BASELINE_FILE REQUIRED_FILE
 # Sets the feature choices recorded on this host. Call from a subshell.
 _migrate_report_load_options() {
   local file=${MIGRATE_SETUP_ENV_FILE:-/etc/lyquix/setup.env}
-  if [[ -f "$file" ]] && . "$_MIGRATE_REPORT_DIR/../setupenv.sh" && setup_env_read "$file"; then
+  if [[ -f "$file" ]] && . "$_MIGRATE_REPORT_DIR/../shared/setupenv.sh" && setup_env_read "$file"; then
     return 0
   fi
   if [[ -f "${TAILNET_ENV_FILE:-/etc/lyquix/tailnet.env}" ]]; then USE_TAILNET=1; fi

@@ -37,20 +37,20 @@ fi
 
 _MIGRATE_PAYLOAD_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 if ! declare -F log_msg >/dev/null 2>&1; then
-  # shellcheck source=../common.sh
-  . "$_MIGRATE_PAYLOAD_DIR/../common.sh"
+  # shellcheck source=../shared/common.sh
+  . "$_MIGRATE_PAYLOAD_DIR/../shared/common.sh"
 fi
 if ! declare -F migrate_payload_begin >/dev/null 2>&1; then
   # shellcheck source=migrate-common.sh
   . "$_MIGRATE_PAYLOAD_DIR/migrate-common.sh"
 fi
 if ! declare -F ubuntu_release_effective >/dev/null 2>&1; then
-  # shellcheck source=../versioning.sh
-  . "$_MIGRATE_PAYLOAD_DIR/../versioning.sh"
+  # shellcheck source=../shared/versioning.sh
+  . "$_MIGRATE_PAYLOAD_DIR/../shared/versioning.sh"
 fi
 if ! declare -F setup_env_read >/dev/null 2>&1; then
-  # shellcheck source=../setupenv.sh
-  . "$_MIGRATE_PAYLOAD_DIR/../setupenv.sh"
+  # shellcheck source=../shared/setupenv.sh
+  . "$_MIGRATE_PAYLOAD_DIR/../shared/setupenv.sh"
 fi
 if ! declare -F sites_discover >/dev/null 2>&1; then
   # shellcheck source=sites.sh

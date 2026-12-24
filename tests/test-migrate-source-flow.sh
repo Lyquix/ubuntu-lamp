@@ -6,7 +6,7 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
-. scripts/lib/24.04/common.sh
+. scripts/lib/24.04/shared/common.sh
 . scripts/lib/24.04/setup/migrate-common.sh
 . scripts/lib/24.04/setup/migrate-source.sh
 . tests/migrate-fixture.sh
@@ -29,7 +29,7 @@ done
 printf 'y\n' | PATH="$work/bin:$PATH" MIGRATE_STUB_LOG="$work/clean.log" \
   MAINTENANCE_CONF="$work/maint.conf" MAINTENANCE_CONF_DISABLED="$work/maint.conf.disabled" MAINTENANCE_PAGE="$work/maint.html" \
   TEMPLATE_DIR="$PWD/templates/24.04" \
-  bash -c 'export LYQUIX_ENTRYPOINT=1; . scripts/lib/24.04/common.sh; . scripts/lib/24.04/setup/migrate-common.sh; . scripts/lib/24.04/setup/migrate-source.sh; migrate_source_resume "$1"' _ "$work/state/s1" >"$work/out"
+  bash -c 'export LYQUIX_ENTRYPOINT=1; . scripts/lib/24.04/shared/common.sh; . scripts/lib/24.04/setup/migrate-common.sh; . scripts/lib/24.04/setup/migrate-source.sh; migrate_source_resume "$1"' _ "$work/state/s1" >"$work/out"
 assert_eq "complete" "$(migrate_state_get "$work/state/s1" status)"
 assert_eq "complete" "$(migrate_state_get "$work/state/s1" milestone)"
 assert_eq "verified" "$(<"$work/state/s1/control/source/cutover-verified")"

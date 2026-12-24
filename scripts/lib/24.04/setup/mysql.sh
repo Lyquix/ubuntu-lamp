@@ -17,16 +17,16 @@ fi
 
 _mysql_script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 if ! declare -F log_msg >/dev/null 2>&1; then
-  for _mysql_dep in "$_mysql_script_dir/../common.sh" "$_mysql_script_dir/../../24.04/common.sh"; do
+  for _mysql_dep in "$_mysql_script_dir/../shared/common.sh" "$_mysql_script_dir/../../24.04/shared/common.sh"; do
     if [[ -f "$_mysql_dep" ]]; then
-      # shellcheck source=../common.sh
+      # shellcheck source=../shared/common.sh
       . "$_mysql_dep"
       break
     fi
   done
 fi
 if ! declare -F engine_manage_file >/dev/null 2>&1; then
-  for _mysql_dep in "$_mysql_script_dir/engine.sh" "$_mysql_script_dir/../../24.04/setup/engine.sh"; do
+  for _mysql_dep in "$_mysql_script_dir/../shared/engine.sh" "$_mysql_script_dir/../../24.04/shared/engine.sh"; do
     if [[ -f "$_mysql_dep" ]]; then
       # shellcheck source=engine.sh
       . "$_mysql_dep"

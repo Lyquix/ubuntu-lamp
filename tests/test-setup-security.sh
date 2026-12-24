@@ -150,9 +150,9 @@ for rel in 24.04 26.04; do
   : >"$log"
   (
     export PATH="$stubs:$PATH" FAKE_LOG="$log" ENGINE_DRY_RUN=1
-    . scripts/lib/24.04/common.sh
-    . scripts/lib/24.04/setup/engine.sh
-    . "scripts/lib/$rel/release.sh"
+    . scripts/lib/24.04/shared/common.sh
+    . scripts/lib/24.04/shared/engine.sh
+    . "scripts/lib/$rel/shared/release.sh"
     export TEMPLATE_DIR="$PWD/templates/$rel" IMAGEMAGICK_POLICY="$im_dir/policy.xml" PHP_VERSION="$php_ver"
     export SECURITY_OWNER="$me" SECURITY_GROUP="$grp"
     export USE_TAILNET=0
@@ -196,9 +196,9 @@ chmod 644 "$im_extra/policy.xml"
 im_extra_hash=$(sha256sum "$im_extra/policy.xml" | awk '{print $1}')
 im_extra_env() {
   export PATH="$stubs:$PATH" TMPDIR="$work/tmp" ENGINE_DRY_RUN=1
-  . scripts/lib/24.04/common.sh
-  . scripts/lib/24.04/setup/engine.sh
-  . scripts/lib/24.04/release.sh
+  . scripts/lib/24.04/shared/common.sh
+  . scripts/lib/24.04/shared/engine.sh
+  . scripts/lib/24.04/shared/release.sh
   export TEMPLATE_DIR="$PWD/templates/24.04" IMAGEMAGICK_POLICY="$im_extra/policy.xml" PHP_VERSION=8.3
   export SECURITY_OWNER="$me" SECURITY_GROUP="$grp" USE_TAILNET=0
   export SECURITY_SSHD_CONFIG="$work/im-extra-sshd" SECURITY_SSHD_ORIG="$work/im-extra-sshd.orig"
@@ -280,8 +280,8 @@ run_modsec() { # run_modsec FUNCTION [MODE]
     export MODSEC_BAD_BOT_SCRIPT="$mod_root/usr/local/sbin/apache-bad-bot-blocker.sh"
     export MODSEC_BAD_BOT_INCLUDE="$mod_root/etc/apache2/custom.d/apache-bad-bot-blocker.conf"
     export MODSEC_OWNER="$me" MODSEC_GROUP="$grp"
-    . scripts/lib/24.04/common.sh
-    . scripts/lib/24.04/setup/engine.sh
+    . scripts/lib/24.04/shared/common.sh
+    . scripts/lib/24.04/shared/engine.sh
     . scripts/lib/24.04/setup/modsecurity.sh
     warn_later() { printf 'warn: %s\n' "$*" >>"$mod_log"; }
     download_verified() {
@@ -318,8 +318,8 @@ run_modsec_apply() { # run_modsec_apply [FUNCTION]
     export MODSEC_BAD_BOT_SCRIPT="$mod_root/usr/local/sbin/apache-bad-bot-blocker.sh"
     export MODSEC_BAD_BOT_INCLUDE="$mod_root/etc/apache2/custom.d/apache-bad-bot-blocker.conf"
     export MODSEC_OWNER="$me" MODSEC_GROUP="$grp" ENGINE_DRY_RUN=0
-    . scripts/lib/24.04/common.sh
-    . scripts/lib/24.04/setup/engine.sh
+    . scripts/lib/24.04/shared/common.sh
+    . scripts/lib/24.04/shared/engine.sh
     . scripts/lib/24.04/setup/modsecurity.sh
     warn_later() { printf 'warn: %s\n' "$*" >>"$mod_log"; }
     download_verified() {
@@ -381,7 +381,7 @@ assert_eq 'PREVIOUS base' "$(<"$mod_root/etc/modsecurity/modsecurity.conf.orig")
 
 # Invalid nonprod engine value is rejected without writing the file.
 rm -f "$mod_root/etc/modsecurity/lyquix-nonprod.conf"
-if ( . scripts/lib/24.04/common.sh; . scripts/lib/24.04/setup/engine.sh; MODSEC_CONF_DIR="$mod_root/etc/modsecurity" MODSEC_OWNER="$me" MODSEC_GROUP="$grp" MODSEC_NONPROD_ENGINE=Off; \
+if ( . scripts/lib/24.04/shared/common.sh; . scripts/lib/24.04/shared/engine.sh; MODSEC_CONF_DIR="$mod_root/etc/modsecurity" MODSEC_OWNER="$me" MODSEC_GROUP="$grp" MODSEC_NONPROD_ENGINE=Off; \
   . scripts/lib/24.04/setup/modsecurity.sh; modsecurity_apply_nonprod_engine ) >"$work/nonprod.out" 2>&1; then
   fail "invalid MODSEC_NONPROD_ENGINE accepted"
 fi
@@ -606,9 +606,9 @@ run_sec() { # run_sec FUNCTION [ARGS...]
   local fn=$1; shift
   (
     export PATH="$stubs:$PATH" FAKE_LOG="$sec_log" FAKE_STATE="$sec_state" TMPDIR="$work/tmp"
-    . scripts/lib/24.04/common.sh
-    . scripts/lib/24.04/setup/engine.sh
-    . scripts/lib/24.04/release.sh
+    . scripts/lib/24.04/shared/common.sh
+    . scripts/lib/24.04/shared/engine.sh
+    . scripts/lib/24.04/shared/release.sh
     export TEMPLATE_DIR="$PWD/templates/24.04"
     export IMAGEMAGICK_POLICY="$sec_root/etc/ImageMagick-6/policy.xml" PHP_VERSION=8.3
     export SECURITY_OWNER="$me" SECURITY_GROUP="$grp"
@@ -656,9 +656,9 @@ rm -rf "$work/sec-backup"
 apply_tailnet() {
   (
     export PATH="$stubs:$PATH" FAKE_LOG="$sec_log" FAKE_STATE="$sec_state" TMPDIR="$work/tmp"
-    . scripts/lib/24.04/common.sh
-    . scripts/lib/24.04/setup/engine.sh
-    . scripts/lib/24.04/release.sh
+    . scripts/lib/24.04/shared/common.sh
+    . scripts/lib/24.04/shared/engine.sh
+    . scripts/lib/24.04/shared/release.sh
     export TEMPLATE_DIR="$PWD/templates/24.04"
     export IMAGEMAGICK_POLICY="$sec_root/etc/ImageMagick-6/policy.xml" PHP_VERSION=8.3
     export SECURITY_OWNER="$me" SECURITY_GROUP="$grp"
@@ -722,9 +722,9 @@ assert_contains "$public_check" "Security check: $sec_root/etc/lyquix/tailnet.en
 apply_public() {
   (
     export PATH="$stubs:$PATH" FAKE_LOG="$sec_log" FAKE_STATE="$sec_state" TMPDIR="$work/tmp"
-    . scripts/lib/24.04/common.sh
-    . scripts/lib/24.04/setup/engine.sh
-    . scripts/lib/24.04/release.sh
+    . scripts/lib/24.04/shared/common.sh
+    . scripts/lib/24.04/shared/engine.sh
+    . scripts/lib/24.04/shared/release.sh
     export TEMPLATE_DIR="$PWD/templates/24.04"
     export IMAGEMAGICK_POLICY="$sec_root/etc/ImageMagick-6/policy.xml" PHP_VERSION=8.3
     export SECURITY_OWNER="$me" SECURITY_GROUP="$grp"

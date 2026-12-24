@@ -3,7 +3,7 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
-. scripts/lib/24.04/common.sh
+. scripts/lib/24.04/shared/common.sh
 . scripts/lib/24.04/setup/migrate-common.sh
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 export MIGRATE_LOCK_FILE="$work/migrate.lock" SITE_SYNC_LOCK_FILE="$work/sync.lock"
@@ -106,7 +106,7 @@ rc=0
 (
   export UPDATE_LOCK_DIR="$work/update-active" UPDATE_SYNC_LOCK_DIR="$work/sync-active"
   export SITE_SYNC_LOCK_FILE="$work/sync-active.lock"
-  . scripts/lib/24.04/common.sh
+  . scripts/lib/24.04/shared/common.sh
   . scripts/lib/24.04/setup/update-run.sh
   update_acquire_lock
 ) 2>"$work/err" || rc=$?
@@ -127,7 +127,7 @@ mkdir -p "$race_dir"
   export SITE_SYNC_LOCK_FILE="$work/sync-race.lock"
   export SITE_SYNC_STATE_DIR="$work/sync-race-state"
   export UPDATE_LOCK_PATH="$race_path"
-  . scripts/lib/24.04/common.sh
+  . scripts/lib/24.04/shared/common.sh
   . scripts/lib/24.04/setup/update-run.sh
   calls=0
   migrate_lock_active() {

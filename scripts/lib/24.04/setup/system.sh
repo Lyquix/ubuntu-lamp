@@ -18,16 +18,16 @@ fi
 
 _system_script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 if ! declare -F log_msg >/dev/null 2>&1; then
-  for _system_dep in "$_system_script_dir/../common.sh" "$_system_script_dir/../../24.04/common.sh"; do
+  for _system_dep in "$_system_script_dir/../shared/common.sh" "$_system_script_dir/../../24.04/shared/common.sh"; do
     if [[ -f "$_system_dep" ]]; then
-      # shellcheck source=../common.sh
+      # shellcheck source=../shared/common.sh
       . "$_system_dep"
       break
     fi
   done
 fi
 if ! declare -F engine_manage_file >/dev/null 2>&1; then
-  for _system_dep in "$_system_script_dir/engine.sh" "$_system_script_dir/../../24.04/setup/engine.sh"; do
+  for _system_dep in "$_system_script_dir/../shared/engine.sh" "$_system_script_dir/../../24.04/shared/engine.sh"; do
     if [[ -f "$_system_dep" ]]; then
       # shellcheck source=engine.sh
       . "$_system_dep"
@@ -336,9 +336,9 @@ _system_ensure_setupenv() {
     return 0
   fi
   local dep
-  for dep in "$_system_script_dir/../setupenv.sh" "$_system_script_dir/../../24.04/setupenv.sh"; do
+  for dep in "$_system_script_dir/../shared/setupenv.sh" "$_system_script_dir/../../24.04/shared/setupenv.sh"; do
     if [[ -f "$dep" ]]; then
-      # shellcheck source=../setupenv.sh
+      # shellcheck source=../shared/setupenv.sh
       . "$dep"
       return 0
     fi

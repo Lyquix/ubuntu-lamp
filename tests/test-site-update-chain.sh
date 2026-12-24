@@ -21,7 +21,7 @@ script_src=$(<"$script_rel")
 assert_contains "$script_src" 'Version: 6.0.0'
 assert_contains "$script_src" 'Usage: site-update.sh [--dry-run] [-h|--help]'
 for required in '--dry-run' 'update_discover_tags' 'update_semver_le' 'update_version_chain' \
-  'update_download_tag' 'update_run_delta' 'release-tags.sh' 'setupenv.sh' \
+  'update_download_tag' 'update_run_delta' 'shared/tags.sh' 'setupenv.sh' \
   'LYQUIX_UPDATE_ARCHIVE_ROOT' 'LYQUIX_UPDATE_TARGET_TAG' 'LYQUIX_UPDATE_FROM_TAG' 'LYQUIX_UPDATE_APT_DONE'; do
   assert_contains "$script_src" "$required"
 done
@@ -152,9 +152,9 @@ make_stub_archive() { # make_stub_archive TAG [ARCHIVE_DIR]
   local src="$work/build-stub-$tag"
   local root="$src/$root_name"
   rm -rf "$src"
-  mkdir -p "$root/scripts/lib/24.04" "$root/scripts/sbin/24.04" "$root/templates/24.04"
-  cp scripts/lib/24.04/versioning.sh "$root/scripts/lib/24.04/"
-  printf '# stub common\n' >"$root/scripts/lib/24.04/common.sh"
+  mkdir -p "$root/scripts/lib/24.04/shared" "$root/scripts/sbin/24.04" "$root/templates/24.04"
+  cp scripts/lib/24.04/shared/versioning.sh "$root/scripts/lib/24.04/shared/"
+  printf '# stub common\n' >"$root/scripts/lib/24.04/shared/common.sh"
   printf 'tpl\n' >"$root/templates/24.04/stub.tpl"
   cat >"$root/scripts/sbin/24.04/site-update.sh" <<EOF
 #!/usr/bin/env bash
@@ -179,10 +179,11 @@ make_real_archive() { # make_real_archive TAG [WITH_DELTA=1] [ARCHIVE_DIR] [DELT
   local src="$work/build-real-$tag-$with_delta-$delta_mode"
   local root="$src/$root_name"
   rm -rf "$src"
-  mkdir -p "$root/scripts/lib/24.04" "$root/scripts/sbin/24.04" \
+  mkdir -p "$root/scripts/lib/24.04/shared" "$root/scripts/sbin/24.04" \
     "$root/templates/24.04" "$root/updates/${tag#v}"
-  cp scripts/lib/24.04/common.sh scripts/lib/24.04/setupenv.sh \
-    scripts/lib/24.04/release-tags.sh scripts/lib/24.04/versioning.sh "$root/scripts/lib/24.04/"
+  cp scripts/lib/24.04/shared/common.sh scripts/lib/24.04/shared/setupenv.sh \
+    scripts/lib/24.04/shared/tags.sh scripts/lib/24.04/shared/versioning.sh \
+    scripts/lib/24.04/shared/release.sh "$root/scripts/lib/24.04/shared/"
   printf 'tpl\n' >"$root/templates/24.04/stub.tpl"
   # The real updater refuses to apply an archive without the convergence pass, so every real archive ships a
   # stub of it (lock, apt prompt, check and apply are no-ops here; the delta runner is what these cases test).
@@ -233,8 +234,8 @@ assert_no_archive_roots() { # assert_no_archive_roots CASE_DIR
 }
 
 # --- Function contract --------------------------------------------------------------------------------------
-. scripts/lib/24.04/common.sh
-. scripts/lib/24.04/release-tags.sh
+. scripts/lib/24.04/shared/common.sh
+. scripts/lib/24.04/shared/tags.sh
 . "$script_rel"
 
 assert_exit_code 0 update_semver_le 6.2.0 6.10.0

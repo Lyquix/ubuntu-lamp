@@ -7,7 +7,7 @@
 #
 # This file is sourced, never executed. It only defines variables and functions,
 # so sourcing it has no side effects on the host. It is installed as
-# /usr/local/lib/lyquix/common.sh (root:root 0644) and sourced by:
+# /usr/local/lib/lyquix/shared/common.sh (root:root 0644) and sourced by:
 #   - the versioned installer (scripts/lib/<version>/installer.sh), run by
 #     lamp-ubuntu.sh from the newest tagged release archive it downloads;
 #   - the installed helpers under /usr/local/sbin (site setup, secrets, permissions,

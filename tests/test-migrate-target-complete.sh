@@ -7,7 +7,7 @@ set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 repo=$PWD
 . tests/lib.sh
-. scripts/lib/24.04/common.sh
+. scripts/lib/24.04/shared/common.sh
 . scripts/lib/24.04/setup/migrate-common.sh
 . scripts/lib/24.04/setup/migrate-target.sh
 
@@ -76,7 +76,7 @@ resume() { # ID [env assignments...]
   shift
   env LYQUIX_SETUP_VERSION=6.0.0 MIGRATE_SKIP_CRON_RENDER=1 SETUP_ENV_OWNER="$me" SETUP_ENV_FILE="$work/setup.env" \
     MIGRATE_SSH_BIN="$work/absent-ssh" CONFIGURE_WORDPRESS=1 MYSQL_MODE=local USE_TAILNET=0 DEPLOY_ENABLED=1 "$@" \
-    bash -c 'export LYQUIX_ENTRYPOINT=1; . scripts/lib/24.04/common.sh; . scripts/lib/24.04/setup/migrate-common.sh
+    bash -c 'export LYQUIX_ENTRYPOINT=1; . scripts/lib/24.04/shared/common.sh; . scripts/lib/24.04/setup/migrate-common.sh
       . scripts/lib/24.04/setup/migrate-target.sh; migrate_target_resume "$1"' _ "$dir"
 }
 

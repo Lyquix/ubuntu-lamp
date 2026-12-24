@@ -105,8 +105,8 @@ umask 077
 # structured key=value logger below stays local because it is the backup
 # contract consumed by the monitoring plugin, not a generic log line.
 LIB_DIR=/usr/local/lib/lyquix
-[[ -r "$LIB_DIR/common.sh" ]] || { echo "Missing $LIB_DIR/common.sh, run lamp-ubuntu.sh first" >&2; exit 1; }
-. "$LIB_DIR/common.sh"
+[[ -r "$LIB_DIR/shared/common.sh" ]] || { echo "Missing $LIB_DIR/shared/common.sh, run lamp-ubuntu.sh first" >&2; exit 1; }
+. "$LIB_DIR/shared/common.sh"
 
 # --- Configuration defaults -------------------------------------------------
 # Defaults match the layout installed by lamp-ubuntu.sh. Tests override them

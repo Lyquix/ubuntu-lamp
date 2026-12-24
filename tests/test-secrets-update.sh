@@ -21,7 +21,7 @@ assert_exit_code 0 bash -n scripts/sbin/24.04/secrets-update.sh
 # Shared library, error trap and shared logger (no local log_msg, no DEBUG trap). The library path must stay
 # overridable for tests and for a checkout, while defaulting to the installed location.
 assert_contains "$script" 'LIB_DIR=/usr/local/lib/lyquix'
-assert_contains "$script" '. "$LIB_DIR/common.sh"'
+assert_contains "$script" '. "$LIB_DIR/shared/common.sh"'
 assert_contains "$script" 'trap trap_err ERR'
 
 assert_contains "$script" 'SETUP_DIR=$(setup_dir_create)'
@@ -150,8 +150,8 @@ chmod +x "$tmp/bin"/*
 
 # Source the shared helpers, then define each function from the script without running its top-level code. This
 # keeps the real prompt/validation/rollback logic while every external tool comes from $tmp/bin.
-. scripts/lib/24.04/common.sh
-. scripts/lib/24.04/setup/engine.sh
+. scripts/lib/24.04/shared/common.sh
+. scripts/lib/24.04/shared/engine.sh
 . scripts/lib/24.04/setup/sites.sh
 . scripts/lib/24.04/setup/mysql.sh
 for fn in load_encryption_key ask_domains ask_credentials read_live_secret decrypt_value read_old_credentials alter_user site_dest preflight_site_files \

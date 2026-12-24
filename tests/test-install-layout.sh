@@ -14,7 +14,7 @@ cd "$(dirname "$0")/.."
 [[ -f scripts/lib/24.04/installer.sh ]] || fail "missing scripts/lib/24.04/installer.sh"
 launcher=$(<lamp-ubuntu.sh)
 installer=$(<scripts/lib/24.04/installer.sh)
-versioning=$(<scripts/lib/24.04/versioning.sh)
+versioning=$(<scripts/lib/24.04/shared/versioning.sh)
 script="$launcher"$'\n'"$installer"$'\n'"$versioning"
 
 # The launcher selects releases from tags and the versioned tree, never the old master archive.
@@ -23,7 +23,7 @@ assert_contains "$script" 'archive/refs/tags/$LATEST_TAG.tar.gz'
 assert_contains "$script" 'asset_version_dirs'
 assert_contains "$script" 'resolved_assets'
 assert_not_contains "$script" 'archive/refs/heads/master.tar.gz'
-assert_contains "$script" 'scripts/lib/24.04/versioning.sh'
+assert_contains "$script" 'scripts/lib/24.04/shared/versioning.sh'
 assert_not_contains "$launcher" 'if [[ -r "$SCRIPT_DIR/scripts/lib/common.sh"'
 assert_not_contains "$launcher" 'for asset in "$ASSET_ROOT"/scripts/lib/*; do'
 assert_not_contains "$installer" 'for asset in "$ASSET_ROOT"/scripts/lib/*; do'
@@ -32,8 +32,8 @@ assert_not_contains "$installer" 'for asset in "$ASSET_ROOT"/scripts/lib/*; do'
 # installer entry once.
 assert_contains "$launcher" 'validate_asset_root "$ASSET_ROOT" "$VERSION_ID"'
 assert_contains "$launcher" '. "$VERSIONING"'
-assert_contains "$launcher" 'resolve_asset "$ASSET_ROOT" scripts/lib common.sh "$VERSION_ID"'
-assert_contains "$launcher" 'resolve_asset "$ASSET_ROOT" scripts/lib release.sh "$VERSION_ID"'
+assert_contains "$launcher" 'resolve_asset "$ASSET_ROOT" scripts/lib shared/common.sh "$VERSION_ID"'
+assert_contains "$launcher" 'resolve_asset "$ASSET_ROOT" scripts/lib shared/release.sh "$VERSION_ID"'
 assert_contains "$launcher" 'resolve_asset "$ASSET_ROOT" scripts/lib installer.sh "$VERSION_ID"'
 assert_contains "$launcher" 'export LYQUIX_ASSET_ROOT=$ASSET_ROOT'
 assert_contains "$launcher" 'export LYQUIX_TEMP_DIR=$ASSET_DIR'
@@ -56,7 +56,7 @@ assert_contains "$assets_sh" 'scripts/sbin/*) dest="$SBIN_DIR/${key#scripts/sbin
 assert_contains "$assets_sh" 'templates/*)    dest="$TEMPLATE_DIR/${key#templates/}"; mode=0644 ;;'
 assert_contains "$assets_sh" 'install_asset "$src" "$dest" "$mode"'
 assert_contains "$assets_sh" 'resolved_assets "$LYQUIX_ASSET_ROOT" "$LYQUIX_UBUNTU_RELEASE"'
-assert_contains "$installer" '. "$LIB_DIR/setupenv.sh"'
+assert_contains "$installer" '. "$LIB_DIR/shared/setupenv.sh"'
 assert_contains "$installer" 'setup_env_write /etc/lyquix/setup.env "$LYQUIX_SETUP_VERSION"'
 assert_contains "$installer" '  - /usr/local/lib/lyquix/wp-cli-bootstrap.php'
 
@@ -82,13 +82,16 @@ fi
 # The local checkout must actually contain every file the installer ships; a missing asset would only show up on a
 # fresh machine, where the tag download would silently mask the gap.
 for asset in \
-  scripts/lib/24.04/installer.sh scripts/lib/24.04/release-tags.sh scripts/lib/24.04/release.sh \
-  scripts/lib/24.04/versioning.sh scripts/lib/24.04/setupenv.sh scripts/lib/26.04/release.sh \
+  scripts/lib/24.04/installer.sh \
+  scripts/lib/24.04/shared/common.sh scripts/lib/24.04/shared/engine.sh scripts/lib/24.04/shared/merge.sh \
+  scripts/lib/24.04/shared/setupenv.sh scripts/lib/24.04/shared/versioning.sh \
+  scripts/lib/24.04/shared/release.sh scripts/lib/24.04/shared/tags.sh \
+  scripts/lib/26.04/shared/release.sh \
   scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/site-update.sh \
   scripts/sbin/24.04/secrets-update.sh scripts/sbin/24.04/file-permissions.sh \
   scripts/sbin/24.04/daily-backup.sh scripts/sbin/24.04/certbot-renew.sh scripts/sbin/24.04/apache-bad-bot-blocker.sh \
   scripts/sbin/24.04/wp-cron.sh scripts/sbin/24.04/site-sync.sh \
-  scripts/lib/24.04/common.sh scripts/lib/24.04/tailnet.sh scripts/lib/24.04/firewall.sh \
+  scripts/lib/24.04/tailnet.sh scripts/lib/24.04/firewall.sh \
   scripts/lib/24.04/wp-cli-bootstrap.php scripts/lib/24.04/wp-cron-detect.php \
   scripts/lib/24.04/setup/packages.sh scripts/lib/24.04/setup/assets.sh scripts/lib/24.04/setup/system.sh \
   scripts/lib/24.04/setup/apache.sh scripts/lib/24.04/setup/php.sh scripts/lib/24.04/setup/mysql.sh \
@@ -103,7 +106,7 @@ for asset in \
   [[ -f "$asset" ]] || fail "missing asset: $asset"
 done
 # The sudoers rule and the forced command name installed paths, so the asset mapping must produce them.
-resolved=$(LYQUIX_ENTRYPOINT=1 bash -c '. scripts/lib/24.04/versioning.sh; resolved_assets "$PWD" 24.04' | cut -f1)
+resolved=$(LYQUIX_ENTRYPOINT=1 bash -c '. scripts/lib/24.04/shared/versioning.sh; resolved_assets "$PWD" 24.04' | cut -f1)
 for key in scripts/sbin/site-migrate.sh scripts/sbin/site-migrate-gateway.sh scripts/lib/setup/migrate-ssh-wrapper.sh; do
   grep -qxF "$key" <<<"$resolved" || fail "not installed by the asset stage: $key"
 done
@@ -114,7 +117,8 @@ find templates -type f | grep -q . || fail "missing templates"
 
 # Syntax-check the launcher, installer and every shipped shell asset before relying on any of them.
 assert_exit_code 0 bash -n lamp-ubuntu.sh
-for script_file in scripts/sbin/24.04/*.sh scripts/lib/24.04/*.sh scripts/lib/26.04/*.sh scripts/lib/24.04/setup/*.sh; do
+for script_file in scripts/sbin/24.04/*.sh scripts/lib/24.04/*.sh scripts/lib/26.04/*.sh \
+  scripts/lib/24.04/shared/*.sh scripts/lib/26.04/shared/*.sh scripts/lib/24.04/setup/*.sh; do
   [[ -f "$script_file" ]] || continue
   assert_exit_code 0 bash -n "$script_file"
 done
@@ -125,8 +129,8 @@ if sed -n '/^#   STAGE 1 - BOOTSTRAP AND SHARED ASSETS/,/^DIVIDER=/p' scripts/li
   | grep -E '^ *install -m [0-9]+ '; then
   fail "raw install in the asset stage; use install_asset"
 fi
-assert_contains "$(<scripts/lib/24.04/common.sh)" 'local src=$1 dest=$2 mode=$3 owner=${4:-root} group=${5:-root}'
-assert_contains "$(<scripts/lib/24.04/common.sh)" 'install -D -m "$mode" -o "$owner" -g "$group" "$src" "$dest"'
+assert_contains "$(<scripts/lib/24.04/shared/common.sh)" 'local src=$1 dest=$2 mode=$3 owner=${4:-root} group=${5:-root}'
+assert_contains "$(<scripts/lib/24.04/shared/common.sh)" 'install -D -m "$mode" -o "$owner" -g "$group" "$src" "$dest"'
 
 # Generated setup files contain secrets (DB passwords, salts, webhook tokens); the web user must not be able to
 # read or replace them, even recursively.
@@ -146,10 +150,11 @@ make_fixture() { # make_fixture DIR KIND [ROOT_NAME]
   local root="$dir/src/$root_name"
   mkdir -p "$root"
   if [[ "$kind" != missing-tree ]]; then
-    mkdir -p "$root/scripts/lib/24.04" "$root/scripts/lib/26.04" \
-      "$root/scripts/sbin/24.04" "$root/templates/24.04/apache2" "$root/templates/26.04/apache2"
-    cp scripts/lib/24.04/versioning.sh "$root/scripts/lib/24.04/"
-    cp scripts/lib/24.04/release.sh "$root/scripts/lib/24.04/"
+    mkdir -p "$root/scripts/lib/24.04/shared" "$root/scripts/lib/26.04" \
+      "$root/scripts/sbin/24.04" \
+      "$root/templates/24.04/apache2" "$root/templates/26.04/apache2"
+    cp scripts/lib/24.04/shared/versioning.sh "$root/scripts/lib/24.04/shared/"
+    cp scripts/lib/24.04/shared/release.sh "$root/scripts/lib/24.04/shared/"
     echo lib24 >"$root/scripts/lib/24.04/only24.sh"
     echo lib26 >"$root/scripts/lib/26.04/override.sh"
     echo command >"$root/scripts/sbin/24.04/site-setup.sh"
@@ -157,7 +162,7 @@ make_fixture() { # make_fixture DIR KIND [ROOT_NAME]
     echo tpl24 >"$root/templates/24.04/apache2/a.tpl"
     echo tpl26 >"$root/templates/26.04/apache2/a.tpl"
     if [[ "$kind" != missing-common ]]; then
-      cat >"$root/scripts/lib/24.04/common.sh" <<'EOF'
+      cat >"$root/scripts/lib/24.04/shared/common.sh" <<'EOF'
 echo "common-sourced" >>"$LOG"
 trap_err() { exit 1; }
 install_asset() { printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$LOG"; }
@@ -258,7 +263,7 @@ assert_contains "$good_log" 'installer-ran'
 assert_contains "$good_log" 'version=6.1.0'
 assert_contains "$good_log" 'release=24.04'
 grep -qE '^asset_root=.*/ubuntu-lamp-6\.1\.0$' <<<"$good_log" || fail "asset root is not the tag archive root"
-grep -q $'/scripts/lib/24.04/common.sh\t/usr/local/lib/lyquix/common.sh\t0644$' <<<"$good_log" \
+grep -q $'/scripts/lib/24.04/shared/common.sh\t/usr/local/lib/lyquix/shared/common.sh\t0644$' <<<"$good_log" \
   || fail "common.sh not installed flattened from 24.04"
 grep -q $'/scripts/lib/24.04/only24.sh\t/usr/local/lib/lyquix/only24.sh\t0644$' <<<"$good_log" \
   || fail "24.04-only library not installed"
@@ -283,7 +288,7 @@ grep -q $'/scripts/lib/26.04/override.sh\t/usr/local/lib/lyquix/override.sh\t064
   || fail "26.04 library override not installed"
 grep -q $'/templates/26.04/apache2/a.tpl\t/usr/local/lib/lyquix/templates/apache2/a.tpl\t0644$' <<<"$log26" \
   || fail "26.04 template override not installed"
-grep -q $'/scripts/lib/24.04/common.sh\t/usr/local/lib/lyquix/common.sh\t0644$' <<<"$log26" \
+grep -q $'/scripts/lib/24.04/shared/common.sh\t/usr/local/lib/lyquix/shared/common.sh\t0644$' <<<"$log26" \
   || fail "24.04 library not inherited on 26.04"
 
 # Failure classes: each exits non-zero before the installer is sourced or anything is installed.

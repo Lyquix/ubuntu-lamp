@@ -73,7 +73,7 @@
 #
 # RELATED FILES
 #   scripts/lib/24.04/wp-cron-detect.php (static DISABLE_WP_CRON detection),
-#   scripts/lib/24.04/common.sh (write_site_auth and log helpers),
+#   scripts/lib/24.04/shared/common.sh (write_site_auth and log helpers),
 #   templates/24.04/public_html/wp-config.php.tpl (defines DISABLE_WP_CRON),
 #   lamp-ubuntu.sh (installs this script, the cron.d entry and logrotate),
 #   tests/test-wp-cron.sh and tests/test-wp-cron-runtime.sh.
@@ -94,8 +94,8 @@ umask 077
 # write_site_auth. The structured one-line logger below stays local because its
 # key=value format is the contract consumed by the monitoring plugin.
 LIB_DIR=/usr/local/lib/lyquix
-[[ -r "$LIB_DIR/common.sh" ]] || { echo "Missing $LIB_DIR/common.sh, run lamp-ubuntu.sh first" >&2; exit 1; }
-. "$LIB_DIR/common.sh"
+[[ -r "$LIB_DIR/shared/common.sh" ]] || { echo "Missing $LIB_DIR/shared/common.sh, run lamp-ubuntu.sh first" >&2; exit 1; }
+. "$LIB_DIR/shared/common.sh"
 
 # --- Configuration defaults and CLI parsing ---------------------------------
 # Every path has a production default, so cron needs no environment. The

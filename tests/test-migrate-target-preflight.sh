@@ -7,7 +7,7 @@ set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 repo=$PWD
 . tests/lib.sh
-. scripts/lib/24.04/common.sh
+. scripts/lib/24.04/shared/common.sh
 . scripts/lib/24.04/setup/migrate-common.sh
 . scripts/lib/24.04/setup/migrate-target.sh
 . tests/migrate-fixture.sh
@@ -36,7 +36,7 @@ assert_contains "$(<"$work/known")" '[203.0.113.5]:41022 ssh-ed25519 AAAATEST'
 assert_file_mode "$work/known" 600
 known_hosts_in_child() { # FP_FILE SCAN OUT [HOST]
   env LYQUIX_ENTRYPOINT=1 FP_FILE="$1" MIGRATE_SSH_KEYGEN_BIN="$work/fpstub" \
-    bash -c '. scripts/lib/24.04/common.sh; . scripts/lib/24.04/setup/migrate-target.sh; migrate_target_known_hosts_from_scan "$3" 41022 SHA256:abcDEF "$1" "$2"' _ "$2" "$3" "${4:-203.0.113.5}" 2>/dev/null
+    bash -c '. scripts/lib/24.04/shared/common.sh; . scripts/lib/24.04/setup/migrate-target.sh; migrate_target_known_hosts_from_scan "$3" 41022 SHA256:abcDEF "$1" "$2"' _ "$2" "$3" "${4:-203.0.113.5}" 2>/dev/null
 }
 assert_exit_code 0 known_hosts_in_child "$work/fp1" "$kat" "$work/good"
 assert_exit_code 1 known_hosts_in_child "$work/fp2" "$kat" "$work/bad"

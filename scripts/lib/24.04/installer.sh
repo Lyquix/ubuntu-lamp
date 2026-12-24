@@ -133,7 +133,7 @@ unset setup_module setup_module_src
 assets_apply || die "cannot install shared assets"
 
 # Load the strict setup.env writer from the installed root-owned copy.
-. "$LIB_DIR/setupenv.sh"
+. "$LIB_DIR/shared/setupenv.sh"
 
 # Visual separator used between prompts and stage output.
 DIVIDER="\n\n********************************************************************************\n\n"

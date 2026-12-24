@@ -26,7 +26,7 @@
 #   - the git repository URL and the branch used by each environment;
 #   - WPCONFIG_ENCKEY and WPCONFIG_ENCIV only when they cannot be read from the Apache include
 #     (normally /etc/apache2/conf-available/lyquix.conf, see setup_site_files).
-#   MySQL root access comes from /root/.my.cnf, the shared library from $LIB_DIR/common.sh and
+#   MySQL root access comes from /root/.my.cnf, the shared library from $LIB_DIR/shared/common.sh and
 #   the templates from $LIB_DIR/templates. The same option file supplies the DB_HOST and tells the
 #   script whether the server is local or external; local servers use localhost accounts, external
 #   servers use the recorded host/port and application users from any host.
@@ -56,7 +56,7 @@
 #   where a compromised site can write.
 #
 # Related files:
-#   scripts/lib/24.04/common.sh, templates/24.04/*.tpl, lamp-ubuntu.sh, scripts/sbin/24.04/secrets-update.sh,
+#   scripts/lib/24.04/shared/common.sh, templates/24.04/*.tpl, lamp-ubuntu.sh, scripts/sbin/24.04/secrets-update.sh,
 #   scripts/sbin/24.04/file-permissions.sh, scripts/sbin/24.04/wp-cron.sh.
 
 # Fail fast: -e stops on an unchecked command, -u rejects unset variables, -o pipefail keeps the
@@ -73,8 +73,8 @@ set -Eeuo pipefail
 # install_site_files(); setup/sites.sh and setup/mysql.sh provide the shared vhost, bundle and
 # database/provisioning helpers, so this script never redefines them itself.
 LIB_DIR=/usr/local/lib/lyquix
-[[ -r "$LIB_DIR/common.sh" ]] || { echo "Missing $LIB_DIR/common.sh, run lamp-ubuntu.sh first" >&2; exit 1; }
-. "$LIB_DIR/common.sh"
+[[ -r "$LIB_DIR/shared/common.sh" ]] || { echo "Missing $LIB_DIR/shared/common.sh, run lamp-ubuntu.sh first" >&2; exit 1; }
+. "$LIB_DIR/shared/common.sh"
 [[ -r "$LIB_DIR/setup/sites.sh" ]] || { echo "Missing $LIB_DIR/setup/sites.sh, run lamp-ubuntu.sh first" >&2; exit 1; }
 . "$LIB_DIR/setup/sites.sh"
 [[ -r "$LIB_DIR/setup/mysql.sh" ]] || { echo "Missing $LIB_DIR/setup/mysql.sh, run lamp-ubuntu.sh first" >&2; exit 1; }

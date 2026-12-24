@@ -19,8 +19,8 @@ fi
 
 _MIGRATE_TRANSFER_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 if ! declare -F log_msg >/dev/null 2>&1; then
-  # shellcheck source=../common.sh
-  . "$_MIGRATE_TRANSFER_DIR/../common.sh"
+  # shellcheck source=../shared/common.sh
+  . "$_MIGRATE_TRANSFER_DIR/../shared/common.sh"
 fi
 if ! declare -F migrate_payload_load >/dev/null 2>&1; then
   # shellcheck source=migrate-common.sh

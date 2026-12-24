@@ -10,8 +10,8 @@ repo=$PWD
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-mkdir -p "$work/lib" "$work/bin" "$work/trace"
-cp scripts/lib/24.04/common.sh "$work/lib/common.sh"
+mkdir -p "$work/lib/shared" "$work/bin" "$work/trace"
+cp scripts/lib/24.04/shared/common.sh "$work/lib/shared/common.sh"
 cp -r templates/24.04 "$work/lib/templates"
 sed 's/^require_root$/:/' scripts/sbin/24.04/site-sync.sh >"$work/site-sync.sh"
 chmod +x "$work/site-sync.sh"

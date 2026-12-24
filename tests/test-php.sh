@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Version: 6.0.0
-# Tests set_php_ini (the ini editor in scripts/lib/24.04/common.sh) and the PHP hardening directives that
+# Tests set_php_ini (the ini editor in scripts/lib/24.04/shared/common.sh) and the PHP hardening directives that
 # scripts/lib/24.04/installer.sh applies through it.
 #
 # What this proves: set_php_ini replaces active and commented-out directives in place, appends keys that are
@@ -13,7 +13,7 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
-. scripts/lib/24.04/common.sh
+. scripts/lib/24.04/shared/common.sh
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

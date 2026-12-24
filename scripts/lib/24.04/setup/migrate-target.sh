@@ -30,16 +30,16 @@ fi
 
 _MIGRATE_TARGET_LIB_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 if ! declare -F log_msg >/dev/null 2>&1; then
-  # shellcheck source=../common.sh
-  . "$_MIGRATE_TARGET_LIB_DIR/../common.sh"
+  # shellcheck source=../shared/common.sh
+  . "$_MIGRATE_TARGET_LIB_DIR/../shared/common.sh"
 fi
 if ! declare -F migrate_state_init >/dev/null 2>&1; then
   # shellcheck source=migrate-common.sh
   . "$_MIGRATE_TARGET_LIB_DIR/migrate-common.sh"
 fi
 if ! declare -F ubuntu_release_effective >/dev/null 2>&1; then
-  # shellcheck source=../versioning.sh
-  . "$_MIGRATE_TARGET_LIB_DIR/../versioning.sh"
+  # shellcheck source=../shared/versioning.sh
+  . "$_MIGRATE_TARGET_LIB_DIR/../shared/versioning.sh"
 fi
 if ! declare -F migrate_payload_validate >/dev/null 2>&1; then
   # shellcheck source=migrate-payload.sh
@@ -1136,8 +1136,8 @@ migrate_target_finalize() { # SESSION_DIR
     cron_apply_crontab || { log_error "cannot enable the scheduled jobs"; return 1; }
   fi
   if ! declare -F setup_env_write >/dev/null 2>&1; then
-    # shellcheck source=../setupenv.sh
-    . "$_MIGRATE_TARGET_LIB_DIR/../setupenv.sh"
+    # shellcheck source=../shared/setupenv.sh
+    . "$_MIGRATE_TARGET_LIB_DIR/../shared/setupenv.sh"
   fi
   setup_env_write "${SETUP_ENV_FILE:-/etc/lyquix/setup.env}" "${version#v}" "$CONFIGURE_WORDPRESS" "$MYSQL_MODE" \
     "$USE_TAILNET" "$DEPLOY_ENABLED" || { log_error "cannot write setup.env"; return 1; }

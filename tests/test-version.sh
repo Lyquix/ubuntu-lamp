@@ -30,7 +30,10 @@ while IFS= read -r file; do
 done < <(git ls-files)
 
 # New files that are still untracked carry the same version marker requirement.
-for file in scripts/lib/24.04/installer.sh scripts/lib/24.04/release-tags.sh \
+for file in scripts/lib/24.04/installer.sh scripts/lib/24.04/shared/common.sh \
+  scripts/lib/24.04/shared/engine.sh scripts/lib/24.04/shared/merge.sh \
+  scripts/lib/24.04/shared/setupenv.sh scripts/lib/24.04/shared/versioning.sh \
+  scripts/lib/24.04/shared/release.sh scripts/lib/24.04/shared/tags.sh \
   scripts/lib/24.04/setup/packages.sh scripts/lib/24.04/setup/assets.sh scripts/lib/24.04/setup/system.sh \
   scripts/lib/24.04/setup/apache.sh scripts/lib/24.04/setup/php.sh scripts/lib/24.04/setup/mysql.sh \
   scripts/lib/24.04/setup/modsecurity.sh scripts/lib/24.04/setup/security.sh \

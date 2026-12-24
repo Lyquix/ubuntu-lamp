@@ -17,16 +17,16 @@ fi
 
 _php_script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 if ! declare -F log_msg >/dev/null 2>&1; then
-  for _php_dep in "$_php_script_dir/../common.sh" "$_php_script_dir/../../24.04/common.sh"; do
+  for _php_dep in "$_php_script_dir/../shared/common.sh" "$_php_script_dir/../../24.04/shared/common.sh"; do
     if [[ -f "$_php_dep" ]]; then
-      # shellcheck source=../common.sh
+      # shellcheck source=../shared/common.sh
       . "$_php_dep"
       break
     fi
   done
 fi
 if ! declare -F engine_manage_file >/dev/null 2>&1; then
-  for _php_dep in "$_php_script_dir/engine.sh" "$_php_script_dir/../../24.04/setup/engine.sh"; do
+  for _php_dep in "$_php_script_dir/../shared/engine.sh" "$_php_script_dir/../../24.04/shared/engine.sh"; do
     if [[ -f "$_php_dep" ]]; then
       # shellcheck source=engine.sh
       . "$_php_dep"
@@ -35,18 +35,18 @@ if ! declare -F engine_manage_file >/dev/null 2>&1; then
   done
 fi
 if [[ -z "${PHP_VERSION:-}" ]]; then
-  for _php_dep in "$_php_script_dir/../release.sh" "$_php_script_dir/../../24.04/release.sh"; do
+  for _php_dep in "$_php_script_dir/../shared/release.sh" "$_php_script_dir/../../24.04/shared/release.sh"; do
     if [[ -f "$_php_dep" ]]; then
-      # shellcheck source=../release.sh
+      # shellcheck source=../shared/release.sh
       . "$_php_dep"
       break
     fi
   done
   if [[ -z "${PHP_VERSION:-}" ]]; then
     for _php_dir in "$_php_script_dir"/../[0-9][0-9].[0-9][0-9] "$_php_script_dir"/../../[0-9][0-9].[0-9][0-9]; do
-      if [[ -f "$_php_dir/release.sh" ]]; then
+      if [[ -f "$_php_dir/shared/release.sh" ]]; then
         # shellcheck source=/dev/null
-        . "$_php_dir/release.sh"
+        . "$_php_dir/shared/release.sh"
       fi
     done
   fi

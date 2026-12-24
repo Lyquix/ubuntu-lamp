@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 . tests/lib.sh
 
 script=$(<scripts/lib/24.04/installer.sh)
-common=$(<scripts/lib/24.04/common.sh)
+common=$(<scripts/lib/24.04/shared/common.sh)
 
 starts=(
   'STAGE 1 - BOOTSTRAP AND SHARED ASSETS'
@@ -83,7 +83,8 @@ launcher=$(<lamp-ubuntu.sh)
 for var in LYQUIX_ASSET_ROOT LYQUIX_TEMP_DIR LYQUIX_SETUP_VERSION LYQUIX_UBUNTU_RELEASE; do
   assert_contains "$launcher" "export $var="
 done
-for f in lamp-ubuntu.sh scripts/sbin/24.04/*.sh scripts/lib/24.04/*.sh scripts/lib/24.04/setup/*.sh; do
+for f in lamp-ubuntu.sh scripts/sbin/24.04/*.sh scripts/lib/24.04/*.sh \
+  scripts/lib/24.04/shared/*.sh scripts/lib/26.04/shared/*.sh scripts/lib/24.04/setup/*.sh; do
   [[ -f "$f" ]] || continue
   if grep -nE '(^|[^A-Z0-9_])LYQUIX_[A-Z]' "$f" \
     | grep -vE 'LYQUIX_(ASSET_ROOT|TEMP_DIR|SETUP_VERSION|UBUNTU_RELEASE|ENTRYPOINT|UPDATE_(ARCHIVE_ROOT|TARGET_TAG|FROM_TAG|APT_DONE))([^A-Z0-9_]|$)'; then
@@ -116,7 +117,7 @@ assert_contains "$script" 'write_features_env'
 assert_contains "$common" '/etc/lyquix/features.env'
 
 # The installer loads the strict setup.env writer from the installed root-owned copy and records the final choices.
-assert_contains "$script" '. "$LIB_DIR/setupenv.sh"'
+assert_contains "$script" '. "$LIB_DIR/shared/setupenv.sh"'
 assert_contains "$script" 'setup_env_write /etc/lyquix/setup.env "$LYQUIX_SETUP_VERSION"'
 assert_contains "$script" 'DEPLOY_ENABLED=0'
 assert_contains "$script" 'DEPLOY_ENABLED=1'

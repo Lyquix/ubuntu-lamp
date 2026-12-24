@@ -30,27 +30,27 @@ fi
 
 _update_run_script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 if ! declare -F log_msg >/dev/null 2>&1; then
-  for _update_run_dep in "$_update_run_script_dir/../common.sh" "$_update_run_script_dir/../../24.04/common.sh"; do
+  for _update_run_dep in "$_update_run_script_dir/../shared/common.sh" "$_update_run_script_dir/../../24.04/shared/common.sh"; do
     if [[ -f "$_update_run_dep" ]]; then
-      # shellcheck source=../common.sh
+      # shellcheck source=../shared/common.sh
       . "$_update_run_dep"
       break
     fi
   done
 fi
 if ! declare -F setup_env_read >/dev/null 2>&1; then
-  for _update_run_dep in "$_update_run_script_dir/../setupenv.sh" "$_update_run_script_dir/../../24.04/setupenv.sh"; do
+  for _update_run_dep in "$_update_run_script_dir/../shared/setupenv.sh" "$_update_run_script_dir/../../24.04/shared/setupenv.sh"; do
     if [[ -f "$_update_run_dep" ]]; then
-      # shellcheck source=../setupenv.sh
+      # shellcheck source=../shared/setupenv.sh
       . "$_update_run_dep"
       break
     fi
   done
 fi
 if ! declare -F resolve_asset >/dev/null 2>&1; then
-  for _update_run_dep in "$_update_run_script_dir/../versioning.sh" "$_update_run_script_dir/../../24.04/versioning.sh"; do
+  for _update_run_dep in "$_update_run_script_dir/../shared/versioning.sh" "$_update_run_script_dir/../../24.04/shared/versioning.sh"; do
     if [[ -f "$_update_run_dep" ]]; then
-      # shellcheck source=../versioning.sh
+      # shellcheck source=../shared/versioning.sh
       . "$_update_run_dep"
       break
     fi
@@ -109,10 +109,10 @@ _update_load_modules() {
   if [[ -z "${PHP_VERSION:-}" ]]; then
     local release=""
     if [[ -n "${LYQUIX_ASSET_ROOT:-}" && -n "${LYQUIX_UBUNTU_RELEASE:-}" ]] && declare -F resolve_asset >/dev/null 2>&1; then
-      release=$(resolve_asset "$LYQUIX_ASSET_ROOT" scripts/lib release.sh "$LYQUIX_UBUNTU_RELEASE" 2>/dev/null || true)
+      release=$(resolve_asset "$LYQUIX_ASSET_ROOT" scripts/lib shared/release.sh "$LYQUIX_UBUNTU_RELEASE" 2>/dev/null || true)
     fi
-    if [[ -z "$release" && -f "$_update_run_script_dir/../release.sh" ]]; then
-      release="$_update_run_script_dir/../release.sh"
+    if [[ -z "$release" && -f "$_update_run_script_dir/../shared/release.sh" ]]; then
+      release="$_update_run_script_dir/../shared/release.sh"
     fi
     if [[ -n "$release" && -f "$release" && ! -L "$release" ]]; then
       # shellcheck source=/dev/null
@@ -120,7 +120,7 @@ _update_load_modules() {
     fi
   fi
   if ! declare -F engine_manage_file >/dev/null 2>&1; then
-    local engine="$_update_run_script_dir/engine.sh"
+    local engine="$_update_run_script_dir/../shared/engine.sh"
     if [[ ! -f "$engine" || -L "$engine" ]]; then
       log_error "update-run: missing engine.sh"
       return 1
@@ -156,9 +156,9 @@ _update_ensure_setup_globals() {
 _update_load_system_defaults() {
   if ! declare -F sizing_load_defaults >/dev/null 2>&1; then
     local dep
-    for dep in "$_update_run_script_dir/../common.sh" "$_update_run_script_dir/../../24.04/common.sh"; do
+    for dep in "$_update_run_script_dir/../shared/common.sh" "$_update_run_script_dir/../../24.04/shared/common.sh"; do
       if [[ -f "$dep" ]]; then
-        # shellcheck source=../common.sh
+        # shellcheck source=../shared/common.sh
         . "$dep"
         break
       fi

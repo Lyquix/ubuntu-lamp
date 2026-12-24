@@ -19,18 +19,18 @@ fi
 
 _assets_script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 if ! declare -F log_msg >/dev/null 2>&1; then
-  for _assets_dep in "$_assets_script_dir/../common.sh" "$_assets_script_dir/../../24.04/common.sh"; do
+  for _assets_dep in "$_assets_script_dir/../shared/common.sh" "$_assets_script_dir/../../24.04/shared/common.sh"; do
     if [[ -f "$_assets_dep" ]]; then
-      # shellcheck source=../common.sh
+      # shellcheck source=../shared/common.sh
       . "$_assets_dep"
       break
     fi
   done
 fi
 if ! declare -F resolved_assets >/dev/null 2>&1; then
-  for _assets_dep in "$_assets_script_dir/../versioning.sh" "$_assets_script_dir/../../24.04/versioning.sh"; do
+  for _assets_dep in "$_assets_script_dir/../shared/versioning.sh" "$_assets_script_dir/../../24.04/shared/versioning.sh"; do
     if [[ -f "$_assets_dep" ]]; then
-      # shellcheck source=../versioning.sh
+      # shellcheck source=../shared/versioning.sh
       . "$_assets_dep"
       break
     fi
