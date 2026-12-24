@@ -364,7 +364,6 @@ resume() ( # SESSION_DIR
   LYQUIX_SETUP_VERSION=${2:-6.0.0}
   migrate_target_resume_preflight "$1" || return 1
   assert_eq "$1" "$MIGRATE_TARGET_DIR"
-  assert_eq web01 "${MIGRATE_PAYLOAD[HOSTNAME]}"
   assert_eq "$setup_dir" "$SETUP_DIR"
   assert_eq "$setup_dir/lamp-ubuntu.log" "$LOG_FILE"
 )
@@ -376,11 +375,10 @@ assert_exit_code 1 resume "$session" 6.1.0 2>/dev/null
 assert_exit_code 1 resume "$work/remote/s" 2>/dev/null
 ln -s "$session" "$work/pf/ok/state/link"
 assert_exit_code 1 resume "$work/pf/ok/state/link" 2>/dev/null
+# Neither the payload nor the setup directory is needed to finish a session.
 mv "$session/config.payload" "$work/saved.payload"
-assert_exit_code 1 resume "$session" 2>/dev/null
-ln -s "$work/saved.payload" "$session/config.payload"
-assert_exit_code 1 resume "$session" 2>/dev/null
-rm "$session/config.payload"; mv "$work/saved.payload" "$session/config.payload"
+assert_exit_code 0 resume "$session"
+mv "$work/saved.payload" "$session/config.payload"
 migrate_state_set "$session" status complete
 assert_exit_code 1 resume "$session" 2>/dev/null
 
