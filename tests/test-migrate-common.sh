@@ -54,6 +54,17 @@ printf 'TRUNC\n' >"$p.trunc"
 if migrate_payload_load "$p.trunc" 2>/dev/null; then
   fail "truncated payload record accepted"
 fi
+# Keys carry domain names, so they may be up to 512 characters.
+long_key=$(printf 'k%.0s' {1..512})
+migrate_payload_begin "$p.long"
+migrate_payload_add "$p.long" "$long_key" "v"
+assert_exit_code 1 migrate_payload_add "$p.long" "${long_key}k" "v" 2>/dev/null
+migrate_payload_end "$p.long"
+migrate_payload_load "$p.long"
+assert_eq "v" "${MIGRATE_PAYLOAD[$long_key]}"
+printf '%sk\tdg==\n' "$long_key" >"$p.toolong"
+assert_exit_code 1 migrate_payload_load "$p.toolong"
+
 p3="$work/payload3"
 migrate_payload_begin "$p3"
 migrate_payload_add "$p3" "ALT:key" "alt"

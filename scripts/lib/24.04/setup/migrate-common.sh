@@ -147,7 +147,7 @@ migrate_payload_add() { # KEY VALUE | FILE KEY VALUE
   else log_error "migrate_payload_add: expected KEY VALUE or FILE KEY VALUE"; return 1
   fi
   [[ -n "$f" && -f "$f" && ! -L "$f" ]] || return 1
-  [[ "$key" =~ ^[A-Za-z0-9_.:-]{1,80}$ ]] || { log_error "invalid payload key: $key"; return 1; }
+  [[ "$key" =~ ^[A-Za-z0-9_.:-]{1,512}$ ]] || { log_error "invalid payload key: $key"; return 1; }
   printf '%s\t%s\n' "$key" "$(printf '%s' "$value" | base64 -w0)" >>"$f"
 }
 migrate_payload_end() {
@@ -169,7 +169,7 @@ migrate_payload_load() { # FILE -> global associative MIGRATE_PAYLOAD
     if [[ "$line" != *$'\t'* ]]; then ok=0; break; fi
     key=${line%%$'\t'*}
     b64=${line#*$'\t'}
-    if [[ ! "$key" =~ ^[A-Za-z0-9_.:-]{1,80}$ || ! "$b64" =~ ^[A-Za-z0-9+/=]*$ ]]; then ok=0; break; fi
+    if [[ ! "$key" =~ ^[A-Za-z0-9_.:-]{1,512}$ || ! "$b64" =~ ^[A-Za-z0-9+/=]*$ ]]; then ok=0; break; fi
     if [[ -n "${local_payload[$key]+x}" ]]; then log_error "duplicate payload key: $key"; ok=0; break; fi
     if ! printf '%s' "$b64" | base64 -d >"$tmp" 2>/dev/null; then ok=0; break; fi
     if ! tr -d '\000' <"$tmp" | cmp -s - "$tmp"; then ok=0; break; fi
