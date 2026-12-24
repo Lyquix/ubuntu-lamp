@@ -120,18 +120,27 @@ and for running the test suite, not for a production install.
 
 Libraries, commands and templates are organized by effective Ubuntu release:
 
-  * `scripts/lib/<version>/` — shared libraries under `shared/` (`common.sh`, `engine.sh`, `merge.sh`, `release.sh`,
-    `setupenv.sh`, `tags.sh`, `versioning.sh`), the setup modules under `setup/`, including `tailnet.sh`,
-    `firewall.sh`, the shared setup modules and the versioned installer (`main.sh`), the update workflow under
-    `update/`, the site-sync workflow under `sync/`, and the migration modules under `migrate/`.
-  * `scripts/sbin/<version>/` — command entry points installed to `/usr/local/sbin`.
+  * `scripts/lib/<version>/shared/` — shared libraries (`common.sh`, `engine.sh`, `merge.sh`, `setupenv.sh`,
+    `versioning.sh`, `release.sh`, `tags.sh`, `archive.sh`).
+  * `scripts/lib/<version>/setup/` — fresh-install entry point (`main.sh`) plus provisioning modules (`packages.sh`,
+    `assets.sh`, `system.sh`, `apache.sh`, `php.sh`, `mysql.sh`, `modsecurity.sh`, `security.sh`, `cron.sh`,
+    `sites.sh`, `tailnet.sh`, `firewall.sh`).
+  * `scripts/lib/<version>/sync/` — site-sync workflow (`main.sh`, `config.sh`, `preflight.sh`, `transfer.sh`).
+  * `scripts/lib/<version>/update/` — site-update workflow (`main.sh`, `converge.sh`).
+  * `scripts/lib/<version>/migrate/` — migration modules (`common.sh`, `report.sh`, `payload.sh`, `transfer.sh`,
+    `gateway.sh`, `ssh-wrapper.sh`, `source.sh`, `target.sh`).
+  * `scripts/sbin/<version>/` — thin command entry points installed to `/usr/local/sbin` (`site-update.sh`,
+    `site-setup.sh`, `secrets-update.sh`, `file-permissions.sh`, `daily-backup.sh`, `certbot-renew.sh`,
+    `apache-bad-bot-blocker.sh`, `site-sync.sh`, `wp-cron.sh`, `site-migrate.sh`) plus the internal `ssh-gateway.sh`
+    invoked through sudo by `migrate/ssh-wrapper.sh`.
   * `templates/<version>/` — configuration templates.
 
 For a server running Ubuntu `R`, assets from every version directory `<= R` are merged in ascending version order: a
 file in a newer version tree overrides the same relative path from an older tree, and all other files are inherited.
-`24.04/` is the base tree; `26.04/` currently provides the release profile override and the ImageMagick 7 policy
-override. Installed files are flattened into `/usr/local/lib/lyquix/` (including `setup/` and `migrate/`), the template directory
-`/usr/local/lib/lyquix/templates/`, and `/usr/local/sbin/`.
+`24.04/` is the base tree; `26.04/` currently provides the release profile override
+(`scripts/lib/26.04/shared/release.sh`) and the ImageMagick 7 policy override. Installed files preserve their
+workflow directories under `/usr/local/lib/lyquix/` (`shared/`, `setup/`, `sync/`, `update/`, `migrate/`), templates
+under `/usr/local/lib/lyquix/templates/`, and commands directly under `/usr/local/sbin/`.
 
 ### Supported releases
 
@@ -235,8 +244,8 @@ EC2 Serial Console, logging in as root with the root password set during setup. 
 | Path | Content |
 | --- | --- |
 | `/root/lamp-setup-*` | Generated files, credentials, logs and update site bundles of a run (root only, `0700`); copy what you need by hand |
-| `/usr/local/lib/lyquix` | Installed flattened library (`shared/*.sh`, `setup/*.sh` and `migrate/*.sh`, including `setup/main.sh`, `setup/tailnet.sh`, `setup/firewall.sh`), templates under `templates/`; WordPress only: `wp-cron-detect.php`, `wp-cli-bootstrap.php` |
-| `/usr/local/sbin` | `site-update.sh`, `site-setup.sh`, `secrets-update.sh` (WordPress only), `file-permissions.sh`, `daily-backup.sh`, `certbot-renew.sh`, `apache-bad-bot-blocker.sh`, `site-sync.sh`; WordPress only: `wp-cron.sh` |
+| `/usr/local/lib/lyquix` | Installed library tree (`shared/*.sh`, `setup/*.sh` including `setup/main.sh`, `setup/tailnet.sh` and `setup/firewall.sh`, `sync/*.sh`, `update/*.sh` and `migrate/*.sh`), templates under `templates/`; WordPress only: `wp-cron-detect.php`, `wp-cli-bootstrap.php` |
+| `/usr/local/sbin` | `site-update.sh`, `site-setup.sh`, `secrets-update.sh` (WordPress only), `file-permissions.sh`, `daily-backup.sh`, `certbot-renew.sh`, `apache-bad-bot-blocker.sh`, `site-sync.sh`, `site-migrate.sh`; WordPress only: `wp-cron.sh`; internal `ssh-gateway.sh` invoked through sudo by `migrate/ssh-wrapper.sh` |
 | `/var/www/.wp-cli/config.yml` | WordPress only: WP-CLI bootstrap config |
 | root crontab | Managed block rendered from `templates/24.04/cron/root-crontab.tpl` (installed as `/usr/local/lib/lyquix/templates/cron/root-crontab.tpl`; backup, WP-Cron, maintenance, bad-bot, certificate renewal) |
 | `/etc/lyquix` | `setup.env` (install profile and version marker, `0600`), `features.env` (the non-secret WordPress choice, `0600`), `tailnet.env`, `site-auth/<domain>.env` (WP-Cron credentials for staging/development only, `0600`), `maintenance.html` (generic 503 page); the Basic-auth `.htpasswd` stays in each site root |
@@ -250,18 +259,22 @@ EC2 Serial Console, logging in as root with the root password set during setup. 
 
   * `lamp-ubuntu.sh` — installer launcher. It is the only script in the repository root; it resolves the newest tag
     archive and hands off to the versioned installer.
-  * `scripts/sbin/24.04/` — command entry points installed to `/usr/local/sbin` (`site-update.sh`, `site-setup.sh`,
-    `secrets-update.sh`, `file-permissions.sh`, `daily-backup.sh`, `certbot-renew.sh`, `apache-bad-bot-blocker.sh`,
-    `site-sync.sh`, `wp-cron.sh`). A newer `scripts/sbin/<version>/` directory may override single files, but none
-    exists today.
-  * `scripts/lib/24.04/` — sourced shell libraries: shared helpers under `shared/` (`common.sh`, `engine.sh`,
-    `merge.sh`, `versioning.sh`, `release.sh`, `setupenv.sh`, `tags.sh`, `archive.sh`), the versioned installer
-    (`setup/main.sh`), `setup/tailnet.sh`, `setup/firewall.sh`, the shared setup modules under `setup/`
-    (`packages.sh`, `assets.sh`, `system.sh`, `apache.sh`, `php.sh`, `mysql.sh`, `modsecurity.sh`, `security.sh`,
-    `cron.sh`, `sites.sh`), the update workflow (`update/main.sh`, `update/converge.sh`), the site-sync workflow
-    (`sync/main.sh`, `sync/config.sh`, `sync/preflight.sh`, `sync/transfer.sh`), the migration modules under
-    `migrate/`, and the PHP helpers (`wp-cli-bootstrap.php`, `wp-cron-detect.php`).
-  * `scripts/lib/26.04/` — release profile override (`release.sh`).
+  * `scripts/sbin/24.04/` — thin command entry points installed to `/usr/local/sbin` (`site-update.sh`,
+    `site-setup.sh`, `secrets-update.sh`, `file-permissions.sh`, `daily-backup.sh`, `certbot-renew.sh`,
+    `apache-bad-bot-blocker.sh`, `site-sync.sh`, `wp-cron.sh`, `site-migrate.sh`) plus the internal `ssh-gateway.sh`
+    invoked through sudo by `migrate/ssh-wrapper.sh`. A newer `scripts/sbin/<version>/` directory may override single
+    files, but none exists today.
+  * `scripts/lib/24.04/shared/` — sourced shared helpers (`common.sh`, `engine.sh`, `merge.sh`, `setupenv.sh`,
+    `versioning.sh`, `release.sh`, `tags.sh`, `archive.sh`).
+  * `scripts/lib/24.04/setup/` — fresh-install `main.sh` plus provisioning modules (`packages.sh`, `assets.sh`,
+    `system.sh`, `apache.sh`, `php.sh`, `mysql.sh`, `modsecurity.sh`, `security.sh`, `cron.sh`, `sites.sh`,
+    `tailnet.sh`, `firewall.sh`).
+  * `scripts/lib/24.04/update/` — `main.sh`, `converge.sh`.
+  * `scripts/lib/24.04/sync/` — `main.sh`, `config.sh`, `preflight.sh`, `transfer.sh`.
+  * `scripts/lib/24.04/migrate/` — `common.sh`, `report.sh`, `payload.sh`, `transfer.sh`, `gateway.sh`,
+    `ssh-wrapper.sh`, `source.sh`, `target.sh`.
+  * `scripts/lib/24.04/` — PHP helpers (`wp-cli-bootstrap.php`, `wp-cron-detect.php`).
+  * `scripts/lib/26.04/shared/release.sh` — release profile override.
   * `templates/24.04/` — generated configuration templates, organized as `apache2/`, `public_html/`, `mysql/`,
     `cron/`, `imagemagick/` and `etc/maintenance.html`. `templates/26.04/` holds overrides only (the ImageMagick 7
     policy).
@@ -270,20 +283,20 @@ EC2 Serial Console, logging in as root with the root password set during setup. 
   * `tests/` — local test suite.
 
 The split is deliberate: `scripts/sbin/` holds executable commands with their own arguments and cron paths, while
-`scripts/lib/` holds code that is sourced with `.` and has no command-line interface. `common.sh` provides the shared
-prompts, validation, asset installation, log discovery, site-auth parsing, encryption, template rendering and site-file
-helpers used by every installed command; `setup/tailnet.sh` and `setup/firewall.sh` are self-contained stages of the installer.
-The shared `setup/` modules drive both the fresh installer and `site-update.sh`: each has a read-only `check` pass and
-an `apply` pass with rendered diffs, backups and rollback. Managed config files are replaced atomically through the
-shared engine; the firewall and fail2ban steps also keep their own snapshot/restore logic. The libraries are installed read-only
-outside `PATH`, so they cannot be mistaken for commands. The structured `key=value` loggers in `daily-backup.sh`,
-`certbot-renew.sh` and `wp-cron.sh` remain local because those formats are contracts consumed by the monitoring
-plugin, but the commands still source `common.sh` for the shared helpers.
+`scripts/lib/` holds code that is sourced with `.` and has no command-line interface. `shared/common.sh` provides the
+shared prompts, validation, asset installation, log discovery, site-auth parsing, encryption, template rendering and
+site-file helpers used by every installed command; `setup/tailnet.sh` and `setup/firewall.sh` are self-contained stages
+of the installer. The shared `setup/` modules drive both the fresh installer and the update workflow: each has a
+read-only `check` pass and an `apply` pass with rendered diffs, backups and rollback. Managed config files are replaced
+atomically through the shared engine; the firewall and fail2ban steps also keep their own snapshot/restore logic. The
+libraries are installed read-only outside `PATH`, so they cannot be mistaken for commands. The structured `key=value`
+loggers in `daily-backup.sh`, `certbot-renew.sh` and `wp-cron.sh` remain local because those formats are contracts
+consumed by the monitoring plugin, but the commands still source `shared/common.sh` for the shared helpers.
 
 ## What does this script do?
 
   * Checks that you are root, resolves the newest `vX.Y.Z` release tag and downloads and validates that tag's archive
-  * Installs the versioned libraries, commands and templates flattened into `/usr/local/lib/lyquix` and `/usr/local/sbin`
+  * Installs the versioned libraries, commands and templates into `/usr/local/lib/lyquix` (preserving workflow directories) and `/usr/local/sbin`
   * Asks whether to configure WordPress, install MySQL locally and use the tailnet (see Install choices)
   * Set the hostname
   * Set the time zone

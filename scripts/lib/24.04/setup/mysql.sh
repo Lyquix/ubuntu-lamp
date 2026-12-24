@@ -28,7 +28,7 @@ fi
 if ! declare -F engine_manage_file >/dev/null 2>&1; then
   for _mysql_dep in "$_mysql_script_dir/../shared/engine.sh" "$_mysql_script_dir/../../24.04/shared/engine.sh"; do
     if [[ -f "$_mysql_dep" ]]; then
-      # shellcheck source=engine.sh
+      # shellcheck source=../shared/engine.sh
       . "$_mysql_dep"
       break
     fi

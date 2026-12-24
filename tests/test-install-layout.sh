@@ -2,8 +2,8 @@
 # Version: 6.0.0
 # Proves the fresh-install entry is a thin tag-based launcher: it selects the newest vX.Y.Z tag from the GitHub API,
 # downloads that tag's archive, resolves effective-Ubuntu assets, validates the archive, hands the environment to the
-# versioned setup/main.sh installer, installs assets flattened outside /srv/www, and aborts cleanly on every failure before
-# sourcing or installing anything.
+# versioned setup/main.sh installer, installs versioned assets under /usr/local/lib/lyquix and /usr/local/sbin outside
+# /srv/www, and aborts cleanly on every failure before sourcing or installing anything.
 #
 # Needs: bash and tar. The launcher is run with curl/install stubbed against a fixture archive, so nothing touches
 # the real system and no root is required.
@@ -43,8 +43,8 @@ assert_eq 1 "$(grep -c '^setup_main$' lamp-ubuntu.sh)" "launcher calls setup_mai
 assert_not_contains "$launcher" 'STAGE 2 - ENCRYPTION KEY'
 assert_contains "$launcher" 'Unsupported Ubuntu release'
 
-# Installer contract: the versioned body installs the resolved assets flattened under root-owned system paths via
-# the shared assets module.
+# Installer contract: the versioned body installs the resolved assets under root-owned system paths via the assets
+# module.
 assets_sh=$(<scripts/lib/24.04/setup/assets.sh)
 assert_contains "$installer" 'setup_main() {'
 assert_contains "$installer" 'LIB_DIR=/usr/local/lib/lyquix'
@@ -109,7 +109,12 @@ for asset in \
 done
 # The sudoers rule and the forced command name installed paths, so the asset mapping must produce them.
 resolved=$(LYQUIX_ENTRYPOINT=1 bash -c '. scripts/lib/24.04/shared/versioning.sh; resolved_assets "$PWD" 24.04' | cut -f1)
-for key in scripts/sbin/site-migrate.sh scripts/sbin/ssh-gateway.sh scripts/lib/migrate/ssh-wrapper.sh; do
+for key in \
+  scripts/lib/shared/common.sh scripts/lib/shared/engine.sh scripts/lib/shared/merge.sh \
+  scripts/lib/shared/setupenv.sh scripts/lib/shared/versioning.sh scripts/lib/shared/release.sh \
+  scripts/lib/shared/tags.sh scripts/lib/shared/archive.sh \
+  scripts/lib/migrate/ssh-wrapper.sh \
+  scripts/sbin/site-migrate.sh scripts/sbin/ssh-gateway.sh; do
   grep -qxF "$key" <<<"$resolved" || fail "not installed by the asset stage: $key"
 done
 migrate_source=$(<scripts/lib/24.04/migrate/source.sh)
@@ -119,9 +124,9 @@ find templates -type f | grep -q . || fail "missing templates"
 
 # Syntax-check the launcher, installer and every shipped shell asset before relying on any of them.
 assert_exit_code 0 bash -n lamp-ubuntu.sh
-for script_file in scripts/sbin/24.04/*.sh scripts/lib/24.04/*.sh scripts/lib/26.04/*.sh \
-  scripts/lib/24.04/shared/*.sh scripts/lib/26.04/shared/*.sh scripts/lib/24.04/setup/*.sh \
-  scripts/lib/24.04/update/*.sh scripts/lib/24.04/sync/*.sh scripts/lib/24.04/migrate/*.sh; do
+for script_file in scripts/sbin/24.04/*.sh scripts/lib/24.04/*.sh \
+  scripts/lib/24.04/{shared,setup,sync,update,migrate}/*.sh scripts/lib/26.04/*.sh \
+  scripts/lib/26.04/shared/*.sh; do
   [[ -f "$script_file" ]] || continue
   assert_exit_code 0 bash -n "$script_file"
 done
@@ -147,7 +152,7 @@ trap 'rm -rf "$work"' EXIT
 
 # Build a tag archive fixture whose root is ubuntu-lamp-6.1.0 (or the requested root name). The fixture carries
 # real versioning.sh and release.sh plus a stub common.sh/setup/main.sh: the latter records the exported handoff
-# variables and installs the resolved assets with the same flattened mapping the real installer uses.
+# variables and installs the resolved assets with the same destination mapping the real installer uses.
 make_fixture() { # make_fixture DIR KIND [ROOT_NAME]
   local dir=$1 kind=$2 root_name=${3:-ubuntu-lamp-6.1.0}
   local root="$dir/src/$root_name"
@@ -327,5 +332,94 @@ assert_temp_cleaned "$scenario_dir"
 scenario wrongroot ok ok not-lamp-6.1.0
 [[ $rc -ne 0 ]] || fail "archive without an ubuntu-lamp-* root must abort"
 assert_no_install "$scenario_dir"
+
+# Nested directories install to their relative paths and obsolete installed files are removed only on apply.
+asset_work=$(mktemp -d)
+trap 'rm -rf "$work" "$asset_work"' EXIT
+asset_fixture="$asset_work/archive"
+mkdir -p "$asset_fixture/scripts/lib/24.04/shared" \
+  "$asset_fixture/scripts/lib/24.04/setup" \
+  "$asset_fixture/scripts/sbin/24.04" \
+  "$asset_fixture/templates/24.04"
+cp scripts/lib/24.04/shared/common.sh "$asset_fixture/scripts/lib/24.04/shared/common.sh"
+cp scripts/lib/24.04/setup/assets.sh "$asset_fixture/scripts/lib/24.04/setup/assets.sh"
+printf '#!/usr/bin/env bash\n' >"$asset_fixture/scripts/sbin/24.04/site-update.sh"
+printf 'tpl\n' >"$asset_fixture/templates/24.04/stub.tpl"
+asset_lib="$asset_work/lib"; asset_sbin="$asset_work/sbin"; asset_tpl="$asset_work/templates"
+mkdir -p "$asset_lib/setup" "$asset_lib/shared" "$asset_sbin"
+printf 'old\n' >"$asset_lib/common.sh"
+printf 'old\n' >"$asset_lib/setup/update-run.sh"
+printf 'old\n' >"$asset_sbin/site-migrate-gateway.sh"
+printf 'keep\n' >"$asset_lib/setup/apache.sh"
+mkdir -p "$asset_lib/setup/migrate-common.sh"
+printf 'keep\n' >"$asset_work/link-target"
+ln -s "$asset_work/link-target" "$asset_lib/release.sh"
+(
+  export LYQUIX_ENTRYPOINT=1
+  . scripts/lib/24.04/shared/common.sh
+  . scripts/lib/24.04/shared/versioning.sh
+  . scripts/lib/24.04/setup/assets.sh
+  export LYQUIX_ASSET_ROOT="$asset_fixture" LYQUIX_UBUNTU_RELEASE=24.04
+  export LIB_DIR="$asset_lib" SBIN_DIR="$asset_sbin" TEMPLATE_DIR="$asset_tpl"
+  export ASSET_OWNER="$(id -un)" ASSET_GROUP="$(id -gn)" ENGINE_DRY_RUN=1
+  assets_check
+  assets_apply
+) >/dev/null
+[[ -f "$asset_lib/common.sh" && -f "$asset_lib/setup/update-run.sh" && -L "$asset_lib/release.sh" ]] \
+  || fail "check/dry-run removed obsolete assets"
+[[ -f "$asset_sbin/site-migrate-gateway.sh" ]] || fail "check/dry-run removed obsolete sbin asset"
+[[ ! -e "$asset_lib/shared/common.sh" ]] || fail "check/dry-run installed a new asset"
+(
+  export LYQUIX_ENTRYPOINT=1
+  . scripts/lib/24.04/shared/common.sh
+  . scripts/lib/24.04/shared/versioning.sh
+  . scripts/lib/24.04/setup/assets.sh
+  export LYQUIX_ASSET_ROOT="$asset_fixture" LYQUIX_UBUNTU_RELEASE=24.04
+  export LIB_DIR="$asset_lib" SBIN_DIR="$asset_sbin" TEMPLATE_DIR="$asset_tpl"
+  export ASSET_OWNER="$(id -un)" ASSET_GROUP="$(id -gn)" ENGINE_DRY_RUN=0
+  assets_apply
+) >/dev/null
+[[ -f "$asset_lib/shared/common.sh" ]] || fail "nested shared asset not installed"
+[[ ! -e "$asset_lib/common.sh" && ! -e "$asset_lib/setup/update-run.sh" && ! -e "$asset_sbin/site-migrate-gateway.sh" ]] \
+  || fail "obsolete installed assets not cleaned"
+[[ ! -L "$asset_lib/release.sh" ]] || fail "obsolete installed symlink not cleaned"
+[[ -f "$asset_work/link-target" ]] || fail "obsolete symlink target was removed"
+[[ -f "$asset_lib/setup/apache.sh" ]] || fail "unrelated existing library removed"
+[[ -d "$asset_lib/setup/migrate-common.sh" ]] || fail "directory at obsolete path was removed"
+assert_file_mode "$asset_lib/shared/common.sh" 644
+assert_file_mode "$asset_sbin/site-update.sh" 750
+
+# A failed asset install aborts before obsolete files are removed.
+asset_fail="$asset_work/fail"
+asset_fail_lib="$asset_fail/lib"; asset_fail_sbin="$asset_fail/sbin"; asset_fail_tpl="$asset_fail/templates"
+mkdir -p "$asset_fail_lib/setup" "$asset_fail_sbin"
+printf 'old\n' >"$asset_fail_lib/common.sh"
+printf 'old\n' >"$asset_fail_lib/setup/update-run.sh"
+printf 'old\n' >"$asset_fail_sbin/site-migrate-gateway.sh"
+rc=0
+(
+  export LYQUIX_ENTRYPOINT=1
+  . scripts/lib/24.04/shared/common.sh
+  . scripts/lib/24.04/shared/versioning.sh
+  . scripts/lib/24.04/setup/assets.sh
+  export LYQUIX_ASSET_ROOT="$asset_fixture" LYQUIX_UBUNTU_RELEASE=24.04
+  export LIB_DIR="$asset_fail_lib" SBIN_DIR="$asset_fail_sbin" TEMPLATE_DIR="$asset_fail_tpl"
+  export ASSET_OWNER="$(id -un)" ASSET_GROUP="$(id -gn)" ENGINE_DRY_RUN=0
+  install() {
+    local arg
+    for arg in "$@"; do
+      if [[ "$arg" == "$asset_fail_sbin/site-update.sh" ]]; then
+        return 1
+      fi
+    done
+    command install "$@"
+  }
+  assets_apply
+) >/dev/null 2>&1 || rc=$?
+[[ $rc -ne 0 ]] || fail "assets_apply must fail when an asset install fails"
+[[ -f "$asset_fail_lib/shared/common.sh" ]] || fail "failed-install fixture did not reach the install step"
+[[ -f "$asset_fail_lib/common.sh" && -f "$asset_fail_lib/setup/update-run.sh" && -f "$asset_fail_sbin/site-migrate-gateway.sh" ]] \
+  || fail "obsolete assets removed after a failed install"
+rm -rf "$asset_work"
 
 echo "PASS: install layout"

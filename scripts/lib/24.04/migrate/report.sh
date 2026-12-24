@@ -18,7 +18,7 @@ if ! declare -F log_msg >/dev/null 2>&1; then
   . "$_MIGRATE_REPORT_DIR/../shared/common.sh"
 fi
 if ! declare -F merge_template_file >/dev/null 2>&1; then
-  # shellcheck source=merge.sh
+  # shellcheck source=../shared/merge.sh
   . "$_MIGRATE_REPORT_DIR/../shared/merge.sh"
 fi
 if ! declare -F packages_required >/dev/null 2>&1; then

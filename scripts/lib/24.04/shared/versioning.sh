@@ -77,7 +77,7 @@ resolve_asset() { # resolve_asset ROOT AREA RELPATH TARGET -> prints newest matc
 }
 
 # resolved_assets ROOT TARGET
-# Print the complete flattened asset map for ROOT as "AREA/RELPATH<TAB>SOURCE" lines sorted by path.
+# Print the complete merged asset map for ROOT as "AREA/RELPATH<TAB>SOURCE" lines sorted by path.
 # For each of scripts/lib, scripts/sbin and templates, files from eligible version directories are
 # merged in ascending order, with a newer file replacing the same relative path from an older tree.
 # Only regular, non-symlink files are included.

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Version: 6.0.0
 # Tests for the site-update check/apply orchestration (scripts/lib/24.04/update/converge.sh and the
-# archive-mode flow in scripts/sbin/24.04/site-update.sh): read-only dry run, apply ordering, apt
-# prompt/handoff, package installation, locking, extra-line keep/discard, rollback on validation
-# failure, site bundle generation and optional copy, setup/backup modes, and secret redaction.
+# archive-mode flow in scripts/lib/24.04/update/main.sh behind the thin scripts/sbin/24.04/site-update.sh
+# entry point): read-only dry run, apply ordering, apt prompt/handoff, package installation, locking,
+# extra-line keep/discard, rollback on validation failure, site bundle generation and optional copy,
+# setup/backup modes, and secret redaction.
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
@@ -276,7 +277,7 @@ EOF
 }
 make_tag_archive v6.1.0
 make_tag_archive v6.2.0
-# Mixed chain archives: 6.1.0 is a legacy archive (no update-run/convergence), 6.2.0 is convergence.
+# Mixed chain archives: 6.1.0 is a legacy archive (no update/converge.sh), 6.2.0 is convergence.
 mixed_archives="$work/archives-mixed"
 mkdir -p "$mixed_archives"
 cp "$work/archives/v6.2.0.tar.gz" "$mixed_archives/"
@@ -304,6 +305,25 @@ seed_installed_assets() { # seed_installed_assets SRC_ROOT DEST_ROOT
   find "$dest/usr/local/lib/lyquix" -type f -exec chmod 644 {} +
   find "$dest/usr/local/sbin" -type f -exec chmod 750 {} +
   chmod 755 "$dest/usr/local/lib/lyquix/setup" 2>/dev/null || true
+}
+
+# Convert a seeded installed tree to the pre-consolidation layout: old flat libraries, old setup/update-run.sh and
+# setup/migrate-*.sh, and the old sbin/site-migrate-gateway.sh. The new nested directories and setup/{firewall,tailnet}.sh
+# must not exist until an update applies the new assets.
+seed_old_installed_assets() { # seed_old_installed_assets DEST_ROOT
+  local root=$1 lib="$1/usr/local/lib/lyquix" rel
+  rm -rf "$lib/shared" "$lib/update" "$lib/sync" "$lib/migrate"
+  rm -f "$lib/setup/main.sh" "$lib/setup/firewall.sh" "$lib/setup/tailnet.sh"
+  for rel in common.sh setupenv.sh versioning.sh release.sh release-tags.sh installer.sh \
+    tailnet.sh firewall.sh setup/engine.sh setup/merge.sh setup/update-run.sh \
+    setup/migrate-common.sh setup/migrate-report.sh setup/migrate-payload.sh \
+    setup/migrate-transfer.sh setup/migrate-gateway.sh setup/migrate-ssh-wrapper.sh \
+    setup/migrate-source.sh setup/migrate-target.sh; do
+    printf 'old-layout:%s\n' "$rel" >"$lib/$rel"
+    chmod 644 "$lib/$rel"
+  done
+  printf '#!/usr/bin/env bash\n' >"$root/usr/local/sbin/site-migrate-gateway.sh"
+  chmod 750 "$root/usr/local/sbin/site-migrate-gateway.sh"
 }
 
 case_exports() { # case_exports ROOT
@@ -736,6 +756,155 @@ if ! run_bootstrap_cli "$prov_case/root" "$prov_case/stdin" --dry-run \
   fail "archive provenance dry-run failed: $(<"$prov_case/root/state/run.out")"
 fi
 assert_contains "$(<"$prov_case/provenance.log")" 'archive-common-sourced'
+
+# --- 1e. Pre-consolidation installed layout: archive dry-run resolves archive helpers; apply removes obsolete files --
+old_archive_root="$work/fixture-pre-consolidation/ubuntu-lamp-6.1.0"
+rm -rf "$work/fixture-pre-consolidation"
+mkdir -p "$work/fixture-pre-consolidation"
+cp -R "$fixture_root" "$old_archive_root"
+cp scripts/lib/24.04/setup/security.sh "$old_archive_root/scripts/lib/24.04/setup/security.sh"
+chmod 644 "$old_archive_root/scripts/lib/24.04/setup/security.sh"
+cat >"$old_archive_root/scripts/lib/24.04/setup/firewall.sh" <<'EOF'
+#!/usr/bin/env bash
+# Version: 6.0.0
+printf 'archive-firewall-sourced\n' >>"${FAKE_ORDER_LOG:-/dev/null}"
+firewall_setup() {
+  printf 'archive-firewall-setup mode=%s\n' "${FIREWALL_MODE:-}" >>"${FAKE_ORDER_LOG:-/dev/null}"
+  return 0
+}
+firewall_fail2ban_ignoreip() { printf 'ignoreip = 127.0.0.1/8 ::1\n'; }
+firewall_render_rules() { local file=$1; printf -- '-A INPUT -j ACCEPT\n' >"$file"; }
+EOF
+cat >"$old_archive_root/scripts/lib/24.04/setup/tailnet.sh" <<'EOF'
+#!/usr/bin/env bash
+# Version: 6.0.0
+printf 'archive-tailnet-sourced\n' >>"${FAKE_ORDER_LOG:-/dev/null}"
+tailnet_setup() {
+  printf 'archive-tailnet-setup\n' >>"${FAKE_ORDER_LOG:-/dev/null}"
+  return 0
+}
+EOF
+chmod 644 "$old_archive_root/scripts/lib/24.04/setup/firewall.sh" \
+  "$old_archive_root/scripts/lib/24.04/setup/tailnet.sh"
+
+old_dry_case="$work/pre-consolidation-dry"
+mkdir -p "$old_dry_case"
+seed_case "$old_dry_case/root" 6.0.0
+seed_old_installed_assets "$old_dry_case/root"
+old_dry_root="$old_dry_case/root"
+mkdir -p "$old_dry_root/etc/ImageMagick-6" "$old_dry_root/etc/ssh/sshd_config.d" \
+  "$old_dry_root/etc/lyquix" "$old_dry_root/etc/fail2ban" "$old_dry_root/etc/iptables"
+cp "$old_archive_root/templates/24.04/imagemagick/policy.xml.tpl" "$old_dry_root/etc/ImageMagick-6/policy.xml"
+chmod 644 "$old_dry_root/etc/ImageMagick-6/policy.xml"
+printf 'X11Forwarding no\nAllowAgentForwarding no\n' >"$old_dry_root/etc/ssh/sshd_config"
+chmod 644 "$old_dry_root/etc/ssh/sshd_config"
+: >"$old_dry_root/state/order.log"
+printf '' >"$old_dry_case/stdin"
+for missing in "$old_dry_root/usr/local/lib/lyquix/setup/firewall.sh" \
+  "$old_dry_root/usr/local/lib/lyquix/setup/tailnet.sh"; do
+  [[ ! -e "$missing" ]] || fail "pre-consolidation fixture unexpectedly has $missing"
+done
+old_security_env=(
+  "PHP_VERSION=8.3"
+  "IMAGEMAGICK_POLICY=$old_dry_root/etc/ImageMagick-6/policy.xml"
+  "IMAGEMAGICK_TEMPLATE=imagemagick/policy.xml.tpl"
+  "SECURITY_SSHD_CONFIG=$old_dry_root/etc/ssh/sshd_config"
+  "SECURITY_SSHD_ORIG=$old_dry_root/etc/ssh/sshd_config.orig"
+  "SECURITY_SSHD_DROPIN_DIR=$old_dry_root/etc/ssh/sshd_config.d"
+  "SECURITY_TAILNET_ENV_FILE=$old_dry_root/etc/lyquix/tailnet.env"
+  "TAILNET_ENV_FILE=$old_dry_root/etc/lyquix/tailnet.env"
+  "SECURITY_SETUP_ENV_FILE=$old_dry_root/etc/lyquix/setup.env"
+  "SECURITY_FAIL2BAN_JAIL=$old_dry_root/etc/fail2ban/jail.local"
+  "FIREWALL_RULES_DIR=$old_dry_root/etc/iptables"
+  "SECURITY_IPTABLES_DIR=$old_dry_root/etc/iptables"
+  "SECURITY_IPTABLES_SAVE=$old_dry_root/state/no-iptables-save"
+  "SECURITY_IP6TABLES_SAVE=$old_dry_root/state/no-ip6tables-save"
+)
+if ! run_archive_dry "$old_dry_root" "$old_archive_root" v6.1.0 v6.0.0 "$old_dry_case/stdin" \
+  "${old_security_env[@]}"; then
+  fail "dry-run on a pre-consolidation installed tree failed: $(<"$old_dry_root/state/run.out")"
+fi
+old_dry_out=$(<"$old_dry_root/state/run.out")
+assert_not_contains "$old_dry_out" 'ERROR: security: missing firewall library'
+assert_not_contains "$old_dry_out" 'ERROR: security: missing tailnet library'
+assert_contains "$(<"$old_dry_root/state/order.log")" 'archive-firewall-sourced'
+for old in "$old_dry_root/usr/local/lib/lyquix/common.sh" \
+  "$old_dry_root/usr/local/lib/lyquix/setup/update-run.sh" \
+  "$old_dry_root/usr/local/sbin/site-migrate-gateway.sh"; do
+  [[ -f "$old" ]] || fail "dry-run removed obsolete asset $old"
+done
+[[ ! -e "$old_dry_root/usr/local/lib/lyquix/shared/common.sh" ]] || fail "dry-run installed a new asset"
+
+old_apply_case="$work/pre-consolidation-apply"
+mkdir -p "$old_apply_case"
+seed_case "$old_apply_case/root" 6.0.0
+seed_old_installed_assets "$old_apply_case/root"
+old_apply_root="$old_apply_case/root"
+mkdir -p "$old_apply_root/etc/ImageMagick-6" "$old_apply_root/etc/ssh/sshd_config.d" \
+  "$old_apply_root/etc/lyquix" "$old_apply_root/etc/fail2ban" "$old_apply_root/etc/iptables"
+cp "$old_archive_root/templates/24.04/imagemagick/policy.xml.tpl" "$old_apply_root/etc/ImageMagick-6/policy.xml"
+chmod 644 "$old_apply_root/etc/ImageMagick-6/policy.xml"
+printf 'X11Forwarding no\nAllowAgentForwarding no\n' >"$old_apply_root/etc/ssh/sshd_config"
+chmod 644 "$old_apply_root/etc/ssh/sshd_config"
+: >"$old_apply_root/state/order.log"
+printf 'y\ndiscard\nn\n' >"$old_apply_case/stdin"
+old_apply_env=(
+  "PHP_VERSION=8.3"
+  "IMAGEMAGICK_POLICY=$old_apply_root/etc/ImageMagick-6/policy.xml"
+  "IMAGEMAGICK_TEMPLATE=imagemagick/policy.xml.tpl"
+  "SECURITY_SSHD_CONFIG=$old_apply_root/etc/ssh/sshd_config"
+  "SECURITY_SSHD_ORIG=$old_apply_root/etc/ssh/sshd_config.orig"
+  "SECURITY_SSHD_DROPIN_DIR=$old_apply_root/etc/ssh/sshd_config.d"
+  "SECURITY_TAILNET_ENV_FILE=$old_apply_root/etc/lyquix/tailnet.env"
+  "TAILNET_ENV_FILE=$old_apply_root/etc/lyquix/tailnet.env"
+  "SECURITY_SETUP_ENV_FILE=$old_apply_root/etc/lyquix/setup.env"
+  "SECURITY_FAIL2BAN_JAIL=$old_apply_root/etc/fail2ban/jail.local"
+  "FIREWALL_RULES_DIR=$old_apply_root/etc/iptables"
+  "SECURITY_IPTABLES_DIR=$old_apply_root/etc/iptables"
+  "SECURITY_IPTABLES_SAVE=$old_apply_root/state/no-iptables-save"
+  "SECURITY_IP6TABLES_SAVE=$old_apply_root/state/no-ip6tables-save"
+)
+if ! run_archive_cli "$old_apply_root" "$old_archive_root" v6.1.0 v6.0.0 "$old_apply_case/stdin" \
+  "${old_apply_env[@]}"; then
+  fail "apply on a pre-consolidation installed tree failed: $(<"$old_apply_root/state/run.out")"
+fi
+old_apply_out=$(<"$old_apply_root/state/run.out")
+assert_not_contains "$old_apply_out" 'ERROR: security: missing firewall library'
+assert_contains "$(<"$old_apply_root/state/order.log")" 'archive-firewall-sourced'
+assert_contains "$(<"$old_apply_root/state/order.log")" 'archive-firewall-setup mode=public'
+assert_eq '6.1.0' "$(sed -n 's/^SETUP_VERSION=//p' "$old_apply_root/etc/lyquix/setup.env")" \
+  "pre-consolidation apply version"
+for obsolete in "$old_apply_root/usr/local/lib/lyquix/common.sh" \
+  "$old_apply_root/usr/local/lib/lyquix/setupenv.sh" \
+  "$old_apply_root/usr/local/lib/lyquix/versioning.sh" \
+  "$old_apply_root/usr/local/lib/lyquix/release.sh" \
+  "$old_apply_root/usr/local/lib/lyquix/release-tags.sh" \
+  "$old_apply_root/usr/local/lib/lyquix/tailnet.sh" \
+  "$old_apply_root/usr/local/lib/lyquix/firewall.sh" \
+  "$old_apply_root/usr/local/lib/lyquix/installer.sh" \
+  "$old_apply_root/usr/local/lib/lyquix/setup/engine.sh" \
+  "$old_apply_root/usr/local/lib/lyquix/setup/merge.sh" \
+  "$old_apply_root/usr/local/lib/lyquix/setup/update-run.sh" \
+  "$old_apply_root/usr/local/lib/lyquix/setup/migrate-common.sh" \
+  "$old_apply_root/usr/local/lib/lyquix/setup/migrate-report.sh" \
+  "$old_apply_root/usr/local/lib/lyquix/setup/migrate-payload.sh" \
+  "$old_apply_root/usr/local/lib/lyquix/setup/migrate-transfer.sh" \
+  "$old_apply_root/usr/local/lib/lyquix/setup/migrate-gateway.sh" \
+  "$old_apply_root/usr/local/lib/lyquix/setup/migrate-ssh-wrapper.sh" \
+  "$old_apply_root/usr/local/lib/lyquix/setup/migrate-source.sh" \
+  "$old_apply_root/usr/local/lib/lyquix/setup/migrate-target.sh" \
+  "$old_apply_root/usr/local/sbin/site-migrate-gateway.sh"; do
+  [[ ! -e "$obsolete" && ! -L "$obsolete" ]] || fail "obsolete asset remains after apply: $obsolete"
+done
+for installed in "$old_apply_root/usr/local/lib/lyquix/shared/common.sh" \
+  "$old_apply_root/usr/local/lib/lyquix/setup/firewall.sh" \
+  "$old_apply_root/usr/local/lib/lyquix/setup/tailnet.sh" \
+  "$old_apply_root/usr/local/lib/lyquix/setup/security.sh" \
+  "$old_apply_root/usr/local/lib/lyquix/update/main.sh" \
+  "$old_apply_root/usr/local/lib/lyquix/update/converge.sh"; do
+  [[ -f "$installed" ]] || fail "new asset not installed after apply: $installed"
+done
+assert_contains "$(<"$old_apply_root/usr/local/lib/lyquix/setup/firewall.sh")" 'archive-firewall-sourced'
 
 # --- 2. Apply chain: apt prompt once, packages installed, order, prompts, bundle/setup dirs, public_html safe --
 apply_case="$work/apply-chain"

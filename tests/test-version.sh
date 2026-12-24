@@ -35,6 +35,7 @@ for file in scripts/lib/24.04/setup/main.sh scripts/lib/24.04/setup/tailnet.sh s
   scripts/lib/24.04/shared/engine.sh scripts/lib/24.04/shared/merge.sh \
   scripts/lib/24.04/shared/setupenv.sh scripts/lib/24.04/shared/versioning.sh \
   scripts/lib/24.04/shared/release.sh scripts/lib/24.04/shared/tags.sh scripts/lib/24.04/shared/archive.sh \
+  scripts/lib/26.04/shared/release.sh \
   scripts/lib/24.04/setup/packages.sh scripts/lib/24.04/setup/assets.sh scripts/lib/24.04/setup/system.sh \
   scripts/lib/24.04/setup/apache.sh scripts/lib/24.04/setup/php.sh scripts/lib/24.04/setup/mysql.sh \
   scripts/lib/24.04/setup/modsecurity.sh scripts/lib/24.04/setup/security.sh \
@@ -51,7 +52,7 @@ for file in scripts/lib/24.04/setup/main.sh scripts/lib/24.04/setup/tailnet.sh s
   tests/test-migrate-target-complete.sh tests/test-migrate-flow.sh tests/test-migrate-resume.sh \
   tests/test-setup-cron.sh tests/test-setup-sites.sh tests/test-site-update-chain.sh \
   tests/test-site-update-apply.sh tests/test-site-update-integration.sh \
-  tests/test-site-update-public-html.sh; do
+  tests/test-site-update-public-html.sh tests/test-tags.sh; do
   [[ -f "$file" ]] || fail "missing $file"
   if ! grep -qF "Version: $version" "$file"; then
     missing+=("$file")

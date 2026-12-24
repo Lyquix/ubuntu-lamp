@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Version: 6.0.0
-# Tag-chain, archive and delta-runner suite for scripts/sbin/24.04/site-update.sh.
+# Tag-chain, archive and delta-runner suite for the update workflow in scripts/lib/24.04/update/main.sh and the thin
+# scripts/sbin/24.04/site-update.sh entry point.
 #
 # The bootstrap is exercised with stubbed curl and local tag archives: tag discovery and chain selection,
 # downgrade refusal, help/root/setup.env failures, archive URL and temporary-directory hygiene, archive and

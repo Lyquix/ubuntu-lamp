@@ -28,8 +28,8 @@
 # ASSETS
 #   The lamp-ubuntu.sh launcher downloads the latest vX.Y.Z tag archive into a private temporary directory, validates
 #   the effective-Ubuntu versioned asset tree and sources the shared library. This installer then installs the
-#   resolved assets flattened under /usr/local/lib/lyquix and /usr/local/sbin, owned by root; nothing is executed
-#   from a web-writable tree. A checkout is only needed for development and the test suite.
+#   resolved assets under /usr/local/lib/lyquix and /usr/local/sbin, owned by root; nothing is executed from a
+#   web-writable tree. A checkout is only needed for development and the test suite.
 #
 # WHAT IT WRITES
 #   System packages and services; /etc/apache2 (with .orig backups), /etc/php, /etc/mysql, /etc/modsecurity,
@@ -119,8 +119,8 @@ warn_later() { log_error "$*"; WARNINGS+=("$*"); }
 # Source the shared setup modules from the resolved versioned asset tree and install the resolved library,
 # templates and root-run utilities before any stage needs them. They live under root-owned paths so later boot/cron
 # jobs and Apache never depend on the checkout or on a web-writable tree. The launcher resolved each versioned file
-# for this host release; the installed layout is flattened: libraries, PHP helpers and templates as root-owned 0644
-# data (read-only shared code), and the sbin utilities as root-owned 0750 so only root can execute them.
+# for this host release; libraries, PHP helpers and templates are installed as root-owned 0644 data (read-only
+# shared code) under their workflow directories, and the sbin utilities as root-owned 0750 so only root can execute them.
 ENGINE_DRY_RUN=0
 for setup_module in assets packages system apache php mysql modsecurity security cron sites; do
   setup_module_src=$(resolve_asset "$LYQUIX_ASSET_ROOT" scripts/lib "setup/${setup_module}.sh" "$LYQUIX_UBUNTU_RELEASE") \

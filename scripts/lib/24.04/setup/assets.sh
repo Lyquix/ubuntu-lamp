@@ -4,12 +4,13 @@
 # Installed asset module for the setup/update flow. Sourced, never executed.
 #
 # Resolves the effective-Ubuntu asset tree (scripts/lib, scripts/sbin,
-# templates) and maps each key to its canonical flattened destination:
+# templates) and maps each key to its canonical installed destination:
 #   scripts/lib/*  -> $LIB_DIR/*       0644
 #   scripts/sbin/* -> $SBIN_DIR/*      0750
 #   templates/*    -> $TEMPLATE_DIR/*  0644
 # assets_check reports missing, outdated, mode and owner drift without changing
-# anything; assets_apply installs the resolved files with install_asset.
+# anything; assets_apply installs the resolved files with install_asset and
+# removes obsolete files left by older installed layouts.
 
 # Entry-point guard: executable entry points set LYQUIX_ENTRYPOINT=1 before sourcing libraries.
 if [[ "${BASH_SOURCE[0]}" == "$0" || "${LYQUIX_ENTRYPOINT:-}" != 1 ]]; then
@@ -59,11 +60,41 @@ _assets_key_destination() {
   printf '%s\t%s\n' "$dest" "$mode"
 }
 
+# Old installed locations from before the workflow-directory reorganization.
+_assets_obsolete_paths() {
+  local path
+  for path in \
+    "$LIB_DIR/common.sh" "$LIB_DIR/setupenv.sh" "$LIB_DIR/versioning.sh" \
+    "$LIB_DIR/release.sh" "$LIB_DIR/release-tags.sh" "$LIB_DIR/installer.sh" \
+    "$LIB_DIR/tailnet.sh" "$LIB_DIR/firewall.sh" \
+    "$LIB_DIR/setup/engine.sh" "$LIB_DIR/setup/merge.sh" \
+    "$LIB_DIR/setup/update-run.sh" \
+    "$LIB_DIR/setup/migrate-common.sh" "$LIB_DIR/setup/migrate-report.sh" \
+    "$LIB_DIR/setup/migrate-payload.sh" "$LIB_DIR/setup/migrate-transfer.sh" \
+    "$LIB_DIR/setup/migrate-gateway.sh" "$LIB_DIR/setup/migrate-ssh-wrapper.sh" \
+    "$LIB_DIR/setup/migrate-source.sh" "$LIB_DIR/setup/migrate-target.sh" \
+    "$SBIN_DIR/site-migrate-gateway.sh"; do
+    printf '%s\tfile\n' "$path"
+  done
+}
+
+_assets_cleanup_obsolete() {
+  local path kind
+  while IFS=$'\t' read -r path kind; do
+    [[ "$kind" == file ]] || continue
+    if [[ -L "$path" || -f "$path" ]]; then
+      log_msg "Removing obsolete asset: $path"
+      rm -f -- "$path" || return 1
+    fi
+  done < <(_assets_obsolete_paths)
+  return 0
+}
+
 # assets_resolve
 # Print the resolved asset list ("KEY<TAB>SOURCE" lines) for the running
 # Ubuntu release. In fresh installs and updates LYQUIX_ASSET_ROOT points at the
-# validated tag archive; the installed flattened tree is the destination side
-# of the comparison.
+# validated tag archive; the installed tree is the destination side of the
+# comparison.
 assets_resolve() {
   if [[ -z "${LYQUIX_ASSET_ROOT:-}" || -z "${LYQUIX_UBUNTU_RELEASE:-}" ]]; then
     log_error "assets_resolve: LYQUIX_ASSET_ROOT and LYQUIX_UBUNTU_RELEASE are required"
@@ -160,5 +191,6 @@ assets_apply() {
       return 1
     fi
   done <<<"$resolved"
+  _assets_cleanup_obsolete || return 1
   return 0
 }

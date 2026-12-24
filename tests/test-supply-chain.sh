@@ -49,22 +49,22 @@ assert_not_contains "$modsecurity_sh" 'wget '
 assert_not_contains "$modsecurity_sh" '/tmp/coreruleset'
 assert_not_contains "$modsecurity_sh" 'rm -rf /etc/modsecurity/rules"'
 
-# Only the trusted php-git-deploy script may be fetched from master; the
-# launcher's ubuntu-lamp archive comes from a validated vX.Y.Z tag. Every other
-# /master/ URL would be an unpinned moving dependency, so the allowlist is
-# asserted across all network-using scripts.
+# Only the trusted php-git-deploy script may be fetched from master for
+# execution; the launcher's ubuntu-lamp archive comes from a validated vX.Y.Z
+# tag, and the bad-bot blocker intentionally consumes upstream data-only lists
+# from master. Every other /master/ URL would be an unpinned moving dependency,
+# so the allowlist is asserted across all network-using scripts.
 migration=(scripts/lib/24.04/migrate/{common,report,gateway,ssh-wrapper,payload,transfer,source,target}.sh
   scripts/sbin/24.04/site-migrate.sh scripts/sbin/24.04/ssh-gateway.sh)
 for file in "${migration[@]}"; do
   [[ -f "$file" ]] || fail "missing $file"
 done
-unexpected=$(grep -nE 'https?://[^ ]*/master/' "${migration[@]}" lamp-ubuntu.sh scripts/lib/24.04/setup/main.sh \
-  scripts/lib/24.04/setup/modsecurity.sh scripts/lib/24.04/setup/security.sh \
-  scripts/lib/24.04/setup/sites.sh \
-  scripts/lib/24.04/update/main.sh scripts/lib/24.04/update/converge.sh scripts/lib/24.04/shared/archive.sh \
-  scripts/lib/24.04/sync/{main,config,preflight,transfer}.sh \
-  scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh \
-  | grep -vE 'Lyquix/php-git-deploy/master/deploy\.php|Lyquix/ubuntu-lamp/archive/refs/tags/' || true)
+unexpected=$(grep -nE 'https?://[^ ]*/master/' "${migration[@]}" lamp-ubuntu.sh \
+  scripts/lib/24.04/shared/*.sh scripts/lib/24.04/setup/*.sh \
+  scripts/lib/24.04/sync/*.sh scripts/lib/24.04/update/*.sh \
+  scripts/lib/24.04/migrate/*.sh scripts/lib/26.04/shared/*.sh scripts/sbin/24.04/*.sh \
+  | grep -vE 'Lyquix/php-git-deploy/master/deploy\.php|Lyquix/ubuntu-lamp/archive/refs/tags/|mitchellkrogza/apache-ultimate-bad-bot-blocker/master/_generator_lists' \
+  || true)
 [[ -z "$unexpected" ]] || fail "unpinned master download: $unexpected"
 
 # The command the migration source prints downloads the launcher of its own release tag, never a branch.
