@@ -81,9 +81,10 @@ fixture() { # ROTATE
     [SITE_GROUP_ENVIRONMENTS:$g]="production staging development"
     [SITE_GROUP_CANONICAL:$g]=www.$g [SITE_GROUP_WORDPRESS:$g]=1 [SITE_GROUP_DEPLOY_ENABLED:$g]=1
     [SITE_GROUP_DEPLOY_REPO:$g]=git@github.com:acme/site.git [SITE_GROUP_HTUSER:$g]=example
-    [SITE_GROUP_ENVIRONMENTS:static.org]=production [SITE_GROUP_WORDPRESS:static.org]=0
+    [SITE_GROUP_ENVIRONMENTS:static.org]="production staging development" [SITE_GROUP_WORDPRESS:static.org]=0
     [SITE_GROUP_DEPLOY_ENABLED:static.org]=0 [SITE_GROUP_HTUSER:static.org]=static
-    [SITE_ENV_DOMAIN:static.org:production]=static.org
+    [SITE_ENV_DOMAIN:static.org:production]=static.org [SITE_ENV_DOMAIN:static.org:staging]=stg.static.org
+    [SITE_ENV_DOMAIN:static.org:development]=dev.static.org
   )
   for env in production staging development; do
     case $env in production) domain=$g ;; staging) domain=stg.$g ;; *) domain=dev.$g ;; esac
@@ -108,7 +109,7 @@ fixture() { # ROTATE
 # --- Payload loading ---
 
 fixture 0
-migrate_target_load_payload_arrays
+migrate_payload_load_arrays
 assert_eq "$g static.org" "${SITE_GROUPS[*]}"
 assert_eq 2 "$SITE_GROUP_COUNT"
 assert_eq "dev.$g" "${SITE_ENV_DOMAIN[$g:development]}"
@@ -124,7 +125,7 @@ MIGRATE_PAYLOAD[TAILNET_CIDR4]=100.64.0.0/10 MIGRATE_PAYLOAD[TAILNET_CIDR6]=fd7a
 MIGRATE_PAYLOAD[TAILNET_USER]=devs MIGRATE_PAYLOAD[TAILNET_EXTRA_USERS]=ubuntu
 MIGRATE_PAYLOAD[TAILNET_KEYS]=$pubkey$'\n'$pubkey
 MIGRATE_PAYLOAD[TAILNET_USER_PASSWORD_HASH]='$6$salt$userhash'
-migrate_target_load_payload_arrays
+migrate_payload_load_arrays
 assert_eq 2 "${#TAILNET_KEYS[@]}"
 assert_eq ubuntu "$TAILNET_SSH_EXTRA_USERS"
 assert_eq devs "$TAILNET_USER"
@@ -134,7 +135,7 @@ rejects() { # KEY VALUE
   local out rc=0
   fixture 0
   MIGRATE_PAYLOAD[$1]=$2
-  out=$(migrate_target_load_payload_arrays 2>&1) || rc=$?
+  out=$(migrate_payload_load_arrays 2>&1) || rc=$?
   assert_eq 1 "$rc" "loading a bad $1"
   assert_contains "$out" "${1%%:*}"
   assert_not_contains "$out" S3cret
@@ -154,7 +155,7 @@ rejects "SITE_ENV_DEPLOY_TOKEN:$g:staging" 'S3cret token'
 rejects ROOT_AUTHORIZED_KEYS 'command="x" ssh-ed25519 AAAA'
 fixture 0
 MIGRATE_PAYLOAD[USE_TAILNET]=1
-assert_exit_code 1 migrate_target_load_payload_arrays 2>/dev/null
+assert_exit_code 1 migrate_payload_load_arrays 2>/dev/null
 
 # --- Secrets ---
 
@@ -169,7 +170,7 @@ chmod +x "$work/bin/salts"
 export SALT_LOG="$work/salt.log" MIGRATE_CURL_BIN="$work/bin/salts"
 
 fixture 0
-migrate_target_load_payload_arrays
+migrate_payload_load_arrays
 migrate_target_prepare_secrets
 assert_eq S3cret-db-staging "${SITE_ENV_DBPASS[$g:staging]}"
 assert_eq S3cret-token-staging "${SITE_ENV_DEPLOY_TOKEN[$g:staging]}"
@@ -178,7 +179,7 @@ assert_eq S3cret-salt-NONCE_KEY "${SITE_GROUP_SALT[$g:NONCE_KEY]}"
 [[ ! -e "$SALT_LOG" ]] || fail "salts fetched without rotation"
 
 fixture 1
-migrate_target_load_payload_arrays
+migrate_payload_load_arrays
 out=$(migrate_target_prepare_secrets 2>&1)
 assert_eq "" "$out" "rotation prints nothing"
 migrate_target_prepare_secrets
@@ -197,10 +198,10 @@ assert_eq 2 "$(wc -l <"$SALT_LOG")" "one salt download per preparation"
 # Two WordPress groups share one download; environments sharing an account share its password.
 : >"$SALT_LOG"
 fixture 1
-MIGRATE_PAYLOAD[SITE_GROUP_WORDPRESS:static.org]=1
+MIGRATE_PAYLOAD[SITE_GROUP_WORDPRESS:static.org]=1 MIGRATE_PAYLOAD[SITE_GROUP_ENVIRONMENTS:static.org]=production
 MIGRATE_PAYLOAD[SITE_ENV_DBNAME:static.org:production]=db_static
 MIGRATE_PAYLOAD[SITE_ENV_DBUSER:static.org:production]=user_production
-migrate_target_load_payload_arrays
+migrate_payload_load_arrays
 migrate_target_prepare_secrets
 assert_eq 1 "$(wc -l <"$SALT_LOG")"
 assert_eq "${SITE_ENV_DBPASS[$g:production]}" "${SITE_ENV_DBPASS[static.org:production]}"
@@ -213,7 +214,7 @@ external() { # ROTATE
   for env in production staging development; do MIGRATE_PAYLOAD[SITE_ENV_DBPASS:$g:$env]=S3cret-ext-$env; done
 }
 external 1
-migrate_target_load_payload_arrays
+migrate_payload_load_arrays
 migrate_target_prepare_secrets
 assert_eq S3cret-ext-staging "${SITE_ENV_DBPASS[$g:staging]}"
 assert_eq db.example.net:3307 "${SITE_ENV_DBHOST[$g:staging]}"
@@ -222,7 +223,7 @@ missing() { # ROTATE KEY
   local out rc=0
   "${3:-fixture}" "$1"
   unset "MIGRATE_PAYLOAD[$2]"
-  migrate_target_load_payload_arrays
+  migrate_payload_load_arrays
   out=$(migrate_target_prepare_secrets 2>&1) || rc=$?
   assert_eq 1 "$rc" "preparing without $2"
   assert_contains "$out" "$2"
@@ -268,7 +269,8 @@ provision() { ( # NAME
   hostname() { :; }
   secure_site_logs() { mkdir -p "$1/logs"; }
   mysql_initialize_root_credentials_value() { note mysql_root_init; }
-  mysql_configure_external_connection_values() { note "external $1 $2 $3"; }
+  mysql_configure_external_connection_values() { note "external $1 $2 $3 ${5:-}"; }
+  mysql() { note "mysql $*"; return "${FAKE_MYSQL_RC:-0}"; }
   mysql_site_provision_database() {
     note "db $1 ${dbnames[$1]} ${dbusers[$1]}@$MYSQL_ACCOUNT_HOST pass=${dbpasss[$1]:+set}"
   }
@@ -291,7 +293,7 @@ fixture 0
 provision local >"$work/local.out" 2>&1 || fail "local provisioning failed: $(<"$work/local.out")"
 calls=$(<"$work/local/calls")
 assert_contains "$calls" 'assets_apply dry=0'
-assert_eq "$(printf 'packages %s\n' 'curl ' 'unattended-upgrades' 'apache2 ' 'imagemagick ' 'mysql-server mysql-client')" \
+assert_eq "$(printf 'packages %s\n' 'curl ' rsync 'unattended-upgrades' 'apache2 ' 'imagemagick ' 'mysql-server mysql-client')" \
   "$(grep '^packages ' "$work/local/calls" | sed -E 's/^(packages (curl|apache2|imagemagick) ).*/\1/')"
 assert_contains "$calls" 'snap install --classic certbot'
 previous=0
@@ -340,7 +342,10 @@ provision external <<<'tskey-S3cret-123456' >"$work/external.out" 2>&1 \
 calls=$(<"$work/external/calls")
 assert_contains "$(<"$work/external.out")" \
   'External MySQL: database contents are not migrated and database passwords are not rotated.'
-assert_contains "$calls" 'external db.example.net 3307 root'
+assert_contains "$calls" 'external db.example.net 3307 root --no-verify'
+assert_eq 1 "$(grep -c '^mysql ' "$work/external/calls")" "only the connection check reaches the external server"
+assert_contains "$calls" '-e SELECT 1'
+assert_not_contains "$(<"$work/external.out")" 'cannot connect to the external MySQL server'
 assert_contains "$calls" 'packages mysql-client'
 assert_not_contains "$calls" mysql-server
 assert_not_contains "$calls" 'db production'
@@ -350,6 +355,22 @@ assert_not_contains "$calls" cron_apply_crontab
 assert_contains "$calls" 'security_apply_fresh noninteractive=1 name=web01-migrate'
 assert_eq web01 "$(<"$work/external/session/state/tailnet_rename_to")"
 assert_not_contains "$(<"$work/external.out")$calls" S3cret
+
+# An external server that does not admit this host yet is a warning kept for the cutover, not a failure.
+external 0
+out=$(FAKE_MYSQL_RC=1 provision unreachable 2>&1) || fail "unreachable external MySQL stopped provisioning: $out"
+assert_contains "$out" 'WARNING: cannot connect to the external MySQL server db.example.net:3307'
+assert_eq install-complete "$(<"$work/unreachable/session/state/milestone")"
+assert_not_contains "$(<"$work/unreachable/calls")" 'db production'
+(
+  WARNINGS=(other) MYSQL_CNF_HOST=db.example.net MYSQL_CNF_PORT=3307 MIGRATE_MYSQL_BIN=false
+  _migrate_target_check_external_mysql 2>/dev/null
+  _migrate_target_check_external_mysql 2>/dev/null
+  assert_eq 2 "${#WARNINGS[@]}" "repeated warning"
+  assert_contains "$(_migrate_target_print_warnings)" 'cannot connect to the external MySQL server db.example.net:3307'
+  MIGRATE_MYSQL_BIN=true _migrate_target_check_external_mysql
+  assert_eq other "${WARNINGS[*]}" "resolved warning"
+)
 
 # A failed step stops the run before any site is served and without the milestone.
 fixture 0

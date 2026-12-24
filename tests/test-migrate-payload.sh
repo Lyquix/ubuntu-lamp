@@ -192,7 +192,9 @@ SH
 chmod +x "$host/bin/getent" "$host/bin/tailscale"
 printf 'x\n' >"$host/ssh/ssh_host_ed25519_key"
 printf 'x\n' >"$host/etc/daily-backup.env"
-mkdir -p "$host/backups/site-sync" "$host/backups/update"
+mkdir -p "$host/backups/site-sync" "$host/backups/update" "$host/web-home/.ssh"
+for name in php-git-deploy_key php-git-deploy_key.pub known_hosts id_rsa; do printf 'x\n' >"$host/web-home/.ssh/$name"; done
+ln -s "$host/etc/shadow" "$host/web-home/.ssh/config"
 
 collect() ( # OUTDIR ROTATE
   PATH="$host/bin:$PATH" TMPDIR="$work" \
@@ -204,7 +206,8 @@ collect() ( # OUTDIR ROTATE
     MIGRATE_SHADOW_FILE="$host/etc/shadow" MIGRATE_ROOT_AUTHORIZED_KEYS="$host/etc/root_keys" \
     MIGRATE_SITE_SYNC_ENV="$host/etc/site-sync.env" MIGRATE_ROOT_LYQUIX_DIR="$host/root-lyquix" \
     MIGRATE_DAILY_BACKUP_ENV="$host/etc/daily-backup.env" MIGRATE_LETSENCRYPT_DIR="$host/letsencrypt" \
-    MIGRATE_LOG_DIR="$host/logs" MIGRATE_BACKUP_DIR="$host/backups" MIGRATE_SSH_DIR="$host/ssh"
+    MIGRATE_LOG_DIR="$host/logs" MIGRATE_BACKUP_DIR="$host/backups" MIGRATE_SSH_DIR="$host/ssh" \
+    MIGRATE_WWW_HOME="$host/web-home"
   migrate_payload_discover_source "$1" "$2"
 )
 
@@ -252,7 +255,55 @@ $host/etc/daily-backup.env
 $host/letsencrypt
 $host/backups
 $host/ssh/ssh_host_ed25519_key
-$host/sites-available/example.com-le-ssl.conf" "$(p SOURCE_PATHS)"
+$host/sites-available/example.com-le-ssl.conf
+$host/web-home/.ssh/php-git-deploy_key
+$host/web-home/.ssh/php-git-deploy_key.pub
+$host/web-home/.ssh/known_hosts" "$(p SOURCE_PATHS)"
+
+# What discovery exports passes the checks shared by both servers.
+( MIGRATE_ZONEINFO_DIR="$host/zoneinfo"; migrate_payload_validate ) || fail "discovered configuration rejected"
+
+# --- Validation ---
+(
+  . tests/migrate-fixture.sh
+  migrate_fixture_source "$work"
+  migrate_payload_export "$work/valid" 0
+  migrate_payload_load "$work/valid/config.payload"
+  migrate_payload_validate
+  assert_eq 0 "$DB_SIZE_KB"
+  rejects() { # EXPECTED_MESSAGE KEY VALUE [KEY VALUE...]
+    local rc=0 out message=$1
+    shift
+    migrate_payload_load "$work/valid/config.payload"
+    while (( $# )); do MIGRATE_PAYLOAD[$1]=$2; shift 2; done
+    out=$(migrate_payload_validate 2>&1) || rc=$?
+    assert_eq 1 "$rc" "validation of a payload with: $message"
+    assert_contains "$out" "$message"
+    assert_not_contains "$out" payload-secret
+  }
+  rejects 'single lowercase label' HOSTNAME web1.example.com
+  rejects 'unknown TIMEZONE' TIMEZONE No/Such_Zone
+  rejects 'site example.com has no staging environment' SITE_GROUP_ENVIRONMENTS:example.com 'production development'
+  rejects 'encryption key/IV' ENC_KEY abc
+  rejects 'missing SITE_ENV_DBPASS:example.com:staging' SITE_ENV_DBPASS:example.com:staging ''
+  rejects 'missing SITE_GROUP_SALT:example.com:AUTH_KEY' SITE_GROUP_SALT:example.com:AUTH_KEY ''
+  rejects 'system database name' SITE_ENV_DBNAME:example.com:staging mysql
+  rejects 'invalid SSL vhost record' SSL_VHOSTS '/etc/shadow|x.conf'
+  rejects 'missing SITE_GROUP_DEPLOY_REPO:example.com' SITE_GROUP_DEPLOY_ENABLED:example.com 1
+  rejects 'missing TAILNET_LOGIN_SERVER' USE_TAILNET 1
+  rejects 'IPv6 address' MYSQL_MODE external MYSQL_CNF_HOST 2001:db8::1 MYSQL_CNF_PORT 3307
+  rejects 'invalid SOURCE_SIZES' SOURCE_SIZES 'x|/srv/www'
+  rejects 'invalid DB_SIZE_KB' DB_SIZE_KB -1
+
+  # Sizes: one record per source path; site-sync and update backups are left out.
+  mkdir -p "$work/src/backups/site-sync"
+  head -c 3000000 /dev/zero >"$work/src/backups/site-sync/big"
+  head -c 300000 /dev/zero >"$work/src/www/example.com/public_html/upload"
+  migrate_payload_measure_source
+  [[ "$SOURCE_SIZES" =~ ^([0-9]+)\|$work/src/www$'\n'([0-9]+)\|$work/src/backups$ ]] || fail "sizes: $SOURCE_SIZES"
+  (( BASH_REMATCH[1] >= 293 && BASH_REMATCH[2] < 1000 )) || fail "sizes: $SOURCE_SIZES"
+  MIGRATE_DU_BIN=false assert_exit_code 1 migrate_payload_measure_source 2>/dev/null
+)
 
 # A missing or unsupported source release stops discovery.
 for release in $'ID=ubuntu\nVERSION_ID="22.04"' $'ID=debian\nVERSION_ID="26.04"' 'ID=ubuntu'; do

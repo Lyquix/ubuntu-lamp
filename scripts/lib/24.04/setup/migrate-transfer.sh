@@ -70,10 +70,7 @@ _migrate_transfer_databases() {
     [[ "$key" == SITE_ENV_DBNAME:* ]] || continue
     name=${MIGRATE_PAYLOAD[$key]}
     [[ "$name" =~ ^[A-Za-z0-9_]+$ ]] || { log_error "invalid database name in payload: $key"; return 1; }
-    case "${name,,}" in
-      mysql | sys | information_schema | performance_schema)
-        log_error "system database name in payload: $key"; return 1 ;;
-    esac
+    ! migrate_mysql_system_schema "$name" || { log_error "system database name in payload: $key"; return 1; }
     names+=("$name")
   done
   (( ${#names[@]} > 0 )) || return 0
@@ -127,11 +124,15 @@ migrate_transfer_mysql_import() { # PAYLOAD_FILE DUMP_FILE
 
 # --- File transfer ---
 
-# Files the target generates itself. One argument per line.
-migrate_transfer_site_excludes() {
-  printf '%s\n' --exclude='*/public_html/wp-config.php' --exclude='*/public_html/wp-secrets.php' \
-    --exclude='*/public_html/.htaccess' --exclude='*/public_html/.htaccess.*' \
-    --exclude='*/public_html/deploy-config.php' --exclude='*/public_html/deploy.php' --exclude='*/.htpasswd'
+# Files the target generates itself for the site directory SITE_DIR below the transfer root. One argument per line.
+# The leading slash anchors each pattern, so a site's own files with these names in other directories are copied.
+migrate_transfer_site_excludes() { # SITE_DIR WORDPRESS DEPLOY
+  local dir=$1 name
+  local -a names=("${SITE_NONWP_CONFIG_FILES[@]}")
+  [[ "$2" != 1 ]] || names+=(wp-config.php wp-secrets.php)
+  [[ "$3" != 1 ]] || names+=("${SITE_DEPLOY_FILES[@]}")
+  for name in "${names[@]}"; do printf -- '--exclude=/%s/public_html/%s\n' "$dir" "$name"; done
+  printf -- '--exclude=/%s/.htpasswd\n' "$dir"
 }
 
 # One argument per line. --protect-args would hide the path from the gateway, which then rejects the request.
@@ -143,8 +144,10 @@ migrate_transfer_rsync_args() { # FINAL
   esac
 }
 
+# Files can disappear while a live server is copied (rsync status 24). The copy is repeated once; if it happens again,
+# only the final copy fails, since an earlier one is followed by another.
 migrate_transfer_pull_path() { # TOKEN REMOTE_SPEC DEST FINAL [RSYNC_ARGS...]
-  local token=${1:-} remote=${2:-} dest=${3:-} final=${4:-} list name host ssh
+  local token=${1:-} remote=${2:-} dest=${3:-} final=${4:-} list name host ssh attempt rc
   local -a args=()
   [[ -n "$token" && -n "$remote" && -n "$dest" ]] \
     || { log_error "migrate_transfer_pull_path: TOKEN, REMOTE_SPEC and DEST are required"; return 1; }
@@ -160,9 +163,16 @@ migrate_transfer_pull_path() { # TOKEN REMOTE_SPEC DEST FINAL [RSYNC_ARGS...]
   ssh="${MIGRATE_SSH_BIN:-ssh} -p $MIGRATE_REMOTE_PORT -o UserKnownHostsFile=$MIGRATE_KNOWN_HOSTS"
   ssh+=" -o StrictHostKeyChecking=yes -o PreferredAuthentications=password -o PubkeyAuthentication=no"
   ssh+=" -o SendEnv=MIGRATE_GATEWAY_TOKEN"
-  MIGRATE_GATEWAY_TOKEN="$token" "${MIGRATE_RSYNC_BIN:-rsync}" "${args[@]}" "$@" \
-    -e "$ssh" --rsync-path="site-migrate-gateway rsync" \
-    "$MIGRATE_REMOTE_USER@$host:$remote" "$dest"
+  for attempt in 1 2; do
+    rc=0
+    MIGRATE_GATEWAY_TOKEN="$token" "${MIGRATE_RSYNC_BIN:-rsync}" "${args[@]}" "$@" \
+      -e "$ssh" --rsync-path="site-migrate-gateway rsync" \
+      "$MIGRATE_REMOTE_USER@$host:$remote" "$dest" || rc=$?
+    (( rc == 24 )) || return "$rc"
+    (( attempt == 2 )) || log_msg "Files disappeared from $remote during the copy; copying it again."
+  done
+  [[ "$final" == 0 ]] || { log_error "files keep disappearing from $remote during the final copy"; return "$rc"; }
+  log_msg "WARNING: files disappeared again from $remote during the copy; the remaining files were copied."
 }
 
 # The source's own sync and update backups stay behind.

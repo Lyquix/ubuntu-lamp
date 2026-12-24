@@ -14,6 +14,10 @@
 # transfer step must exclude site-sync/ and update/ below the backup directory.
 # With ROTATE=1 the encryption key/IV, salts, deploy tokens, Basic-auth passwords and database passwords are
 # omitted; database passwords of an external server are never rotated and stay in the payload.
+#   SOURCE_SIZES               newline-separated "KB|path" records, one per source path; may be empty
+#   DB_SIZE_KB                 size of the local databases to migrate; may be empty
+#
+# migrate_payload_validate checks a loaded payload. Both servers run it before changing anything.
 #
 # Overrides honored (defaults are the live server paths):
 #   SETUP_ENV_FILE, SETUP_ENV_OWNER, MYSQL_CNF, APACHE_CONF, WPCLI_ENV_FILE, SITES_ENABLED_DIR, SITES_WEB_ROOT,
@@ -22,6 +26,7 @@
 #   MIGRATE_TAILSCALE_BIN, MIGRATE_SHADOW_FILE, MIGRATE_ROOT_AUTHORIZED_KEYS,
 #   MIGRATE_SITE_SYNC_ENV, MIGRATE_ROOT_LYQUIX_DIR, MIGRATE_DAILY_BACKUP_ENV, MIGRATE_LETSENCRYPT_DIR,
 #   MIGRATE_LOG_DIR, MIGRATE_BACKUP_DIR, MIGRATE_SSH_DIR, MIGRATE_SOURCE_OS_RELEASE (else OS_RELEASE),
+#   MIGRATE_WWW_HOME, MIGRATE_DU_BIN,
 #   MIGRATE_TEST_PRECOLLECT=1 (export the current globals without discovery)
 
 # Entry-point guard: executable entry points set LYQUIX_ENTRYPOINT=1 before sourcing libraries.
@@ -333,6 +338,26 @@ migrate_payload_collect_source() {
 
 # --- Export ---
 
+# The files the PHP deploy script uses to reach private repositories, below ~www-data/.ssh.
+_MIGRATE_DEPLOY_SSH_FILES=(php-git-deploy_key php-git-deploy_key.pub config known_hosts)
+
+migrate_deploy_ssh_dir() {
+  local home=${MIGRATE_WWW_HOME:-}
+  [[ -n "$home" ]] || home=$(getent passwd www-data | cut -d: -f6) || return 1
+  [[ "$home" == /?* ]] || return 1
+  printf '%s/.ssh\n' "${home%/}"
+}
+
+# Print the existing deploy SSH files. Symlinks are never followed: they could lead to any file.
+_migrate_payload_deploy_ssh_paths() {
+  local dir name
+  dir=$(migrate_deploy_ssh_dir) || return 0
+  [[ "$(realpath -m -- "$dir")" == "$dir" ]] || return 0
+  for name in "${_MIGRATE_DEPLOY_SSH_FILES[@]}"; do
+    if [[ -f "$dir/$name" && ! -L "$dir/$name" ]]; then printf '%s\n' "$dir/$name"; fi
+  done
+}
+
 # Print the existing paths the target copies from this server.
 _migrate_payload_source_paths() {
   local path record
@@ -350,11 +375,29 @@ _migrate_payload_source_paths() {
   while IFS= read -r record; do
     if [[ "$record" == /*'|'* ]]; then candidates+=("${record%%|*}"); fi
   done <<<"${SSL_VHOSTS:-}"
+  while IFS= read -r path; do
+    if [[ -n "$path" ]]; then candidates+=("$path"); fi
+  done < <(_migrate_payload_deploy_ssh_paths)
   for path in "${candidates[@]}"; do
     [[ -e "$path" && -z "${seen[$path]:-}" ]] || continue
     seen[$path]=1
     printf '%s\n' "$path"
   done
+}
+
+# Set SOURCE_SIZES from the disk usage of the source paths. Site-sync and update backups are not copied.
+migrate_payload_measure_source() {
+  local paths path size backups=${MIGRATE_BACKUP_DIR:-/var/backups/lyquix}
+  paths=$(_migrate_payload_source_paths) || return 1
+  SOURCE_SIZES=""
+  while IFS= read -r path; do
+    [[ -n "$path" ]] || continue
+    # du fails when a file disappears while it runs, but still prints the total.
+    size=$("${MIGRATE_DU_BIN:-du}" -sk --exclude="$backups/site-sync" --exclude="$backups/update" -- "$path" 2>/dev/null \
+      | awk 'NR == 1 { print $1 }') || true
+    [[ "$size" =~ ^[0-9]{1,15}$ ]] || { log_error "migration: cannot measure the size of $path"; return 1; }
+    SOURCE_SIZES+="${SOURCE_SIZES:+$'\n'}$size|$path"
+  done <<<"$paths"
 }
 
 # Add KEY from ARRAY[INDEX]; an unset element adds nothing.
@@ -370,7 +413,7 @@ _migrate_payload_write() { # FILE ROTATE SOURCE_PATHS
   for name in SETUP_VERSION UBUNTU_RELEASE CONFIGURE_WORDPRESS MYSQL_MODE USE_TAILNET DEPLOY_ENABLED HOSTNAME TIMEZONE \
     MYSQL_CNF_HOST MYSQL_CNF_PORT MYSQL_CNF_USER MYSQL_CNF_PASSWORD TAILNET_LOGIN_SERVER TAILNET_CIDR4 \
     TAILNET_CIDR6 TAILNET_USER TAILNET_EXTRA_USERS TAILNET_KEYS TAILNET_USER_PASSWORD_HASH \
-    TAILNET_ROOT_PASSWORD_HASH ROOT_AUTHORIZED_KEYS SSL_VHOSTS; do
+    TAILNET_ROOT_PASSWORD_HASH ROOT_AUTHORIZED_KEYS SSL_VHOSTS SOURCE_SIZES DB_SIZE_KB; do
     migrate_payload_add "$file" "$name" "${!name:-}" || return 1
   done
   migrate_payload_add "$file" ROTATE "$rotate" || return 1
@@ -442,4 +485,281 @@ migrate_payload_discover_source() { # OUTDIR ROTATE
     migrate_payload_collect_source || return 1
   fi
   migrate_payload_export "$1" "$2"
+}
+
+# --- Loading and validation ---
+
+# Set REPLY to the payload value of KEY after checking it with CHECK, a regex starting with ^ or a validator
+# function. An "optional" value may be missing or empty. Errors name the key, never the value.
+_migrate_payload_field() { # KEY CHECK [optional]
+  local key=$1 check=$2
+  REPLY=${MIGRATE_PAYLOAD[$key]:-}
+  if [[ -z "$REPLY" ]]; then
+    [[ "${3:-}" == optional ]] && return 0
+    log_error "migration payload: missing $key"
+    return 1
+  fi
+  if [[ "$check" == ^* ]]; then
+    [[ "$REPLY" =~ $check ]] && return 0
+  else
+    "$check" "$REPLY" && return 0
+  fi
+  log_error "migration payload: invalid $key"
+  [[ "$key" != HOSTNAME ]] \
+    || log_error "the source hostname must be a single lowercase label (a-z, 0-9, hyphens), not a full domain name"
+  return 1
+}
+
+# Like _migrate_payload_field for a newline-separated value.
+_migrate_payload_lines() { # KEY
+  REPLY=${MIGRATE_PAYLOAD[$1]:-}
+  [[ "${REPLY//$'\n'/}" != *[[:cntrl:]]* ]] || { log_error "migration payload: invalid $1"; return 1; }
+}
+
+_migrate_payload_load_site() { # GROUP
+  local group=$1 env key name domain_seen
+  local text='^[^[:cntrl:]]+$' flag='^[01]$'
+  _migrate_payload_field "SITE_GROUP_ENVIRONMENTS:$group" '^(production|staging|development)( (production|staging|development))*$' \
+    || return 1
+  SITE_GROUP_ENVIRONMENTS["$group"]=$REPLY
+  _migrate_payload_field "SITE_GROUP_CANONICAL:$group" validate_domain optional || return 1
+  SITE_GROUP_CANONICAL["$group"]=$REPLY
+  _migrate_payload_field "SITE_GROUP_WORDPRESS:$group" "$flag" || return 1
+  SITE_GROUP_WORDPRESS["$group"]=$REPLY
+  _migrate_payload_field "SITE_GROUP_DEPLOY_ENABLED:$group" "$flag" || return 1
+  SITE_GROUP_DEPLOY_ENABLED["$group"]=$REPLY
+  _migrate_payload_field "SITE_GROUP_DEPLOY_DISABLED:$group" '^(true|false)$' optional || return 1
+  SITE_GROUP_DEPLOY_DISABLED["$group"]=${REPLY:-false}
+  name=optional
+  [[ "${SITE_GROUP_DEPLOY_ENABLED[$group]}" == 0 ]] || name=""
+  _migrate_payload_field "SITE_GROUP_DEPLOY_REPO:$group" '^[^-[:space:][:cntrl:]][^[:space:][:cntrl:]]*$' "$name" || return 1
+  SITE_GROUP_DEPLOY_REPO["$group"]=$REPLY
+  _migrate_payload_field "SITE_GROUP_HTUSER:$group" '^[^:[:space:][:cntrl:]]+$' || return 1
+  SITE_GROUP_HTUSER["$group"]=$REPLY
+  _migrate_payload_field "SITE_GROUP_HTPASS:$group" "$text" optional || return 1
+  [[ -z "$REPLY" ]] || SITE_GROUP_HTPASS["$group"]=$REPLY
+  for name in "${_SITES_SALT_NAMES[@]}"; do
+    _migrate_payload_field "SITE_GROUP_SALT:$group:$name" "$text" optional || return 1
+    [[ -z "$REPLY" ]] || SITE_GROUP_SALT["$group:$name"]=$REPLY
+  done
+
+  for env in ${SITE_GROUP_ENVIRONMENTS[$group]}; do
+    key="$group:$env"
+    _migrate_payload_field "SITE_ENV_DOMAIN:$key" validate_domain || return 1
+    for domain_seen in "${SITE_ENV_DOMAIN[@]}"; do
+      [[ "$domain_seen" != "$REPLY" ]] || { log_error "migration payload: duplicate SITE_ENV_DOMAIN:$key"; return 1; }
+    done
+    SITE_ENV_DOMAIN["$key"]=$REPLY
+    if [[ "${SITE_GROUP_WORDPRESS[$group]}" == 1 ]]; then
+      # Local names go into SQL; an external server's names are only copied and may use other characters.
+      if [[ "$MYSQL_MODE" == local ]]; then
+        _migrate_payload_field "SITE_ENV_DBNAME:$key" validate_db_identifier || return 1
+        ! migrate_mysql_system_schema "$REPLY" \
+          || { log_error "migration payload: system database name in SITE_ENV_DBNAME:$key"; return 1; }
+        SITE_ENV_DBNAME["$key"]=$REPLY
+        _migrate_payload_field "SITE_ENV_DBUSER:$key" validate_db_username || return 1
+        SITE_ENV_DBUSER["$key"]=$REPLY
+      else
+        _migrate_payload_field "SITE_ENV_DBNAME:$key" "$text" || return 1
+        SITE_ENV_DBNAME["$key"]=$REPLY
+        _migrate_payload_field "SITE_ENV_DBUSER:$key" "$text" || return 1
+        SITE_ENV_DBUSER["$key"]=$REPLY
+      fi
+      _migrate_payload_field "SITE_ENV_DBPASS:$key" "$text" optional || return 1
+      [[ -z "$REPLY" ]] || SITE_ENV_DBPASS["$key"]=$REPLY
+      _migrate_payload_field "SITE_ENV_DBHOST:$key" '^[A-Za-z0-9._:-]+$' optional || return 1
+      if [[ -z "$REPLY" ]]; then
+        if [[ "$MYSQL_MODE" == local ]]; then REPLY=localhost
+        else REPLY=$(mysql_db_host_value "$MYSQL_CNF_HOST" "$MYSQL_CNF_PORT")
+        fi
+      fi
+      SITE_ENV_DBHOST["$key"]=$REPLY
+    fi
+    [[ "${SITE_GROUP_DEPLOY_ENABLED[$group]}" == 1 ]] || continue
+    _migrate_payload_field "SITE_ENV_DEPLOY_BRANCH:$key" '^[A-Za-z0-9._/@#+=][A-Za-z0-9._/@#+=-]*$' || return 1
+    SITE_ENV_DEPLOY_BRANCH["$key"]=$REPLY
+    _migrate_payload_field "SITE_ENV_DEPLOY_TOKEN:$key" '^[A-Za-z0-9._~+/=-]+$' optional || return 1
+    [[ -z "$REPLY" ]] || SITE_ENV_DEPLOY_TOKEN["$key"]=$REPLY
+  done
+}
+
+_migrate_payload_load_access() {
+  local line user
+  TAILNET_LOGIN_SERVER="" TAILNET_CIDR4="" TAILNET_CIDR6="" TAILNET_USER="" TAILNET_EXTRA_USERS=""
+  TAILNET_SSH_EXTRA_USERS="" TAILNET_USER_PASSWORD_HASH="" TAILNET_ROOT_PASSWORD_HASH="" ROOT_AUTHORIZED_KEYS=""
+  TAILNET_KEYS=()
+  _migrate_payload_field TAILNET_ROOT_PASSWORD_HASH _tailnet_password_hash_valid optional || return 1
+  TAILNET_ROOT_PASSWORD_HASH=$REPLY
+  _migrate_payload_lines ROOT_AUTHORIZED_KEYS || return 1
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    [[ "$line" =~ ^(ssh-|ecdsa-|sk-) ]] || { log_error "migration payload: invalid ROOT_AUTHORIZED_KEYS"; return 1; }
+    ROOT_AUTHORIZED_KEYS+="${ROOT_AUTHORIZED_KEYS:+$'\n'}$line"
+  done <<<"$REPLY"
+  [[ "$USE_TAILNET" == 1 ]] || return 0
+
+  _migrate_payload_field TAILNET_LOGIN_SERVER validate_tailnet_login_server || return 1
+  TAILNET_LOGIN_SERVER=$REPLY
+  _migrate_payload_field TAILNET_CIDR4 '^[0-9./]+$' && validate_cidr "$REPLY" 4 \
+    || { log_error "migration payload: invalid TAILNET_CIDR4"; return 1; }
+  TAILNET_CIDR4=$REPLY
+  _migrate_payload_field TAILNET_CIDR6 '^[0-9A-Fa-f:./]+$' && validate_cidr "$REPLY" 6 \
+    || { log_error "migration payload: invalid TAILNET_CIDR6"; return 1; }
+  TAILNET_CIDR6=$REPLY
+  _migrate_payload_field TAILNET_USER validate_tailnet_username || return 1
+  TAILNET_USER=$REPLY
+  _migrate_payload_field TAILNET_USER_PASSWORD_HASH _tailnet_password_hash_valid || return 1
+  TAILNET_USER_PASSWORD_HASH=$REPLY
+  _migrate_payload_field TAILNET_EXTRA_USERS '^[a-z0-9_ -]+$' optional || return 1
+  TAILNET_EXTRA_USERS=$REPLY TAILNET_SSH_EXTRA_USERS=$REPLY
+  for user in $TAILNET_EXTRA_USERS; do
+    validate_tailnet_username "$user" || { log_error "migration payload: invalid TAILNET_EXTRA_USERS"; return 1; }
+  done
+  _migrate_payload_lines TAILNET_KEYS || return 1
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    validate_tailnet_pubkey "$line" || { log_error "migration payload: invalid TAILNET_KEYS"; return 1; }
+    TAILNET_KEYS+=("$line")
+  done <<<"$REPLY"
+  (( ${#TAILNET_KEYS[@]} > 0 )) || { log_error "migration payload: missing TAILNET_KEYS"; return 1; }
+}
+
+# Fill the globals read by the shared setup modules from MIGRATE_PAYLOAD. Secrets stay in plaintext in the SITE_*
+# arrays; which of them must be present is checked by migrate_payload_check_secrets.
+migrate_payload_load_arrays() {
+  local group flag='^[01]$' text='^[^[:cntrl:]]+$'
+  SITE_GROUPS=()
+  SITE_GROUP_ENVIRONMENTS=() SITE_GROUP_CANONICAL=() SITE_GROUP_WORDPRESS=() SITE_GROUP_SALT=()
+  SITE_GROUP_DEPLOY_ENABLED=() SITE_GROUP_DEPLOY_REPO=() SITE_GROUP_DEPLOY_DISABLED=()
+  SITE_GROUP_HTUSER=() SITE_GROUP_HTPASS=()
+  SITE_ENV_DOMAIN=() SITE_ENV_DOCROOT=()
+  SITE_ENV_DBNAME=() SITE_ENV_DBUSER=() SITE_ENV_DBPASS=() SITE_ENV_DBHOST=()
+  SITE_ENV_DEPLOY_BRANCH=() SITE_ENV_DEPLOY_TOKEN=()
+
+  _migrate_payload_field SETUP_VERSION "$text" || return 1; SETUP_VERSION=$REPLY
+  _migrate_payload_field UBUNTU_RELEASE '^[0-9]{2}\.[0-9]{2}$' || return 1; UBUNTU_RELEASE=$REPLY
+  _migrate_payload_field CONFIGURE_WORDPRESS "$flag" || return 1; CONFIGURE_WORDPRESS=$REPLY
+  _migrate_payload_field MYSQL_MODE '^(local|external)$' || return 1; MYSQL_MODE=$REPLY
+  _migrate_payload_field USE_TAILNET "$flag" || return 1; USE_TAILNET=$REPLY
+  _migrate_payload_field DEPLOY_ENABLED "$flag" || return 1; DEPLOY_ENABLED=$REPLY
+  _migrate_payload_field ROTATE "$flag" || return 1; ROTATE=$REPLY
+  _migrate_payload_field HOSTNAME validate_tailnet_hostname || return 1; HOSTNAME=$REPLY
+  _migrate_payload_field TIMEZONE '^[A-Za-z0-9_+./-]+$' || return 1; TIMEZONE=$REPLY
+  _migrate_payload_field MYSQL_CNF_HOST '^[A-Za-z0-9._:-]+$' || return 1; MYSQL_CNF_HOST=$REPLY
+  _migrate_payload_field MYSQL_CNF_PORT valid_tcp_port || return 1; MYSQL_CNF_PORT=$REPLY
+  _migrate_payload_field MYSQL_CNF_USER '^[A-Za-z0-9._@-]+$' || return 1; MYSQL_CNF_USER=$REPLY
+  _migrate_payload_field MYSQL_CNF_PASSWORD "$text" || return 1; MYSQL_CNF_PASSWORD=$REPLY
+  _migrate_payload_lines SSL_VHOSTS || return 1; SSL_VHOSTS=$REPLY
+  _migrate_payload_lines SOURCE_PATHS || return 1; SOURCE_PATHS=$REPLY
+  _migrate_payload_lines SOURCE_SIZES || return 1; SOURCE_SIZES=$REPLY
+  _migrate_payload_field DB_SIZE_KB '^[0-9]{1,15}$' optional || return 1; DB_SIZE_KB=${REPLY:-0}
+
+  _migrate_payload_lines SITE_GROUPS || return 1
+  while IFS= read -r group; do
+    [[ -n "$group" ]] || continue
+    [[ "$group" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && " ${SITE_GROUPS[*]} " != *" $group "* ]] \
+      || { log_error "migration payload: invalid SITE_GROUPS"; return 1; }
+    SITE_GROUPS+=("$group")
+  done <<<"$REPLY"
+  SITE_GROUP_COUNT=${#SITE_GROUPS[@]}
+  (( SITE_GROUP_COUNT > 0 )) && [[ "${MIGRATE_PAYLOAD[SITE_GROUP_COUNT]:-}" == "$SITE_GROUP_COUNT" ]] \
+    || { log_error "migration payload: invalid SITE_GROUPS or SITE_GROUP_COUNT"; return 1; }
+  for group in "${SITE_GROUPS[@]}"; do
+    _migrate_payload_load_site "$group" || return 1
+  done
+  _migrate_payload_load_access
+}
+
+# True if the source reported PATH as existing.
+migrate_payload_has_source_path() { # PATH
+  local want=${1%/} line
+  while IFS= read -r line; do
+    [[ -z "$line" || "${line%/}" != "$want" ]] || return 0
+  done <<<"${SOURCE_PATHS:-}"
+  return 1
+}
+
+# Set SSL_VHOST_PATHS/SSL_VHOST_NAMES from the payload's "source_path|enabled_basename" records, rejecting a record
+# that could reach another file or replace a vhost rendered here.
+migrate_payload_ssl_records() {
+  local record path name key
+  SSL_VHOST_PATHS=() SSL_VHOST_NAMES=()
+  while IFS= read -r record; do
+    [[ -n "$record" ]] || continue
+    path=${record%%|*} name=${record#*|}
+    [[ "$record" == *'|'* && "$path" =~ ^/[A-Za-z0-9._+:/=,@-]+$ && "$path/" != */../* \
+      && "$path" != /root/lamp-setup-* && "$name" =~ ^[A-Za-z0-9._-]+\.conf$ ]] \
+      && migrate_payload_has_source_path "$path" \
+      || { log_error "migration payload: invalid SSL vhost record"; return 1; }
+    for key in "${!SITE_ENV_DOMAIN[@]}"; do
+      [[ "$name" != "${SITE_ENV_DOMAIN[$key]}.conf" ]] \
+        || { log_error "migration payload: SSL vhost would replace the site vhost $name"; return 1; }
+    done
+    SSL_VHOST_PATHS+=("$path")
+    SSL_VHOST_NAMES+=("$name")
+  done <<<"${SSL_VHOSTS:-}"
+}
+
+_migrate_payload_require_secret() { # VALUE KEY
+  [[ -n "$1" ]] || { log_error "migration payload: missing $2"; return 1; }
+}
+
+# Check that every secret the target will not generate itself is present in the loaded arrays.
+migrate_payload_check_secrets() {
+  local group env key name
+  [[ "${ROTATE:-}" == 0 || "${ROTATE:-}" == 1 ]] || { log_error "payload arrays are not loaded"; return 1; }
+  for group in "${SITE_GROUPS[@]}"; do
+    if [[ "$ROTATE" == 0 ]]; then
+      _migrate_payload_require_secret "${SITE_GROUP_HTPASS[$group]:-}" "SITE_GROUP_HTPASS:$group" || return 1
+      if [[ "${SITE_GROUP_WORDPRESS[$group]}" == 1 ]]; then
+        for name in "${_SITES_SALT_NAMES[@]}"; do
+          _migrate_payload_require_secret "${SITE_GROUP_SALT[$group:$name]:-}" "SITE_GROUP_SALT:$group:$name" || return 1
+        done
+      fi
+    fi
+    for env in ${SITE_GROUP_ENVIRONMENTS[$group]}; do
+      key="$group:$env"
+      if [[ "${SITE_GROUP_WORDPRESS[$group]}" == 1 && ( "$ROTATE" == 0 || "$MYSQL_MODE" == external ) ]]; then
+        _migrate_payload_require_secret "${SITE_ENV_DBPASS[$key]:-}" "SITE_ENV_DBPASS:$key" || return 1
+      fi
+      if [[ "${SITE_GROUP_DEPLOY_ENABLED[$group]}" == 1 && "$ROTATE" == 0 ]]; then
+        _migrate_payload_require_secret "${SITE_ENV_DEPLOY_TOKEN[$key]:-}" "SITE_ENV_DEPLOY_TOKEN:$key" || return 1
+      fi
+    done
+  done
+}
+
+# Load MIGRATE_PAYLOAD into the setup globals and check everything the target relies on. The source runs this before
+# entering maintenance and the target before changing anything, so neither finds a bad value halfway.
+migrate_payload_validate() {
+  local group env record zoneinfo=${MIGRATE_ZONEINFO_DIR:-/usr/share/zoneinfo}
+  migrate_payload_load_arrays || return 1
+  [[ "$TIMEZONE" != /* && "$TIMEZONE" != *..* && -f "$zoneinfo/$TIMEZONE" ]] \
+    || { log_error "migration payload: unknown TIMEZONE"; return 1; }
+  # The generated site files name all three environments.
+  for group in "${SITE_GROUPS[@]}"; do
+    for env in production staging development; do
+      [[ " ${SITE_GROUP_ENVIRONMENTS[$group]} " == *" $env "* ]] || {
+        log_error "site $group has no $env environment; production, staging and development are all required"
+        return 1
+      }
+    done
+  done
+  if [[ "$USE_TAILNET" == 1 ]] && ! validate_tailnet_hostname "$HOSTNAME-migrate"; then
+    log_error "the source hostname is too long for the temporary tailnet name $HOSTNAME-migrate"
+    return 1
+  fi
+  if [[ "$MYSQL_MODE" == external && "$MYSQL_CNF_HOST" == *:* ]] && (( 10#$MYSQL_CNF_PORT != 3306 )); then
+    log_error "use a host name instead of an IPv6 address with a non-default MySQL port"
+    return 1
+  fi
+  if [[ "$ROTATE" == 0 ]]; then
+    [[ "${MIGRATE_PAYLOAD[ENC_KEY]:-}" =~ ^[0-9a-fA-F]{64}$ && "${MIGRATE_PAYLOAD[ENC_IV]:-}" =~ ^[0-9a-fA-F]{32}$ ]] \
+      || { log_error "migration payload: missing or invalid encryption key/IV"; return 1; }
+  fi
+  while IFS= read -r record; do
+    [[ -z "$record" || "$record" =~ ^[0-9]{1,15}\|/[A-Za-z0-9._+:/=,@-]+$ ]] \
+      || { log_error "migration payload: invalid SOURCE_SIZES"; return 1; }
+  done <<<"$SOURCE_SIZES"
+  migrate_payload_check_secrets && migrate_payload_ssl_records
 }

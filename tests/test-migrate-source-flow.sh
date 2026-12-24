@@ -9,6 +9,7 @@ cd "$(dirname "$0")/.."
 . scripts/lib/24.04/common.sh
 . scripts/lib/24.04/setup/migrate-common.sh
 . scripts/lib/24.04/setup/migrate-source.sh
+. tests/migrate-fixture.sh
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 export MIGRATE_STATE_ROOT="$work/state" MIGRATE_LOCK_FILE="$work/migrate.lock"
@@ -36,7 +37,8 @@ assert_file_mode "$work/state/s1/control/source/cutover-verified" 600
 assert_contains "$(<"$work/out")" 'site repository'
 assert_contains "$(<"$work/out")" 'after cutover'
 
-export PATH="$work/bin:$PATH" MIGRATE_STUB_LOG="$work/log"
+export PATH="$work/bin:$PATH" MIGRATE_STUB_LOG="$work/log" MIGRATE_TERMINAL_GRACE_SECONDS=0
+migrate_fixture_checks "$work"
 export MIGRATE_IPTABLES_BIN="$work/bin/iptables" MIGRATE_IP6TABLES_BIN="$work/bin/ip6tables"
 export MIGRATE_USERDEL_BIN="$work/bin/userdel" MIGRATE_PKILL_BIN="$work/bin/pkill"
 MAINTENANCE_CONF="$work/maint.conf" MAINTENANCE_CONF_DISABLED="$work/maint.conf.disabled"
@@ -71,7 +73,20 @@ assert_eq aborted "$(migrate_state_get "$d" milestone)"
 for f in config.payload databases.sql source.paths allow .databases.sql.abc manifest.cred; do
   [[ ! -e "$d/$f" ]] || fail "$f left behind"
 done
+assert_eq operator "$(<"$d/control/source/aborted")" "outcome not published for the target"
 assert_exit_code 1 migrate_find_interrupted_session source
+
+# A connected target gets time to read the outcome before the access is removed; nobody else is waited for.
+grace() ( # FILE... -> what happens on abort, in order
+  local d f
+  d=$(new_session grace config-ready)
+  for f in "$@"; do printf 'x' >"$d/$f"; done
+  sleep() { echo "sleep $1 $(cat "$d/control/source/failed") cred=$([[ -f "$d/manifest.cred" ]] && echo yes)"; }
+  MIGRATE_TERMINAL_GRACE_SECONDS=7 _migrate_source_abort "$d" failed source-failed 2>/dev/null
+)
+assert_contains "$(grace token observed_ip)" 'sleep 7 source-failed cred=yes'
+assert_not_contains "$(grace token)" sleep
+assert_not_contains "$(grace token observed_ip control/target/failed)" sleep
 
 # Cutover phase: declining both questions keeps the source in maintenance and the session available.
 for milestone in final-sync-done ready-for-cutover cutover-verified; do
@@ -169,7 +184,17 @@ migrate_preflight_update_check() {
   write_setup_env 6.0.1 "${FAKE_MYSQL_MODE:-local}"
 }
 migrate_report_generate() { note "report $(<"$MIGRATE_UPDATE_DRYRUN_OUTPUT")"; (umask 077; printf 'REPORT\n' >"$1"); }
-migrate_payload_discover_source() { note "payload $2"; : >"$1/config.payload"; }
+maintenance() { if [[ -f "$MAINTENANCE_CONF" ]]; then echo on; else echo off; fi; }
+# Discovery of the fixture server; the export and every check run for real.
+migrate_payload_discover_source() {
+  note "payload $2 $(maintenance)"
+  migrate_fixture_source "$work"
+  MYSQL_MODE=${FAKE_MYSQL_MODE:-local} HOSTNAME=${FAKE_SOURCE_HOSTNAME:-web01} DEPLOY_ENABLED=${FAKE_DEPLOY:-0}
+  if [[ -n "${FAKE_NO_WORDPRESS:-}" ]]; then
+    CONFIGURE_WORDPRESS=0 SITE_GROUP_WORDPRESS=([example.com]=0) SITE_ENV_DBNAME=() SITE_ENV_DBUSER=() SITE_ENV_DBPASS=()
+  fi
+  migrate_payload_export "$1" "$2"
+}
 migrate_transfer_build_allowlist() { note allow; : >"$1/allow"; }
 migrate_transfer_dump_local() {
   [[ "$2" == "$1/config.payload" ]] || return 1
@@ -203,8 +228,10 @@ reset_flow
 run_main $'y\nn'
 assert_eq 0 "$rc" "$out"
 assert_eq "preflight
+payload 0 off
+allow
 report Sites check: production SSL vhost /etc/apache2/sites-enabled/custom.conf is missing IncludeOptional x
-payload 0
+payload 0 on
 allow
 dump 
 session 203.0.113.5 41000 active v6.0.1
@@ -220,6 +247,11 @@ assert_contains "$out" 'https://raw.githubusercontent.com/Lyquix/ubuntu-lamp/v6.
 assert_contains "$out" "bash /root/lamp-ubuntu.sh --migrate 'TUFOSUZFU1Q='"
 assert_contains "$out" "$d/report.txt"
 assert_contains "$out" 'not covered by maintenance'
+assert_contains "$out" 'at 203.0.113.5, TCP port 41000'
+assert_contains "$out" 'between 41000 and 41999'
+assert_not_contains "$out" 'NOT be migrated'
+assert_not_contains "$out" payload-secret
+[[ ! -e "$d/preflight" ]] || fail "preflight export left behind"
 # read shows prompts on terminals only.
 assert_contains "$(<scripts/lib/24.04/setup/migrate-source.sh)" \
   'ask_yes_no "Rotate the encryption key, salts, DB/deploy/Basic-auth secrets?" n'
@@ -231,7 +263,7 @@ grep -qxF 'iptables -I INPUT 1 -s 198.51.100.7 -p tcp --dport 41000 -j ACCEPT' "
 reset_flow
 FAKE_MYSQL_MODE=external run_main $'y\ny'
 assert_eq 0 "$rc" "$out"
-grep -qxF 'payload 1' "$work/calls" || fail "rotation choice not passed"
+grep -qxF 'payload 1 on' "$work/calls" || fail "rotation choice not passed"
 assert_contains "$out" 'External MySQL: database contents are not migrated and database passwords are not rotated.'
 
 # Declined start: nothing changes and no session is left active.
@@ -241,7 +273,82 @@ assert_eq 0 "$rc" "$out"
 assert_exit_code 1 migrate_find_interrupted_session source
 [[ ! -e "$MAINTENANCE_CONF" ]] || fail "declined start enabled maintenance"
 assert_eq "preflight" "$(head -n 1 "$work/calls")"
-assert_eq 2 "$(wc -l <"$work/calls")"
+assert_not_contains "$(<"$work/calls")" ' on'
+assert_not_contains "$(<"$work/calls")" session
+[[ ! -e "$d/preflight" ]] || fail "secrets kept after a declined start"
+
+# Declined address: the same.
+reset_flow
+run_main $'y\nn\nn'
+assert_eq 0 "$rc" "$out"
+assert_contains "$out" 'nothing was changed'
+assert_eq declined "$(migrate_state_get "$d" status)"
+[[ ! -e "$MAINTENANCE_CONF" ]] || fail "declined address enabled maintenance"
+assert_not_contains "$(<"$work/calls")" session
+
+# Databases that no site uses are reported and must be accepted; the default answer stops.
+unmigrated='These local MySQL databases will NOT be migrated: shop, shop_stg. Continue without them?'
+for case in mixed no-wordpress; do
+  export FAKE_DATABASES='db_production db_staging db_development shop shop_stg' FAKE_NO_WORDPRESS=''
+  if [[ "$case" == no-wordpress ]]; then FAKE_DATABASES='shop shop_stg' FAKE_NO_WORDPRESS=1; fi
+  for answer in '' n; do
+    reset_flow
+    run_main "$answer"
+    assert_eq 0 "$rc" "$out"
+    assert_contains "$out" $'  - shop\n  - shop_stg\n'
+    assert_contains "$out" 'nothing was changed'
+    assert_eq declined "$(migrate_state_get "$d" status)" "$case"
+    [[ ! -e "$MAINTENANCE_CONF" ]] || fail "$case: declined databases enabled maintenance"
+    assert_not_contains "$(<"$work/calls")" session
+  done
+  assert_contains "$(<"$d/report.txt")" $'== Databases that are not migrated ==\nshop\nshop_stg'
+  assert_file_mode "$d/report.txt" 600
+  reset_flow
+  run_main $'y\ny\nn'
+  assert_eq 0 "$rc" "$out"
+  assert_eq complete "$(migrate_state_get "$d" status)" "$case"
+  asked=$(
+    ask_yes_no() { printf '%s|%s\n' "$1" "$2"; return 1; }
+    MIGRATE_SOURCE_UNMIGRATED=(shop shop_stg) MYSQL_MODE=local
+    _migrate_source_confirm || true
+  )
+  assert_contains "$asked" "$unmigrated|n"
+done
+unset FAKE_DATABASES FAKE_NO_WORDPRESS
+
+# Anything that would fail later stops the migration before maintenance, and leaves nothing behind.
+refused() { # EXPECTED_MESSAGE [VARIABLE=VALUE...]
+  local message=$1
+  shift
+  reset_flow
+  ( export "$@"; run_main $'y\ny\nn'; printf '%s' "$rc" >"$work/rc" )
+  out=$(<"$work/out")
+  assert_eq 1 "$(<"$work/rc")" "$message: $out"
+  assert_contains "$out" "$message"
+  assert_not_contains "$out" payload-secret
+  [[ ! -e "$MAINTENANCE_CONF" ]] || fail "$message: maintenance enabled"
+  assert_not_contains "$(<"$work/calls")" session
+  assert_eq '' "$(ls "$MIGRATE_STATE_ROOT" 2>/dev/null)" "$message: session left behind"
+}
+refused 'single lowercase label' FAKE_SOURCE_HOSTNAME=web1.example.com
+refused 'cannot list the local MySQL databases' FAKE_MYSQL_FAILS=1
+refused 'not enough disk space' FAKE_DB_KB=1000000 FAKE_DF_KB=2400000
+refused 'cannot measure the size' MIGRATE_DU_BIN=false
+refused 'apt-get install rsync' MIGRATE_RSYNC_BIN="$work/absent"
+# External MySQL needs neither the local server nor space for dumps.
+reset_flow
+FAKE_MYSQL_MODE=external FAKE_MYSQL_FAILS=1 FAKE_DB_KB=1000000 FAKE_DF_KB=300000 run_main $'y\nn'
+assert_eq 0 "$rc" "$out"
+
+# Deploys without the installer's key: announced, not refused.
+reset_flow
+FAKE_DEPLOY=1 run_main n
+assert_eq 0 "$rc" "$out"
+assert_contains "$out" 'php-git-deploy_key was not found'
+mkdir -p "$work/src/home/.ssh"; : >"$work/src/home/.ssh/php-git-deploy_key"
+reset_flow
+FAKE_DEPLOY=1 run_main n
+assert_not_contains "$out" 'php-git-deploy_key was not found'
 
 # Failed preflight: nothing is created.
 reset_flow
@@ -262,14 +369,18 @@ assert_restored() { # LABEL
   assert_eq aborted "$(migrate_state_get "$d" status)" "$1"
   [[ ! -e "$MAINTENANCE_CONF" ]] || fail "$1: source left in maintenance"
   [[ ! -e "$d/databases.sql" && ! -e "$d/observed_ip" ]] || fail "$1: temporary files left"
+  assert_eq "$2" "$(tail -n +1 "$d"/control/source/{failed,aborted} 2>/dev/null | tr '\n' ' ' | sed 's/.*source\///')" \
+    "$1: outcome for the target"
 }
 
-# A step that fails restores service.
+failed='failed <== source-failed'
+
+# A step that fails restores service and tells the target.
 reset_flow
-( migrate_transfer_dump_local() { return 1; }; run_main $'y\nn'; assert_eq 1 "$rc"; assert_restored "dump failure" )
+( migrate_transfer_dump_local() { return 1; }; run_main $'y\nn'; assert_eq 1 "$rc"; assert_restored "dump failure" "$failed" )
 # So does a step that exits outright.
 reset_flow
-( migrate_transfer_build_allowlist() { die boom; }; run_main $'y\nn'; assert_eq 1 "$rc"; assert_restored "die" )
+( migrate_transfer_build_allowlist() { [[ ! -f "$MAINTENANCE_CONF" ]] || die boom; }; run_main $'y\nn'; assert_eq 1 "$rc"; assert_restored "die" "$failed" )
 # When service cannot be restored the session stays active for the next run, and the restore is tried once.
 reset_flow
 (
@@ -284,14 +395,14 @@ for state in failed aborted; do
   reset_flow
   FAKE_STATES="connected install-complete $state" run_main $'y\nn'
   assert_eq 1 "$rc" "$out"
-  assert_restored "target $state"
+  assert_restored "target $state" "$failed"
   assert_contains "$out" "Target reported $state"
 done
 # A target that never answers.
 reset_flow
 FAKE_STATES='' MIGRATE_WAIT_TIMEOUT=1 run_main $'y\nn'
 assert_eq 1 "$rc" "$out"
-assert_restored timeout
+assert_restored timeout "$failed"
 
 # After the target may be live, an interruption or failure keeps the source in maintenance.
 for states in "${TARGET_STATES[*]:0:5}" "${TARGET_STATES[*]:0:6}" "${TARGET_STATES[*]:0:6} failed"; do
@@ -302,7 +413,7 @@ for states in "${TARGET_STATES[*]:0:5}" "${TARGET_STATES[*]:0:6}" "${TARGET_STAT
   [[ -f "$MAINTENANCE_CONF" && -f "$d/databases.sql" ]] || fail "cutover phase was rolled back: $states"
   assert_contains "$out" 'run site-migrate.sh again'
   migrate_source_resume "$d" <<<$'n\ny' >/dev/null 2>&1
-  assert_restored "abort after: $states"
+  assert_restored "abort after: $states" "aborted <== operator"
 done
 
 # A signal during a wait restores service before cutover.
@@ -319,7 +430,7 @@ kill -TERM "$pid"
 rc=0; wait "$pid" || rc=$?
 d=$(session_dir)
 assert_eq 143 "$rc" "$(<"$work/out")"
-assert_restored signal
+assert_restored signal "aborted <== interrupted"
 
 # No prompt carries its own hint.
 if grep -nE 'ask_yes_no ".*\[[yY]/[nN]\]' scripts/lib/24.04/setup/migrate-source.sh; then

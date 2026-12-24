@@ -98,6 +98,12 @@ out=$(printf 'n\n' | migrate_prompt_resume source) || rc=$?
 assert_eq 1 "$rc" "declined resume prompt exit code"
 assert_contains "$out" "Interrupted source migration session found"
 assert_exit_code 2 migrate_prompt_resume target
+# Several sessions are an error of their own, not a declined prompt.
+migrate_state_init "$work/state/second" source 6.0.0
+rc=0; out=$(migrate_prompt_resume source </dev/null 2>&1) || rc=$?
+assert_eq 3 "$rc" "several sessions"
+assert_contains "$out" "multiple interrupted source migration sessions found"
+rm -r "$work/state/second"
 
 # Lock is exclusive; second holder fails.
 migrate_lock_acquire

@@ -42,7 +42,7 @@ for file in scripts/lib/24.04/installer.sh scripts/lib/24.04/release-tags.sh \
   scripts/lib/24.04/setup/migrate-payload.sh scripts/lib/24.04/setup/migrate-transfer.sh \
   scripts/lib/24.04/setup/migrate-source.sh scripts/lib/24.04/setup/migrate-target.sh \
   scripts/sbin/24.04/site-migrate.sh scripts/sbin/24.04/site-migrate-gateway.sh \
-  tests/test-migrate-common.sh tests/test-migrate-gateway.sh tests/test-migrate-helpers.sh \
+  tests/migrate-fixture.sh tests/test-migrate-common.sh tests/test-migrate-gateway.sh tests/test-migrate-helpers.sh \
   tests/test-migrate-locks.sh tests/test-migrate-payload.sh tests/test-migrate-report.sh \
   tests/test-migrate-source-flow.sh tests/test-migrate-source-session.sh tests/test-migrate-transfer.sh \
   tests/test-migrate-target-preflight.sh tests/test-migrate-target-provision.sh \

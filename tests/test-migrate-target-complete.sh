@@ -27,22 +27,27 @@ stub() { # NAME [BODY]
   printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" %s "$*" >>"$STUB_LOG"\n%s\n' "$1" "${2:-exit 0}" >"$work/bin/$1"
   chmod +x "$work/bin/$1"
 }
-stub apache2ctl
+stub apache2ctl '[[ "$1" == -M ]] || exit 0
+printf " security2_module (shared)\n ssl_module (shared)\n" | grep -v "$(cat "$STUB_DIR/no-module" 2>/dev/null || echo none)"'
+stub sshd '[[ ! -f "$STUB_DIR/sshd-bad" ]]'
+stub fail2ban-client '[[ ! -f "$STUB_DIR/fail2ban-bad" ]]'
 stub systemctl '[[ "$1" != is-active ]] || { [[ "$*" != *certbot* ]] || { [[ -f "$STUB_DIR/certbot-stuck" ]]; exit; }
-  [[ "$*" != *apache2* || ! -f "$STUB_DIR/inactive" ]] || exit 3; }'
+  [[ "$*" != *"$(cat "$STUB_DIR/inactive" 2>/dev/null || echo none)"* ]] || exit 3; }'
 stub service
 stub crontab
 stub a2ensite
 stub php-fpm8.3
 stub htpasswd 'read -r _; printf "%s:hash\n" "${@: -1}" >"${@: -2:1}"'
-stub curl 'if [[ "$*" == *php-git-deploy* ]]; then echo "<?php" >"${@: -1}"; else printf 503; fi'
+stub curl 'if [[ "$*" == *php-git-deploy* ]]; then echo "<?php" >"${@: -1}"; else cat "$STUB_DIR/smoke" 2>/dev/null || printf 503; fi'
 stub mysql 'if [[ "$*" == *" -e "* ]]; then [[ ! -f "$STUB_DIR/db-down" ]]; else cat >>"$STUB_DIR/imported.sql"; fi'
 # The gateway: the command is the last argument.
 stub ssh 'cmd=${!#}
 printf "%s\n" "$cmd" >>"$STUB_DIR/commands"
 [[ ! -f "$STUB_DIR/ssh-down" ]] || exit 255
+if [[ "$cmd" == *" state-get "* && -f "$STUB_DIR/link-down" ]]; then echo "ssh: Connection timed out" >&2; exit 255; fi
 case "$cmd" in
   "site-migrate-gateway state-get final-sync-ready") [[ ! -f "$STUB_DIR/not-ready" ]] || exit 1; printf ready ;;
+  "site-migrate-gateway state-get failed") cat "$STUB_DIR/source-failed" 2>/dev/null ;;
   "site-migrate-gateway payload-get databases.sql") printf -- "-- dump\n" ;;
 esac'
 # Copies nothing but creates what the caller checks for after copying a single file.
@@ -51,7 +56,9 @@ printf "%s\n" "${MIGRATE_GATEWAY_TOKEN:-}" >"$STUB_DIR/rsync.token"
 src=${@: -2:1} dest=${@: -1}
 if [[ "$src" != */ ]]; then printf "copied %s\n" "${src#*:}" >"$dest"; fi'
 
-export PATH="$work/bin:$PATH"
+export PATH="$work/bin:$PATH" MIGRATE_SSHD_RUN_DIR="$work/run-sshd" MIGRATE_WWW_HOME=/var/www FIREWALL_RULES_DIR="$work/iptables"
+mkdir -p "$FIREWALL_RULES_DIR"
+for family in 4 6; do printf '*filter\n' >"$FIREWALL_RULES_DIR/rules.v$family"; done
 
 # --- Resume ---
 
@@ -241,7 +248,8 @@ fixture() { # NAME MYSQL_MODE
     [SSL_VHOSTS]="/etc/apache2/sites-available/$g-le-ssl.conf|$g-le-ssl.conf"
     [SOURCE_PATHS]="$(printf '%s\n' /srv/www /etc/lyquix/site-sync.env /root/lyquix /etc/daily-backup.env \
       /etc/letsencrypt /var/log/lyquix /var/backups/lyquix /etc/ssh/ssh_host_ed25519_key \
-      /etc/ssh/ssh_host_ed25519_key.pub "/etc/apache2/sites-available/$g-le-ssl.conf")"
+      /etc/ssh/ssh_host_ed25519_key.pub "/etc/apache2/sites-available/$g-le-ssl.conf" \
+      /var/www/.ssh/php-git-deploy_key /var/www/.ssh/php-git-deploy_key.pub /var/www/.ssh/known_hosts)"
   )
   for env in production staging development; do
     case $env in production) domain=$g ;; staging) domain=stg.$g ;; *) domain=dev.$g ;; esac
@@ -262,7 +270,7 @@ fixture() { # NAME MYSQL_MODE
 # What provisioning leaves behind in the shell.
 provisioned() {
   local group env domain
-  migrate_target_load_payload_arrays
+  migrate_payload_load_arrays
   migrate_target_prepare_secrets
   ENC_KEY=$(printf 'a%.0s' {1..64}) ENC_IV=$(printf 'b%.0s' {1..32})
   for group in "${SITE_GROUPS[@]}"; do
@@ -274,15 +282,15 @@ provisioned() {
   done
 }
 
-pull() ( # NAME -> runs pull_data over the current fixture; output in $case_dir/out
+pull() ( # [FUNCTION] -> runs pull_data, or FUNCTION, over the current fixture; output in $case_dir/out
   SITE_ROOT="$root/srv/www" SITES_WEB_ROOT="$root/srv/www" SITE_AUTH_DIR="$root/etc/lyquix/site-auth"
-  MIGRATE_TARGET_ROOT=$root MIGRATE_ROOT_OWNER=$me MIGRATE_SYSTEMCTL_BIN="$work/bin/systemctl"
+  MIGRATE_TARGET_ROOT=$root MIGRATE_WEB_OWNER=$me MIGRATE_ROOT_OWNER=$me MIGRATE_SYSTEMCTL_BIN="$work/bin/systemctl"
   MIGRATE_SSH_BIN="$work/bin/ssh" MIGRATE_RSYNC_BIN="$work/bin/rsync" MIGRATE_MYSQL_BIN="$work/bin/mysql"
   MIGRATE_CURL_BIN="$work/bin/curl" MYSQL_CNF="$case_dir/my.cnf" MIGRATE_PHP_FPM_BIN="$work/bin/php-fpm8.3"
-  MIGRATE_WAIT_TIMEOUT=1 MIGRATE_POLL_INTERVAL=0.1
+  MIGRATE_WAIT_TIMEOUT=${WAIT_TIMEOUT:-1} MIGRATE_POLL_INTERVAL=0.1
   MIGRATE_TARGET_DIR=$dir SETUP_DIR="$case_dir/setup" LOG_FILE="$case_dir/setup/log"
   rc=0
-  migrate_target_pull_data "$dir" >"$case_dir/out" 2>&1 || rc=$?
+  "${1:-migrate_target_pull_data}" "$dir" >"$case_dir/out" 2>&1 || rc=$?
   return "$rc"
 )
 # Line number of the first log line matching PATTERN.
@@ -319,8 +327,13 @@ www=$(grep "$remote:/srv/www/ " <<<"$rsyncs")
 assert_eq 2 "$(wc -l <<<"$www")"
 assert_not_contains "$(head -n 1 <<<"$www")" --delete
 assert_contains "$(tail -n 1 <<<"$www")" --delete
-assert_eq 2 "$(grep -c -- "--exclude=\*/public_html/wp-config.php" <<<"$www")"
-assert_eq 2 "$(grep -c -- "--exclude=\*/.htpasswd" <<<"$www")"
+for exclude in $g/public_html/wp-config.php stg.$g/public_html/wp-secrets.php dev.$g/public_html/deploy.php $g/.htpasswd \
+  static.org/public_html/.htaccess dev.static.org/.htpasswd; do
+  assert_eq 2 "$(grep -cF -- "--exclude=/$exclude" <<<"$www")" "exclusion of $exclude"
+done
+# Nothing generates these for a site without WordPress and deploys, so they are copied.
+assert_not_contains "$www" static.org/public_html/wp-config.php
+assert_not_contains "$www" static.org/public_html/deploy.php
 backups=$(grep "$remote:/var/backups/lyquix/ " <<<"$rsyncs")
 assert_eq 2 "$(grep -c -- '--exclude=/site-sync --exclude=/update' <<<"$backups")"
 assert_contains "$(tail -n 1 <<<"$backups")" --delete
@@ -336,6 +349,22 @@ assert_eq 1 "$(migrate_state_get "$dir" certbot_timer_held)"
 assert_file_mode "$root/etc/apache2/sites-available/$g-le-ssl.conf" 644
 assert_file_mode "$root/etc/ssh/ssh_host_ed25519_key" 600
 assert_file_mode "$root/etc/ssh/ssh_host_ed25519_key.pub" 644
+# The deploy key and its companions arrive before the site files that use them; absent ones are not requested.
+ssh="$root/var/www/.ssh"
+assert_file_mode "$ssh" 700
+assert_file_mode "$ssh/php-git-deploy_key" 600
+assert_file_mode "$ssh/php-git-deploy_key.pub" 644
+assert_file_mode "$ssh/known_hosts" 644
+assert_eq 'copied /var/www/.ssh/php-git-deploy_key' "$(<"$ssh/php-git-deploy_key")"
+[[ ! -e "$ssh/config" ]] || fail "requested a file the source does not have"
+(( $(line_of ':/var/www/.ssh/known_hosts') < $(line_of 'php-git-deploy/master') )) || fail "deploy key copied too late"
+assert_not_contains "$(<"$case_dir/out")" 'no deploy key'
+# The copied host keys are checked and activated.
+(( $(line_of ':/etc/ssh/ssh_host_ed25519_key.pub') < $(line_of '^sshd -t') )) || fail "host keys not checked"
+(( $(line_of '^sshd -t') < $(line_of '^systemctl reload ssh$') )) || fail "SSH not reloaded after the check"
+assert_contains "$log" 'apache2ctl -M'
+assert_contains "$log" 'fail2ban-client -t'
+assert_contains "$log" 'systemctl is-active --quiet fail2ban'
 assert_contains "$log" 'php-fpm8.3 -t'
 assert_contains "$log" 'systemctl is-active --quiet mysql'
 assert_contains "$log" "--resolve $g:80:127.0.0.1"
@@ -439,12 +468,67 @@ provisioned
 : >"$STUB_DIR/not-ready"
 refused nosync 'timed out'
 assert_contains "$(<"$STUB_DIR/commands")" ready-for-final-sync
-rm "$STUB_DIR/not-ready"
+fixture sourcefailed local
+provisioned
+printf 'source-failed' >"$STUB_DIR/source-failed"
+refused sourcefailed 'the source server reported that the migration failed: source-failed'
+rm "$STUB_DIR/not-ready" "$STUB_DIR/source-failed"
+fixture linkdown local
+provisioned
+: >"$STUB_DIR/link-down"
+WAIT_TIMEOUT=60 MIGRATE_REMOTE_FAILURE_LIMIT=2 refused linkdown 'lost the connection to the source server while waiting for final-sync-ready (ssh: Connection timed out)'
+assert_eq 2 "$(grep -c state-get "$STUB_DIR/commands")"
+rm "$STUB_DIR/link-down"
 fixture inactive local
 provisioned
-: >"$STUB_DIR/inactive"
+printf apache2 >"$STUB_DIR/inactive"
 refused inactive 'apache2'
 rm "$STUB_DIR/inactive"
+
+# Any failed validation check stops the migration before the cutover, like the inactive service above.
+fixture validation local
+provisioned
+pull _migrate_target_validate || fail "validation failed: $(<"$case_dir/out")"
+invalid() { # STUB_FILE CONTENT EXPECTED_MESSAGE
+  printf '%s' "$2" >"$STUB_DIR/$1"
+  assert_exit_code 1 pull _migrate_target_validate
+  assert_contains "$(<"$case_dir/out")" "$3"
+  rm "$STUB_DIR/$1"
+}
+invalid no-module security2 'ModSecurity is not loaded'
+invalid no-module ssl_module 'the SSL module is not loaded'
+invalid fail2ban-bad '' 'validation failed: fail2ban'
+invalid inactive fail2ban 'fail2ban is not active'
+invalid sshd-bad '' 'validation failed: SSH configuration'
+for code in 200 301 403 500 000; do invalid smoke "$code" "returned $code instead of the maintenance page"; done
+for family in 4 6; do
+  : >"$FIREWALL_RULES_DIR/rules.v$family"
+  assert_exit_code 1 pull _migrate_target_validate
+  assert_contains "$(<"$case_dir/out")" "no saved IPv$family firewall rules"
+  printf '*filter\n' >"$FIREWALL_RULES_DIR/rules.v$family"
+done
+
+# Host keys that sshd rejects are never activated.
+fixture badkeys local
+provisioned
+: >"$STUB_DIR/sshd-bad"
+refused badkeys 'sshd rejects its configuration with the copied SSH host keys'
+assert_not_contains "$(<"$STUB_LOG")" 'systemctl reload ssh'
+rm "$STUB_DIR/sshd-bad"
+
+# Deploys without a key are only announced; a symlinked .ssh directory is refused.
+fixture nokey local
+MIGRATE_PAYLOAD[SOURCE_PATHS]=$(grep -v /var/www/ <<<"${MIGRATE_PAYLOAD[SOURCE_PATHS]}")
+provisioned
+pull || fail "pull failed: $(<"$case_dir/out")"
+assert_contains "$(<"$case_dir/out")" 'WARNING: the source has no deploy key'
+[[ ! -e "$root/var/www" ]] || fail "created a deploy directory without files"
+fixture linkedkey local
+provisioned
+mkdir -p "$root/var/www"
+ln -s "$work/elsewhere" "$root/var/www/.ssh"
+refused linkedkey 'refusing to write through a symlink'
+[[ -z "$(ls -A "$work/elsewhere")" ]] || fail "wrote through a symlink"
 fixture partial local
 provisioned
 unset 'SITE_ENV_DOMAIN[static.org:staging]'

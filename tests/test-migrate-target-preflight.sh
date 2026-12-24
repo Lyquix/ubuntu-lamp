@@ -10,6 +10,7 @@ repo=$PWD
 . scripts/lib/24.04/common.sh
 . scripts/lib/24.04/setup/migrate-common.sh
 . scripts/lib/24.04/setup/migrate-target.sh
+. tests/migrate-fixture.sh
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 # Static launcher guarantees: no resume flags/session-id CLI, accepts --migrate only.
@@ -101,7 +102,10 @@ case "$cmd" in
   'site-migrate-gateway state-set failed '* | 'site-migrate-gateway state-set aborted '*)
     [[ ! -f "$STUB_DIR/report-fails" ]] || exit 255 ;;
   'site-migrate-gateway state-set '*) ;;
-  'site-migrate-gateway state-get config-ready') [[ -f "$STUB_DIR/not-ready" ]] && exit 1; printf 'ready' ;;
+  'site-migrate-gateway state-get '*) [[ ! -f "$STUB_DIR/link-down" ]] || { echo 'ssh: connect to host 203.0.113.5 port 41022: Connection refused' >&2; exit 255; }
+    state=${cmd##* }
+    if [[ "$state" == config-ready ]]; then [[ ! -f "$STUB_DIR/not-ready" ]] || exit 1; printf 'ready'
+    else cat "$STUB_DIR/source-$state" 2>/dev/null; fi ;;
   'site-migrate-gateway payload-get config.payload') cat "$STUB_DIR/payload" ;;
   *) exit 1 ;;
 esac
@@ -147,16 +151,19 @@ assert_exit_code 1 migrate_target_remote "$work/remote/s" 'site-migrate-gateway 
 
 # --- Preflight ----------------------------------------------------------------------------------------------------
 manifest=$(migrate_manifest_encode 203.0.113.5 41022 lyquix-mig-0011aabb "$password" SHA256:abcDEF)
-payload() { # SETUP_VERSION SOURCE_UBUNTU
-  rm -f "$STUB_DIR/payload"
-  migrate_payload_begin "$STUB_DIR/payload"
-  migrate_payload_add SETUP_VERSION "$1"
-  migrate_payload_add UBUNTU_RELEASE "$2"
-  migrate_payload_add HOSTNAME web01
-  migrate_payload_add SITE_GROUPS example.com
-  migrate_payload_add MYSQL_CNF_PASSWORD payload-secret
-  migrate_payload_end "$STUB_DIR/payload"
-}
+# What a source server exports, with the paths of a real one.
+payload() ( # SETUP_VERSION SOURCE_UBUNTU [VARIABLE=VALUE...]
+  migrate_fixture_source "$work"
+  SETUP_VERSION=$1 UBUNTU_RELEASE=$2
+  SOURCE_SIZES=$'1000000|/srv/www\n500000|/var/backups/lyquix' DB_SIZE_KB=100000
+  shift 2
+  for assignment in "$@"; do printf -v "${assignment%%=*}" '%s' "${assignment#*=}"; done
+  _migrate_payload_source_paths() { printf '/srv/www\n/var/backups/lyquix\n'; }
+  rm -rf "$STUB_DIR/export"
+  migrate_payload_export "$STUB_DIR/export" 0
+  mv -f "$STUB_DIR/export/config.payload" "$STUB_DIR/payload"
+)
+migrate_fixture_checks "$work"
 preflight() ( # NAME ANSWER -> runs the preflight in its own state and setup parents; output in $case_dir/out
   case_dir="$work/pf/$1"
   mkdir -p "$case_dir/setup"
@@ -164,7 +171,7 @@ preflight() ( # NAME ANSWER -> runs the preflight in its own state and setup par
   export MIGRATE_STATE_ROOT="$case_dir/state" SETUP_PARENT_DIR="$case_dir/setup" FP_FILE="$work/fp1" \
     MIGRATE_SSH_KEYGEN_BIN="$work/fpstub" MIGRATE_SSH_KEYSCAN_BIN="$work/bin/ssh-keyscan" \
     MIGRATE_TARGET_SETUP_ENV="$work/etc/absent" SITE_ROOT="$work/www" OS_RELEASE="$work/os2404" \
-    MIGRATE_WAIT_TIMEOUT=1 MIGRATE_POLL_INTERVAL=0.1 MIGRATE_LOCK_FILE="$work/lock"
+    MIGRATE_WAIT_TIMEOUT="${WAIT_TIMEOUT:-1}" MIGRATE_POLL_INTERVAL=0.1 MIGRATE_LOCK_FILE="$work/lock"
   : >"$STUB_DIR/ssh.commands"
   LYQUIX_SETUP_VERSION=6.0.0
   rc=0
@@ -267,7 +274,44 @@ payload 6.0.0 24.04
 preflight timeout y
 assert_clean timeout 1
 assert_eq 'failed timeout' "$(reported)"
+# The source gave up while this server was waiting for it.
+for state in failed aborted; do
+  printf 'source-reason' >"$STUB_DIR/source-$state"
+  preflight "source-$state" y
+  assert_clean "source-$state" 1
+  assert_contains "$(<"$work/pf/source-$state/out")" "the source server reported that the migration $state: source-reason"
+  assert_eq 'failed source-stopped' "$(reported)"
+  rm "$STUB_DIR/source-$state"
+done
 rm "$STUB_DIR/not-ready"
+# A lost connection ends the wait after a few attempts and shows what ssh said.
+: >"$STUB_DIR/link-down"
+WAIT_TIMEOUT=60 MIGRATE_REMOTE_FAILURE_LIMIT=3 preflight link y
+assert_clean link 1
+assert_contains "$(<"$work/pf/link/out")" 'lost the connection to the source server while waiting for config-ready'
+assert_contains "$(<"$work/pf/link/out")" 'port 41022: Connection refused'
+assert_eq 3 "$(grep -c 'state-get config-ready' "$STUB_DIR/ssh.commands")"
+rm "$STUB_DIR/link-down"
+
+# A configuration that cannot be provisioned is refused before the confirmation.
+refused() { # NAME EXPECTED_MESSAGE REASON
+  preflight "$1" y
+  assert_clean "$1" 1
+  assert_contains "$(<"$work/pf/$1/out")" "$2"
+  assert_not_contains "$(<"$work/pf/$1/out")" 'Setup release:'
+  assert_eq "failed $3" "$(reported)"
+}
+payload 6.0.0 24.04 HOSTNAME=web1.example.com
+refused fqdn 'single lowercase label' payload-invalid
+payload 6.0.0 24.04 'SITE_GROUP_ENVIRONMENTS[example.com]=production'
+refused incomplete 'has no staging environment' payload-invalid
+payload 6.0.0 24.04 MYSQL_MODE=remote
+refused mode 'invalid MYSQL_MODE' payload-invalid
+payload 6.0.0 24.04
+# 1.5 GB of files, twice the dump and the database, 10% and the 2 GB margin.
+FAKE_DF_KB=4077151 refused space 'not enough disk space' disk-space
+FAKE_DF_KB=4077152 preflight fits n
+assert_clean fits 0
 printf '256 SHA256:zzzZZZ test (ED25519)\n' >"$work/fp1"
 : >"$STUB_DIR/ssh.commands"
 preflight hostkey y

@@ -106,6 +106,16 @@ assert_eq 0 "$rc" "$out"
 assert_eq aborted "$(migrate_state_get "$MIGRATE_STATE_ROOT/precutover" status)"
 cleaned precutover
 
+# Two active sessions cannot be resolved automatically: an error, and nothing changes.
+source_session first config-ready
+source_session second config-ready
+: >"$STUB_LOG"
+site_migrate 'y\ny\n'
+assert_eq 1 "$rc" "$out"
+assert_contains "$out" 'multiple interrupted source migration sessions found'
+assert_eq '' "$(<"$STUB_LOG")" "ambiguous sessions changed the system"
+[[ -f "$MAINTENANCE_CONF" ]] || fail "ambiguous sessions disabled maintenance"
+
 # --- Target -------------------------------------------------------------------------------------------------------
 export MIGRATE_STATE_ROOT="$work/target-state"
 fixture="$work/fixture/ubuntu-lamp-6.0.0"

@@ -175,11 +175,14 @@ assert_not_contains "$opts" '--remove-source-files'
 assert_not_contains "$opts" '--protect-args'
 assert_exit_code 1 migrate_transfer_rsync_args yes 2>/dev/null
 
-excludes=$(migrate_transfer_site_excludes)
-for name in wp-config.php wp-secrets.php .htaccess '.htaccess.*' deploy-config.php deploy.php; do
-  assert_contains "$excludes"$'\n' "--exclude=*/public_html/$name"$'\n'
-done
-assert_contains "$excludes"$'\n' $'--exclude=*/.htpasswd\n'
+# Only the files the target generates for this site are excluded, at their exact place.
+base=$(printf -- '--exclude=/a.com/public_html/%s\n' .htaccess .htaccess.{404,redirects,production,staging,development})
+wp=$(printf -- '--exclude=/a.com/public_html/%s\n' wp-config.php wp-secrets.php)
+deploy=$(printf -- '--exclude=/a.com/public_html/%s\n' deploy-config.php deploy.php)
+last=--exclude=/a.com/.htpasswd
+assert_eq "$base"$'\n'"$wp"$'\n'"$deploy"$'\n'"$last" "$(migrate_transfer_site_excludes a.com 1 1)"
+assert_eq "$base"$'\n'"$wp"$'\n'"$last" "$(migrate_transfer_site_excludes a.com 1 0)"
+assert_eq "$base"$'\n'"$last" "$(migrate_transfer_site_excludes a.com 0 0)"
 
 # --- rsync pull ---
 
@@ -232,6 +235,30 @@ rc=0; out=$(RSYNC_RC=23 MIGRATE_RSYNC_BIN="$work/bin/rsync" \
 assert_eq 23 "$rc" "rsync status"
 assert_not_contains "$out" "$token"
 
+# Vanished files (status 24): one retry, then a warning on an initial copy and a failure on the final one.
+cat >"$work/bin/rsync24" <<'SH'
+#!/usr/bin/env bash
+printf 'run\n' >>"$RSYNC_RUNS"
+read -r -a codes <<<"$RSYNC_CODES"
+exit "${codes[$(wc -l <"$RSYNC_RUNS") - 1]}"
+SH
+chmod +x "$work/bin/rsync24"
+export RSYNC_RUNS="$work/rsync.runs"
+vanished() { # CODES FINAL EXPECTED_STATUS EXPECTED_RUNS EXPECTED_MESSAGE
+  : >"$RSYNC_RUNS"
+  rc=0; out=$(RSYNC_CODES=$1 MIGRATE_RSYNC_BIN="$work/bin/rsync24" \
+    migrate_transfer_pull_path "$token" /srv/www/ "$work/dest/" "$2" 2>&1) || rc=$?
+  assert_eq "$3" "$rc" "status for rsync $1, final $2"
+  assert_eq "$4" "$(wc -l <"$RSYNC_RUNS")" "runs for rsync $1, final $2"
+  assert_contains "$out" "$5"
+}
+vanished '24 0' 0 0 2 'copying it again'
+vanished '24 0' 1 0 2 'copying it again'
+vanished '24 24' 0 0 2 'WARNING: files disappeared again'
+vanished '24 24' 1 24 2 'files keep disappearing'
+vanished '24 23' 0 23 2 'copying it again'
+vanished '12' 0 12 1 ''
+
 rm -f "$RSYNC_LOG"
 for name in MIGRATE_REMOTE_USER MIGRATE_REMOTE_HOST MIGRATE_REMOTE_PORT MIGRATE_KNOWN_HOSTS; do
   rc=0; out=$(unset "$name"; MIGRATE_RSYNC_BIN="$work/bin/rsync" \
@@ -252,7 +279,14 @@ command -v rsync >/dev/null || { skip_part "rsync not installed, gateway compati
 src="$work/real/src" gw="$work/real/session"
 mkdir -p "$src/site/public_html" "$src/site-sync" "$src/update" "$gw" "$work/real/dest/site-sync"
 printf 'page\n' >"$src/site/public_html/index.php"
-printf 'secret\n' >"$src/site/public_html/wp-config.php"
+mkdir -p "$src/site/public_html/private" "$src/site/old/public_html" "$src/other/public_html"
+for name in .htpasswd public_html/wp-config.php public_html/.htaccess public_html/deploy.php; do
+  printf 'managed\n' >"$src/site/$name"
+done
+# Files with the same names that nothing regenerates.
+custom=(site/public_html/private/.htpasswd site/old/public_html/wp-config.php site/public_html/.htaccess.bak
+  other/public_html/wp-config.php other/.htpasswd)
+for name in "${custom[@]}"; do printf 'custom\n' >"$src/$name"; done
 printf 'old\n' >"$src/site-sync/old"
 printf 'old\n' >"$src/update/old"
 printf 'stale\n' >"$work/real/dest/stale"
@@ -269,11 +303,16 @@ MIGRATE_GATEWAY_COMMAND="\$*" LYQUIX_ENTRYPOINT=1 exec bash -c \\
   '. "$repo/scripts/lib/24.04/setup/migrate-gateway.sh"; migrate_gateway_main "$gw" "127.0.0.1 1 2 3"'
 SH
 chmod +x "$work/bin/ssh"
-mapfile -t excludes < <(migrate_transfer_site_excludes)
+mapfile -t excludes < <(migrate_transfer_site_excludes site 1 1)
 MIGRATE_SSH_BIN="$work/bin/ssh" migrate_transfer_pull_path "$token" "$src/" "$work/real/dest/" 1 \
   "${excludes[@]}" --exclude=/site-sync --exclude=/update
 assert_eq "page" "$(<"$work/real/dest/site/public_html/index.php")"
-[[ ! -e "$work/real/dest/site/public_html/wp-config.php" ]] || fail "excluded site file copied"
+for name in .htpasswd public_html/wp-config.php public_html/.htaccess public_html/deploy.php; do
+  [[ ! -e "$work/real/dest/site/$name" ]] || fail "generated site file copied: $name"
+done
+for name in "${custom[@]}"; do
+  assert_eq custom "$(cat "$work/real/dest/$name" 2>/dev/null)" "custom file $name"
+done
 [[ ! -e "$work/real/dest/stale" ]] || fail "final pull did not delete"
 [[ ! -e "$work/real/dest/site-sync/old" && ! -e "$work/real/dest/update" ]] || fail "excluded backups copied"
 assert_eq "kept" "$(<"$work/real/dest/site-sync/local")"

@@ -8,6 +8,7 @@ cd "$(dirname "$0")/.."
 . scripts/lib/24.04/common.sh
 . scripts/lib/24.04/setup/migrate-common.sh
 . scripts/lib/24.04/setup/migrate-source.sh
+. tests/migrate-fixture.sh
 
 work=$(mktemp -d)
 sleepers=()
@@ -196,19 +197,43 @@ migrate_source_cleanup_state "$dir"
 [[ ! -e "$dir" ]] || fail "session directory not removed"
 
 # --- Address and port ---
-printf '#!/usr/bin/env bash\nprintf "%%s\\n" "curl $*" >>"$MIGRATE_STUB_LOG"; printf "%%s" "$FAKE_CURL"\n[[ -n "$FAKE_CURL" ]]\n' >"$work/bin/curl"
+# FAKE_IMDS_TOKEN makes the service require it, as AWS does with IMDSv2.
+cat >"$work/bin/curl" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "curl $*" >>"$MIGRATE_STUB_LOG"
+if [[ "$*" == *' -X PUT '* ]]; then
+  [[ -n "${FAKE_IMDS_TOKEN:-}" && "$*" == *'X-aws-ec2-metadata-token-ttl-seconds: '*/latest/api/token ]] || exit 22
+  printf '%s' "$FAKE_IMDS_TOKEN"
+  exit 0
+fi
+if [[ -n "${FAKE_IMDS_TOKEN:-}" ]]; then
+  [[ "$*" == *' -H @- '* && "$(cat)" == "X-aws-ec2-metadata-token: $FAKE_IMDS_TOKEN" ]] || exit 22
+fi
+printf '%s' "$FAKE_CURL"
+[[ -n "$FAKE_CURL" ]]
+SH
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$FAKE_HOSTNAME_I"\n' >"$work/bin/hostname"
 chmod +x "$work/bin/curl" "$work/bin/hostname"
 export MIGRATE_CURL_BIN="$work/bin/curl" FAKE_CURL=198.51.100.20 FAKE_HOSTNAME_I='10.0.0.4 10.0.0.5'
 assert_eq src.example.com "$(MIGRATE_PUBLIC_ADDR=src.example.com migrate_source_address)"
-for bad in 'a b' $'a\nb' 'x;id'; do
+for bad in 'a b' $'a\nb' 'x;id' localhost web01 999.1.1.1 10.0.0.4 172.31.0.1 192.168.1.1 127.0.0.1 169.254.1.1 \
+  100.64.0.1 0.0.0.0 224.0.0.1 ::1 fe80::1 fd00::1 ::ffff:10.0.0.4; do
   MIGRATE_PUBLIC_ADDR=$bad assert_exit_code 1 migrate_source_address 2>/dev/null
 done
 assert_eq 198.51.100.20 "$(migrate_source_address)"
 grep -q -- '--max-time 2 http://169.254.169.254/latest/meta-data/public-ipv4' "$work/log" || fail "metadata request"
-assert_eq 10.0.0.4 "$(FAKE_CURL='' migrate_source_address)"
-assert_eq 10.0.0.4 "$(FAKE_CURL='<html> no' migrate_source_address)"
-assert_eq 192.0.2.9 "$(FAKE_CURL='' FAKE_HOSTNAME_I='' migrate_source_address <<<'192.0.2.9')"
+: >"$work/log"
+assert_eq 198.51.100.20 "$(FAKE_IMDS_TOKEN=AQAEAtoken== migrate_source_address)"
+assert_not_contains "$(<"$work/log")" AQAEAtoken
+# Interface addresses are only used when public; otherwise the operator is asked until the answer is usable.
+assert_eq 198.51.100.30 "$(FAKE_CURL='' FAKE_HOSTNAME_I='10.0.3.17 198.51.100.30' migrate_source_address)"
+assert_eq 2001:db8::5 "$(FAKE_CURL='' FAKE_HOSTNAME_I='10.0.3.17 fd00::5 2001:db8::5' migrate_source_address)"
+for metadata in '' '<html> no' 10.0.0.9; do
+  assert_eq 192.0.2.9 "$(FAKE_CURL=$metadata migrate_source_address <<<$'10.0.3.17\nnope\n\n192.0.2.9' 2>"$work/err")"
+  assert_contains "$(<"$work/err")" 'No public address was found'
+done
+assert_eq old.example.com "$(FAKE_CURL='' FAKE_HOSTNAME_I='' migrate_source_address <<<old.example.com 2>/dev/null)"
+FAKE_CURL='' assert_exit_code 1 migrate_source_address </dev/null >/dev/null 2>&1
 assert_eq 41000 "$(migrate_pick_port)"
 cat >"$work/bin/busy-ss" <<'SH'
 #!/usr/bin/env bash
@@ -219,6 +244,36 @@ chmod +x "$work/bin/busy-ss"
 assert_eq 41002 "$(MIGRATE_SS_BIN="$work/bin/busy-ss" migrate_pick_port)"
 assert_exit_code 1 env MIGRATE_SS_BIN="$work/bin/fail" bash -c \
   'LYQUIX_ENTRYPOINT=1; . scripts/lib/24.04/setup/migrate-source.sh; migrate_pick_port' 2>/dev/null
+
+# --- Local databases and disk space ---
+(
+  migrate_fixture_source "$work"
+  migrate_fixture_checks "$work"
+  migrate_source_check_databases
+  assert_eq "0 1000" "${#MIGRATE_SOURCE_UNMIGRATED[@]} $DB_SIZE_KB"
+  # Mixed server: a second, non-WordPress site has databases of its own. Control characters never reach the terminal.
+  FAKE_DATABASES='db_production db_staging db_development shop shop_\033stg' migrate_source_check_databases
+  assert_eq 'shop shop_?stg' "${MIGRATE_SOURCE_UNMIGRATED[*]}"
+  rc=0; out=$(FAKE_DATABASES='db_production db_staging' migrate_source_check_databases 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  assert_contains "$out" 'database db_development is used by a site but does not exist'
+  rc=0; out=$(FAKE_MYSQL_FAILS=1 migrate_source_check_databases 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  assert_contains "$out" 'cannot list the local MySQL databases'
+  # No WordPress site at all: every database stays behind.
+  SITE_ENV_DBNAME=()
+  FAKE_DATABASES='shop shop_stg' migrate_source_check_databases
+  assert_eq "shop shop_stg 0" "${MIGRATE_SOURCE_UNMIGRATED[*]} $DB_SIZE_KB"
+  MYSQL_MODE=external FAKE_MYSQL_FAILS=1 migrate_source_check_databases
+  assert_eq 0 "${#MIGRATE_SOURCE_UNMIGRATED[@]}"
+
+  # Sizes on one filesystem add up; 10% and the margin come on top.
+  FAKE_DF_KB=3400 migrate_check_disk_space 100 "$work/absent/deep" 1000 "$work" 2000
+  rc=0; out=$(FAKE_DF_KB=3399 migrate_check_disk_space 100 "$work/absent/deep" 1000 "$work" 2000 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  assert_contains "$out" 'not enough disk space on /'
+  FAKE_DF_KB=- assert_exit_code 1 migrate_check_disk_space 0 "$work" 0 2>/dev/null
+)
 
 # --- Update preflight ---
 cat >"$work/bin/dry-run" <<'SH'

@@ -66,6 +66,8 @@ migrate_find_interrupted_session() { # ROLE -> print compatible session dirs
   (( found )) || return 1
 }
 
+# Returns 0 to continue the session in MIGRATE_RESUME_DIR, 1 when the operator declines, 2 when there is none and 3
+# when several exist, which has to be resolved by hand.
 migrate_prompt_resume() { # ROLE
   local role=$1 matches=() dir milestone release
   MIGRATE_RESUME_DIR=""
@@ -73,7 +75,7 @@ migrate_prompt_resume() { # ROLE
   (( ${#matches[@]} > 0 )) || return 2
   if (( ${#matches[@]} > 1 )); then
     log_error "multiple interrupted $role migration sessions found; inspect $MIGRATE_STATE_ROOT"
-    return 1
+    return 3
   fi
   dir=${matches[0]}
   milestone=$(migrate_state_get "$dir" milestone 2>/dev/null || echo unknown)
@@ -182,6 +184,40 @@ migrate_payload_load() { # FILE -> global associative MIGRATE_PAYLOAD
   declare -gA MIGRATE_PAYLOAD=()
   for seen in "${!local_payload[@]}"; do MIGRATE_PAYLOAD["$seen"]=${local_payload["$seen"]}; done
   return 0
+}
+
+# MySQL's own schemas, which are never migrated or replaced.
+migrate_mysql_system_schema() { # NAME
+  case "${1,,}" in
+    mysql | sys | information_schema | performance_schema) return 0 ;;
+  esac
+  return 1
+}
+
+# Check that the filesystems of the given paths have room for the given sizes plus 10% and MARGIN_KB each. Paths may
+# not exist yet; sizes on the same filesystem add up.
+migrate_check_disk_space() { # MARGIN_KB PATH KB [PATH KB...]
+  local margin=$1 path kb line mount required rc=0
+  local -A need=() free=()
+  shift
+  while (( $# >= 2 )); do
+    path=$1 kb=$2
+    shift 2
+    until [[ -e "$path" ]]; do path=$(dirname -- "$path"); done
+    line=$("${MIGRATE_DF_BIN:-df}" -Pk -- "$path" 2>/dev/null | awk 'NR == 2 { print $4, $6 }') || line=""
+    mount=${line#* } line=${line%% *}
+    [[ "$line" =~ ^[0-9]+$ && "$mount" == /* ]] || { log_error "cannot read the free disk space of $path"; return 1; }
+    free["$mount"]=$line
+    need["$mount"]=$(( ${need["$mount"]:-0} + 10#$kb ))
+  done
+  for mount in "${!need[@]}"; do
+    kb=${need[$mount]} line=${free[$mount]}
+    required=$(( kb + kb / 10 + margin ))
+    (( line < required )) || continue
+    log_error "not enough disk space on $mount: $(( required / 1024 )) MB needed, $(( line / 1024 )) MB free"
+    rc=1
+  done
+  return "$rc"
 }
 
 migrate_lock_acquire() {

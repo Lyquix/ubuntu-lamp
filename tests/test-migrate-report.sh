@@ -76,6 +76,15 @@ grep -q 'mytask.sh' "$work/report" || fail "unmanaged crontab line missing"
 assert_file_mode "$work/report.log" 600
 assert_contains "$(<"$work/report.log")" 'mytask.sh'
 
+# Databases that stay behind get their own section in the report and the log.
+migrate_report_append_databases "$work/report" "$work/report.log"
+assert_not_contains "$(<"$work/report")" 'Databases that are not migrated'
+out=$(migrate_report_append_databases "$work/report" "$work/report.log" shop $'odd\033name')
+for text in "$out" "$(<"$work/report")" "$(<"$work/report.log")"; do
+  assert_contains "$text" $'== Databases that are not migrated ==\nshop\nodd?name'
+done
+assert_file_mode "$work/report" 600
+
 # Secrets in the common command-line and URL forms never survive redaction.
 for line in \
   'PASSWORD="hunter2 hunter2"' \

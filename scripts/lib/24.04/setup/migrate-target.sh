@@ -17,7 +17,10 @@
 #   MIGRATE_ROOT_AUTHORIZED_KEYS, MIGRATE_SNAP_BIN, MIGRATE_CERTBOT_BIN, MIGRATE_CERTBOT_LINK,
 #   MIGRATE_FEATURES_ENV, MIGRATE_APACHE_SITES_DIR, MIGRATE_WEB_OWNER, MIGRATE_WPCLI_CONFIG_DIR,
 #   MIGRATE_TARGET_ROOT (prefix of the copied paths), MIGRATE_ROOT_OWNER, MIGRATE_SSH_DIR, MIGRATE_SYSTEMCTL_BIN,
-#   MIGRATE_PHP_FPM_BIN, MIGRATE_MYSQL_BIN, MYSQL_CNF, MIGRATE_SKIP_CRON_RENDER, SETUP_ENV_FILE
+#   MIGRATE_PHP_FPM_BIN, MIGRATE_MYSQL_BIN, MYSQL_CNF, MIGRATE_SKIP_CRON_RENDER, SETUP_ENV_FILE,
+#   MIGRATE_REMOTE_FAILURE_LIMIT (failed connections in a row before giving up on the source),
+#   MIGRATE_DF_BIN, MIGRATE_DISK_MARGIN_KB (free space required besides the copied data), MIGRATE_WWW_HOME,
+#   MIGRATE_SSHD_BIN, MIGRATE_SSHD_RUN_DIR, SECURITY_FAIL2BAN_CLIENT, FIREWALL_RULES_DIR
 
 # Entry-point guard: executable entry points set LYQUIX_ENTRYPOINT=1 before sourcing libraries.
 if [[ "${BASH_SOURCE[0]}" == "$0" || "${LYQUIX_ENTRYPOINT:-}" != 1 ]]; then
@@ -38,12 +41,23 @@ if ! declare -F ubuntu_release_effective >/dev/null 2>&1; then
   # shellcheck source=../versioning.sh
   . "$_MIGRATE_TARGET_LIB_DIR/../versioning.sh"
 fi
+if ! declare -F migrate_payload_validate >/dev/null 2>&1; then
+  # shellcheck source=migrate-payload.sh
+  . "$_MIGRATE_TARGET_LIB_DIR/migrate-payload.sh"
+fi
 
 MIGRATE_TARGET_DIR=""
 _MIGRATE_TARGET_REASON=""
 _MIGRATE_TARGET_PREV_EXIT=""
 _MIGRATE_TARGET_REPO_WARNING="Update and commit the generated site files in each site repository\
  (especially rotated secrets) before the next deploy."
+
+# Log a warning that is repeated before the cutover and in the final summary.
+_migrate_target_warn() { # MESSAGE
+  declare -p WARNINGS >/dev/null 2>&1 || declare -ga WARNINGS=()
+  WARNINGS+=("$1")
+  log_error "WARNING: $1"
+}
 
 # --- Host checks ---
 
@@ -137,12 +151,53 @@ migrate_target_remote() { # SSHDIR COMMAND
   )
 }
 
+# Poll the source for the control state NAME. Also returns 1 when the source reports that it stopped, after
+# MIGRATE_REMOTE_FAILURE_LIMIT failed connections in a row, and after TIMEOUT seconds.
+_migrate_target_wait_source() { # DIR NAME TIMEOUT INTERVAL
+  local dir=$1 name=$2 timeout=$3 interval=$4 start=$SECONDS failures=0 limit=${MIGRATE_REMOTE_FAILURE_LIMIT:-5}
+  local errors state out rc last=""
+  errors=$(umask 077; mktemp "$dir/.ssh-error.XXXXXX") || return 1
+  while :; do
+    for state in "$name" failed aborted; do
+      rc=0
+      out=$(migrate_target_remote "$dir" "site-migrate-gateway state-get $state" 2>"$errors") || rc=$?
+      if (( rc == 0 )) && [[ -n "$out" ]]; then
+        rm -f "$errors"
+        [[ "$state" != "$name" ]] || return 0
+        [[ "$out" =~ ^[A-Za-z0-9._:-]{1,120}$ ]] || out="no reason given"
+        _MIGRATE_TARGET_REASON=source-stopped
+        log_error "the source server reported that the migration $state: $out"
+        return 1
+      fi
+      # The gateway answers 1 for a state that is not set; ssh fails with 255.
+      if (( rc > 1 )); then
+        failures=$((failures + 1))
+        last=$(tail -n 1 -- "$errors" | tr -d '[:cntrl:]' | cut -c 1-300)
+        break
+      fi
+      failures=0 last=""
+    done
+    if (( failures >= limit )); then
+      rm -f "$errors"
+      _MIGRATE_TARGET_REASON=connection-lost
+      log_error "lost the connection to the source server while waiting for $name (${last:-no error message})"
+      return 1
+    fi
+    if (( SECONDS - start >= timeout )); then
+      rm -f "$errors"
+      log_error "timed out waiting for the source: $name${last:+ (last connection error: $last)}"
+      return 1
+    fi
+    sleep "$interval"
+  done
+}
+
 # --- Preflight ---
 
 # Create the session, verify the source and fetch its payload. The session stays in status "preparing", so it is
 # not offered for resume, until the operator confirms.
 _migrate_target_connect() { # DIR
-  local dir=$1 host=$MIGRATE_MANIFEST_HOST port=$MIGRATE_MANIFEST_PORT scan token name release start out tmp
+  local dir=$1 host=$MIGRATE_MANIFEST_HOST port=$MIGRATE_MANIFEST_PORT scan token name release tmp
   migrate_state_init "$dir" target "$LYQUIX_SETUP_VERSION" && migrate_state_set "$dir" status preparing \
     && migrate_state_set "$dir" remote_host "$host" && migrate_state_set "$dir" remote_port "$port" \
     && migrate_state_set "$dir" remote_user "$MIGRATE_MANIFEST_USER" \
@@ -178,13 +233,7 @@ _migrate_target_connect() { # DIR
   migrate_target_remote "$dir" "site-migrate-gateway state-set connected ${name:-target}:ubuntu:$release" \
     || { log_error "cannot report to the source server"; return 1; }
   _MIGRATE_TARGET_REASON=timeout
-  start=$SECONDS
-  until out=$(migrate_target_remote "$dir" 'site-migrate-gateway state-get config-ready' 2>/dev/null) \
-    && [[ -n "$out" ]]; do
-    (( SECONDS - start < ${MIGRATE_WAIT_TIMEOUT:-300} )) \
-      || { log_error "timed out waiting for the source configuration"; return 1; }
-    sleep "${MIGRATE_POLL_INTERVAL:-2}"
-  done
+  _migrate_target_wait_source "$dir" config-ready "${MIGRATE_WAIT_TIMEOUT:-300}" "${MIGRATE_POLL_INTERVAL:-2}" || return 1
 
   _MIGRATE_TARGET_REASON=payload-fetch
   tmp=$(umask 077; mktemp "$dir/.config.XXXXXX") || return 1
@@ -223,6 +272,27 @@ _migrate_target_compatible() {
   _MIGRATE_TARGET_REASON=payload-invalid
   [[ ! "$source" =~ ^[0-9]{2}\.[0-9]{2}$ ]] || _MIGRATE_TARGET_REASON=older-target
   migrate_target_target_os_ok "$source"
+}
+
+# Everything provisioning and the copy will rely on, checked while this server is still unchanged.
+_migrate_target_check_payload() {
+  _MIGRATE_TARGET_REASON=payload-invalid
+  migrate_payload_validate || return 1
+  migrate_payload_has_source_path /srv/www || { log_error "the source did not report /srv/www"; return 1; }
+  _MIGRATE_TARGET_REASON=disk-space
+  _migrate_target_check_disk
+}
+
+# The initial and the final database dump exist side by side for a moment. The other paths are listed for the margin,
+# which covers packages, logs and the generated files.
+_migrate_target_check_disk() {
+  local root=${MIGRATE_TARGET_ROOT:-} record
+  local -a sizes=(/usr 0 /etc 0 "${SETUP_PARENT_DIR:-/root}" 0 "$MIGRATE_STATE_ROOT" "$(( 2 * 10#$DB_SIZE_KB ))"
+    /var/lib/mysql "$DB_SIZE_KB")
+  while IFS= read -r record; do
+    if [[ -n "$record" ]]; then sizes+=("${root%/}${record#*|}" "${record%%|*}"); fi
+  done <<<"$SOURCE_SIZES"
+  migrate_check_disk_space "${MIGRATE_DISK_MARGIN_KB:-2097152}" "${sizes[@]}"
 }
 
 # Best effort: tell the source this migration stopped, so it restores service instead of waiting. Only possible
@@ -293,7 +363,7 @@ migrate_target_preflight() { # MANIFEST_B64
   trap "_migrate_target_interrupted ${dir@Q} 129" HUP
   trap "_migrate_target_interrupted ${dir@Q} 130" INT
   trap "_migrate_target_interrupted ${dir@Q} 143" TERM
-  if _migrate_target_connect "$dir" && _migrate_target_compatible; then
+  if _migrate_target_connect "$dir" && _migrate_target_compatible && _migrate_target_check_payload; then
     _migrate_target_summary
     if ask_yes_no "Provision this server and migrate these sites now?" n; then
       _MIGRATE_TARGET_REASON=local-state
@@ -322,220 +392,21 @@ migrate_target_preflight() { # MANIFEST_B64
   MIGRATE_TARGET_DIR=$dir
 }
 
-# --- Payload ---
-
-_migrate_target_require_sites() {
-  declare -F sites_render_vhost >/dev/null 2>&1 && return 0
-  # shellcheck source=sites.sh
-  . "$_MIGRATE_TARGET_LIB_DIR/sites.sh"
-}
-
-_migrate_target_require_tailnet() {
-  declare -F validate_tailnet_authkey >/dev/null 2>&1 && return 0
-  # shellcheck source=../tailnet.sh
-  . "$_MIGRATE_TARGET_LIB_DIR/../tailnet.sh"
-}
-
-# Set REPLY to the payload value of KEY after checking it with CHECK, a regex starting with ^ or a validator
-# function. An "optional" value may be missing or empty. Errors name the key, never the value.
-_migrate_target_field() { # KEY CHECK [optional]
-  local key=$1 check=$2
-  REPLY=${MIGRATE_PAYLOAD[$key]:-}
-  if [[ -z "$REPLY" ]]; then
-    [[ "${3:-}" == optional ]] && return 0
-    log_error "migration payload: missing $key"
-    return 1
-  fi
-  if [[ "$check" == ^* ]]; then
-    [[ "$REPLY" =~ $check ]] && return 0
-  else
-    "$check" "$REPLY" && return 0
-  fi
-  log_error "migration payload: invalid $key"
-  return 1
-}
-
-# Like _migrate_target_field for a newline-separated value.
-_migrate_target_lines() { # KEY
-  REPLY=${MIGRATE_PAYLOAD[$1]:-}
-  [[ "${REPLY//$'\n'/}" != *[[:cntrl:]]* ]] || { log_error "migration payload: invalid $1"; return 1; }
-}
-
-_migrate_target_load_site() { # GROUP
-  local group=$1 env key name domain_seen
-  local text='^[^[:cntrl:]]+$' flag='^[01]$'
-  _migrate_target_field "SITE_GROUP_ENVIRONMENTS:$group" '^(production|staging|development)( (production|staging|development))*$' \
-    || return 1
-  SITE_GROUP_ENVIRONMENTS["$group"]=$REPLY
-  _migrate_target_field "SITE_GROUP_CANONICAL:$group" validate_domain optional || return 1
-  SITE_GROUP_CANONICAL["$group"]=$REPLY
-  _migrate_target_field "SITE_GROUP_WORDPRESS:$group" "$flag" || return 1
-  SITE_GROUP_WORDPRESS["$group"]=$REPLY
-  _migrate_target_field "SITE_GROUP_DEPLOY_ENABLED:$group" "$flag" || return 1
-  SITE_GROUP_DEPLOY_ENABLED["$group"]=$REPLY
-  _migrate_target_field "SITE_GROUP_DEPLOY_DISABLED:$group" '^(true|false)$' optional || return 1
-  SITE_GROUP_DEPLOY_DISABLED["$group"]=${REPLY:-false}
-  name=optional
-  [[ "${SITE_GROUP_DEPLOY_ENABLED[$group]}" == 0 ]] || name=""
-  _migrate_target_field "SITE_GROUP_DEPLOY_REPO:$group" '^[^-[:space:][:cntrl:]][^[:space:][:cntrl:]]*$' "$name" || return 1
-  SITE_GROUP_DEPLOY_REPO["$group"]=$REPLY
-  _migrate_target_field "SITE_GROUP_HTUSER:$group" '^[^:[:space:][:cntrl:]]+$' || return 1
-  SITE_GROUP_HTUSER["$group"]=$REPLY
-  _migrate_target_field "SITE_GROUP_HTPASS:$group" "$text" optional || return 1
-  [[ -z "$REPLY" ]] || SITE_GROUP_HTPASS["$group"]=$REPLY
-  for name in "${_SITES_SALT_NAMES[@]}"; do
-    _migrate_target_field "SITE_GROUP_SALT:$group:$name" "$text" optional || return 1
-    [[ -z "$REPLY" ]] || SITE_GROUP_SALT["$group:$name"]=$REPLY
-  done
-
-  for env in ${SITE_GROUP_ENVIRONMENTS[$group]}; do
-    key="$group:$env"
-    _migrate_target_field "SITE_ENV_DOMAIN:$key" validate_domain || return 1
-    for domain_seen in "${SITE_ENV_DOMAIN[@]}"; do
-      [[ "$domain_seen" != "$REPLY" ]] || { log_error "migration payload: duplicate SITE_ENV_DOMAIN:$key"; return 1; }
-    done
-    SITE_ENV_DOMAIN["$key"]=$REPLY
-    if [[ "${SITE_GROUP_WORDPRESS[$group]}" == 1 ]]; then
-      # Local names go into SQL; an external server's names are only copied and may use other characters.
-      if [[ "$MYSQL_MODE" == local ]]; then
-        _migrate_target_field "SITE_ENV_DBNAME:$key" validate_db_identifier || return 1
-        SITE_ENV_DBNAME["$key"]=$REPLY
-        _migrate_target_field "SITE_ENV_DBUSER:$key" validate_db_username || return 1
-        SITE_ENV_DBUSER["$key"]=$REPLY
-      else
-        _migrate_target_field "SITE_ENV_DBNAME:$key" "$text" || return 1
-        SITE_ENV_DBNAME["$key"]=$REPLY
-        _migrate_target_field "SITE_ENV_DBUSER:$key" "$text" || return 1
-        SITE_ENV_DBUSER["$key"]=$REPLY
-      fi
-      _migrate_target_field "SITE_ENV_DBPASS:$key" "$text" optional || return 1
-      [[ -z "$REPLY" ]] || SITE_ENV_DBPASS["$key"]=$REPLY
-      _migrate_target_field "SITE_ENV_DBHOST:$key" '^[A-Za-z0-9._:-]+$' optional || return 1
-      if [[ -z "$REPLY" ]]; then
-        if [[ "$MYSQL_MODE" == local ]]; then REPLY=localhost
-        else REPLY=$(mysql_db_host_value "$MYSQL_CNF_HOST" "$MYSQL_CNF_PORT")
-        fi
-      fi
-      SITE_ENV_DBHOST["$key"]=$REPLY
-    fi
-    [[ "${SITE_GROUP_DEPLOY_ENABLED[$group]}" == 1 ]] || continue
-    _migrate_target_field "SITE_ENV_DEPLOY_BRANCH:$key" '^[A-Za-z0-9._/@#+=][A-Za-z0-9._/@#+=-]*$' || return 1
-    SITE_ENV_DEPLOY_BRANCH["$key"]=$REPLY
-    _migrate_target_field "SITE_ENV_DEPLOY_TOKEN:$key" '^[A-Za-z0-9._~+/=-]+$' optional || return 1
-    [[ -z "$REPLY" ]] || SITE_ENV_DEPLOY_TOKEN["$key"]=$REPLY
-  done
-}
-
-_migrate_target_load_access() {
-  local line user
-  TAILNET_LOGIN_SERVER="" TAILNET_CIDR4="" TAILNET_CIDR6="" TAILNET_USER="" TAILNET_EXTRA_USERS=""
-  TAILNET_SSH_EXTRA_USERS="" TAILNET_USER_PASSWORD_HASH="" TAILNET_ROOT_PASSWORD_HASH="" ROOT_AUTHORIZED_KEYS=""
-  TAILNET_KEYS=()
-  _migrate_target_field TAILNET_ROOT_PASSWORD_HASH _tailnet_password_hash_valid optional || return 1
-  TAILNET_ROOT_PASSWORD_HASH=$REPLY
-  _migrate_target_lines ROOT_AUTHORIZED_KEYS || return 1
-  while IFS= read -r line; do
-    [[ -n "$line" ]] || continue
-    [[ "$line" =~ ^(ssh-|ecdsa-|sk-) ]] || { log_error "migration payload: invalid ROOT_AUTHORIZED_KEYS"; return 1; }
-    ROOT_AUTHORIZED_KEYS+="${ROOT_AUTHORIZED_KEYS:+$'\n'}$line"
-  done <<<"$REPLY"
-  [[ "$USE_TAILNET" == 1 ]] || return 0
-
-  _migrate_target_field TAILNET_LOGIN_SERVER validate_tailnet_login_server || return 1
-  TAILNET_LOGIN_SERVER=$REPLY
-  _migrate_target_field TAILNET_CIDR4 '^[0-9./]+$' && validate_cidr "$REPLY" 4 \
-    || { log_error "migration payload: invalid TAILNET_CIDR4"; return 1; }
-  TAILNET_CIDR4=$REPLY
-  _migrate_target_field TAILNET_CIDR6 '^[0-9A-Fa-f:./]+$' && validate_cidr "$REPLY" 6 \
-    || { log_error "migration payload: invalid TAILNET_CIDR6"; return 1; }
-  TAILNET_CIDR6=$REPLY
-  _migrate_target_field TAILNET_USER validate_tailnet_username || return 1
-  TAILNET_USER=$REPLY
-  _migrate_target_field TAILNET_USER_PASSWORD_HASH _tailnet_password_hash_valid || return 1
-  TAILNET_USER_PASSWORD_HASH=$REPLY
-  _migrate_target_field TAILNET_EXTRA_USERS '^[a-z0-9_ -]+$' optional || return 1
-  TAILNET_EXTRA_USERS=$REPLY TAILNET_SSH_EXTRA_USERS=$REPLY
-  for user in $TAILNET_EXTRA_USERS; do
-    validate_tailnet_username "$user" || { log_error "migration payload: invalid TAILNET_EXTRA_USERS"; return 1; }
-  done
-  _migrate_target_lines TAILNET_KEYS || return 1
-  while IFS= read -r line; do
-    [[ -n "$line" ]] || continue
-    validate_tailnet_pubkey "$line" || { log_error "migration payload: invalid TAILNET_KEYS"; return 1; }
-    TAILNET_KEYS+=("$line")
-  done <<<"$REPLY"
-  (( ${#TAILNET_KEYS[@]} > 0 )) || { log_error "migration payload: missing TAILNET_KEYS"; return 1; }
-}
-
-# Fill the globals read by the shared setup modules from MIGRATE_PAYLOAD. Secrets stay in plaintext in the SITE_*
-# arrays; which of them must be present is checked by migrate_target_prepare_secrets.
-migrate_target_load_payload_arrays() {
-  local group flag='^[01]$' text='^[^[:cntrl:]]+$'
-  # Sourced before the arrays are filled: sourcing sites.sh resets them.
-  _migrate_target_require_sites && _migrate_target_require_tailnet || return 1
-  SITE_GROUPS=()
-  SITE_GROUP_ENVIRONMENTS=() SITE_GROUP_CANONICAL=() SITE_GROUP_WORDPRESS=() SITE_GROUP_SALT=()
-  SITE_GROUP_DEPLOY_ENABLED=() SITE_GROUP_DEPLOY_REPO=() SITE_GROUP_DEPLOY_DISABLED=()
-  SITE_GROUP_HTUSER=() SITE_GROUP_HTPASS=()
-  SITE_ENV_DOMAIN=() SITE_ENV_DOCROOT=()
-  SITE_ENV_DBNAME=() SITE_ENV_DBUSER=() SITE_ENV_DBPASS=() SITE_ENV_DBHOST=()
-  SITE_ENV_DEPLOY_BRANCH=() SITE_ENV_DEPLOY_TOKEN=()
-
-  _migrate_target_field SETUP_VERSION "$text" || return 1; SETUP_VERSION=$REPLY
-  _migrate_target_field UBUNTU_RELEASE '^[0-9]{2}\.[0-9]{2}$' || return 1; UBUNTU_RELEASE=$REPLY
-  _migrate_target_field CONFIGURE_WORDPRESS "$flag" || return 1; CONFIGURE_WORDPRESS=$REPLY
-  _migrate_target_field MYSQL_MODE '^(local|external)$' || return 1; MYSQL_MODE=$REPLY
-  _migrate_target_field USE_TAILNET "$flag" || return 1; USE_TAILNET=$REPLY
-  _migrate_target_field DEPLOY_ENABLED "$flag" || return 1; DEPLOY_ENABLED=$REPLY
-  _migrate_target_field ROTATE "$flag" || return 1; ROTATE=$REPLY
-  _migrate_target_field HOSTNAME validate_tailnet_hostname || return 1; HOSTNAME=$REPLY
-  _migrate_target_field TIMEZONE '^[A-Za-z0-9_+./-]+$' || return 1; TIMEZONE=$REPLY
-  _migrate_target_field MYSQL_CNF_HOST '^[A-Za-z0-9._:-]+$' || return 1; MYSQL_CNF_HOST=$REPLY
-  _migrate_target_field MYSQL_CNF_PORT valid_tcp_port || return 1; MYSQL_CNF_PORT=$REPLY
-  _migrate_target_field MYSQL_CNF_USER '^[A-Za-z0-9._@-]+$' || return 1; MYSQL_CNF_USER=$REPLY
-  _migrate_target_field MYSQL_CNF_PASSWORD "$text" || return 1; MYSQL_CNF_PASSWORD=$REPLY
-  _migrate_target_lines SSL_VHOSTS || return 1; SSL_VHOSTS=$REPLY
-  _migrate_target_lines SOURCE_PATHS || return 1; SOURCE_PATHS=$REPLY
-
-  _migrate_target_lines SITE_GROUPS || return 1
-  while IFS= read -r group; do
-    [[ -n "$group" ]] || continue
-    [[ "$group" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && " ${SITE_GROUPS[*]} " != *" $group "* ]] \
-      || { log_error "migration payload: invalid SITE_GROUPS"; return 1; }
-    SITE_GROUPS+=("$group")
-  done <<<"$REPLY"
-  SITE_GROUP_COUNT=${#SITE_GROUPS[@]}
-  (( SITE_GROUP_COUNT > 0 )) && [[ "${MIGRATE_PAYLOAD[SITE_GROUP_COUNT]:-}" == "$SITE_GROUP_COUNT" ]] \
-    || { log_error "migration payload: invalid SITE_GROUPS or SITE_GROUP_COUNT"; return 1; }
-  for group in "${SITE_GROUPS[@]}"; do
-    _migrate_target_load_site "$group" || return 1
-  done
-  _migrate_target_load_access
-}
-
 # --- Secrets ---
-
-_migrate_target_require_secret() { # VALUE KEY
-  [[ -n "$1" ]] || { log_error "migration payload: missing $2"; return 1; }
-}
 
 # Apply the rotation choice to the loaded arrays. An external server's database passwords are never changed.
 migrate_target_prepare_secrets() {
   local group env key name value salts="" password
   local -A new_salts=() user_passwords=()
-  _migrate_target_require_sites || return 1
-  [[ "${ROTATE:-}" == 0 || "${ROTATE:-}" == 1 ]] || { log_error "payload arrays are not loaded"; return 1; }
+  migrate_payload_check_secrets || return 1
+  [[ "$ROTATE" == 1 ]] || return 0
 
   for group in "${SITE_GROUPS[@]}"; do
-    if [[ "$ROTATE" == 1 ]]; then
-      password=$(rand_hex 8) || return 1
-      SITE_GROUP_HTPASS["$group"]=$password
-    else
-      _migrate_target_require_secret "${SITE_GROUP_HTPASS[$group]:-}" "SITE_GROUP_HTPASS:$group" || return 1
-    fi
+    password=$(rand_hex 8) || return 1
+    SITE_GROUP_HTPASS["$group"]=$password
 
     if [[ "${SITE_GROUP_WORDPRESS[$group]}" == 1 ]]; then
-      if [[ "$ROTATE" == 1 && -z "$salts" ]]; then
+      if [[ -z "$salts" ]]; then
         salts=$("${MIGRATE_CURL_BIN:-curl}" -fsS https://api.wordpress.org/secret-key/1.1/salt/) \
           || { log_error "cannot download WordPress salts"; return 1; }
         for name in "${_SITES_SALT_NAMES[@]}"; do
@@ -544,37 +415,23 @@ migrate_target_prepare_secrets() {
           new_salts["$name"]=$value
         done
       fi
-      for name in "${_SITES_SALT_NAMES[@]}"; do
-        if [[ "$ROTATE" == 1 ]]; then
-          SITE_GROUP_SALT["$group:$name"]=${new_salts[$name]}
-        else
-          _migrate_target_require_secret "${SITE_GROUP_SALT[$group:$name]:-}" "SITE_GROUP_SALT:$group:$name" || return 1
-        fi
-      done
+      for name in "${_SITES_SALT_NAMES[@]}"; do SITE_GROUP_SALT["$group:$name"]=${new_salts[$name]}; done
     fi
 
     for env in ${SITE_GROUP_ENVIRONMENTS[$group]}; do
       key="$group:$env"
-      if [[ "${SITE_GROUP_WORDPRESS[$group]}" == 1 ]]; then
-        if [[ "$ROTATE" == 1 && "$MYSQL_MODE" == local ]]; then
-          # Environments that share a MySQL account must keep sharing its password.
-          name=${SITE_ENV_DBUSER[$key]}
-          if [[ -z "${user_passwords[$name]:-}" ]]; then
-            password=$(rand_hex 16) || return 1
-            user_passwords["$name"]=$password
-          fi
-          SITE_ENV_DBPASS["$key"]=${user_passwords[$name]}
-        else
-          _migrate_target_require_secret "${SITE_ENV_DBPASS[$key]:-}" "SITE_ENV_DBPASS:$key" || return 1
+      if [[ "${SITE_GROUP_WORDPRESS[$group]}" == 1 && "$MYSQL_MODE" == local ]]; then
+        # Environments that share a MySQL account must keep sharing its password.
+        name=${SITE_ENV_DBUSER[$key]}
+        if [[ -z "${user_passwords[$name]:-}" ]]; then
+          password=$(rand_hex 16) || return 1
+          user_passwords["$name"]=$password
         fi
+        SITE_ENV_DBPASS["$key"]=${user_passwords[$name]}
       fi
       [[ "${SITE_GROUP_DEPLOY_ENABLED[$group]}" == 1 ]] || continue
-      if [[ "$ROTATE" == 1 ]]; then
-        value=$(rand_hex 32) || return 1
-        SITE_ENV_DEPLOY_TOKEN["$key"]=$value
-      else
-        _migrate_target_require_secret "${SITE_ENV_DEPLOY_TOKEN[$key]:-}" "SITE_ENV_DEPLOY_TOKEN:$key" || return 1
-      fi
+      value=$(rand_hex 32) || return 1
+      SITE_ENV_DEPLOY_TOKEN["$key"]=$value
     done
   done
 }
@@ -625,7 +482,6 @@ migrate_target_set_identity() {
 migrate_target_prompt_tailnet_authkey() {
   local key
   [[ "${USE_TAILNET:-0}" == 1 ]] || return 0
-  _migrate_target_require_tailnet || return 1
   while :; do
     read -rsp "Headscale pre-auth key (not echoed): " key || { log_error "no pre-auth key provided"; return 1; }
     printf '\n'
@@ -678,7 +534,6 @@ migrate_target_provision_sites() {
   local vhosts=${MIGRATE_APACHE_SITES_DIR:-/etc/apache2/sites-available}
   local wpcli=${MIGRATE_WPCLI_CONFIG_DIR:-/var/www/.wp-cli}
   local -a domains=()
-  _migrate_target_require_sites || return 1
   for group in "${SITE_GROUPS[@]}"; do
     for env in ${SITE_GROUP_ENVIRONMENTS[$group]}; do
       key="$group:$env"
@@ -738,6 +593,20 @@ _migrate_target_provision_databases() {
   done
 }
 
+# Check the external server with a read-only query. It may only admit the old server's address, so a failure is a
+# warning. A repeated check replaces the previous warning.
+_migrate_target_check_external_mysql() {
+  local prefix="cannot connect to the external MySQL server" warning
+  local -a kept=()
+  if declare -p WARNINGS >/dev/null 2>&1; then
+    for warning in "${WARNINGS[@]}"; do [[ "$warning" == "$prefix"* ]] || kept+=("$warning"); done
+  fi
+  WARNINGS=("${kept[@]}")
+  "${MIGRATE_MYSQL_BIN:-mysql}" --defaults-extra-file="${MYSQL_CNF:-/root/.my.cnf}" --connect-timeout=10 -e 'SELECT 1' \
+    </dev/null >/dev/null 2>&1 \
+    || _migrate_target_warn "$prefix $MYSQL_CNF_HOST:$MYSQL_CNF_PORT from this server; allow this server's address on the database server and in its firewall before the cutover, or the sites will not work"
+}
+
 # The fresh install of installer.sh without its questions, driven by MIGRATE_PAYLOAD. Production stays in
 # maintenance. Scheduled jobs are held: cron_apply_crontab and setup.env belong to the completion of the cutover,
 # once it has been verified.
@@ -763,6 +632,8 @@ migrate_target_provision() {
   assets_apply || { log_error "cannot install shared assets"; return 1; }
   packages_update_system || { log_error "cannot update system packages"; return 1; }
   packages_install_missing "${PACKAGES_UTILITIES[@]}" || { log_error "cannot install utility packages"; return 1; }
+  # Needed by the copy; minimal images do not include it.
+  packages_install_missing rsync || { log_error "cannot install rsync"; return 1; }
   packages_install_missing "${PACKAGES_UNATTENDED_UPGRADES[@]}" \
     || { log_error "cannot install unattended-upgrades"; return 1; }
   packages_install_missing "${PACKAGES_APACHE[@]}" || { log_error "cannot install Apache packages"; return 1; }
@@ -776,7 +647,7 @@ migrate_target_provision() {
   fi
 
   sizing_compute || { log_error "cannot compute server sizing"; return 1; }
-  migrate_target_load_payload_arrays && migrate_target_prepare_secrets && migrate_target_choose_encryption \
+  migrate_payload_load_arrays && migrate_target_prepare_secrets && migrate_target_choose_encryption \
     && migrate_target_set_identity || return 1
   system_apply_fresh || { log_error "failed to apply base system settings"; return 1; }
   system_apply_unattended_upgrades || { log_error "cannot configure unattended-upgrades"; return 1; }
@@ -796,8 +667,9 @@ migrate_target_provision() {
     _migrate_target_provision_databases || return 1
   else
     mysql_configure_external_connection_values "$MYSQL_CNF_HOST" "$MYSQL_CNF_PORT" "$MYSQL_CNF_USER" \
-      "$MYSQL_CNF_PASSWORD" || { log_error "cannot configure the external MySQL connection"; return 1; }
+      "$MYSQL_CNF_PASSWORD" --no-verify || { log_error "cannot configure the external MySQL connection"; return 1; }
     log_msg "External MySQL: database contents are not migrated and database passwords are not rotated."
+    _migrate_target_check_external_mysql
   fi
 
   security_apply_image_policy --fresh || { log_error "failed to apply the ImageMagick policy"; return 1; }
@@ -851,15 +723,6 @@ _migrate_target_pull() { # FUNCTION SOURCE DEST FINAL [RSYNC_ARGS...]
   ) || { log_error "cannot copy $source from the source server"; return 1; }
 }
 
-# True if the source reported PATH as existing.
-_migrate_target_has_source_path() { # PATH
-  local want=${1%/} line
-  while IFS= read -r line; do
-    [[ -z "$line" || "${line%/}" != "$want" ]] || return 0
-  done <<<"${SOURCE_PATHS:-}"
-  return 1
-}
-
 # Refuse to write through a symlink and create the missing directories. A DEST ending in / is a directory, which
 # gets MODE when it is created here.
 _migrate_target_prepare_dest() { # DEST [MODE]
@@ -872,27 +735,6 @@ _migrate_target_prepare_dest() { # DEST [MODE]
   fi
 }
 
-# Set SSL_VHOST_PATHS/SSL_VHOST_NAMES from the payload's "source_path|enabled_basename" records, rejecting a record
-# that could reach another file or replace a vhost rendered here.
-_migrate_target_ssl_records() {
-  local record path name key
-  SSL_VHOST_PATHS=() SSL_VHOST_NAMES=()
-  while IFS= read -r record; do
-    [[ -n "$record" ]] || continue
-    path=${record%%|*} name=${record#*|}
-    [[ "$record" == *'|'* && "$path" =~ ^/[A-Za-z0-9._+:/=,@-]+$ && "$path/" != */../* \
-      && "$path" != /root/lamp-setup-* && "$name" =~ ^[A-Za-z0-9._-]+\.conf$ ]] \
-      && _migrate_target_has_source_path "$path" \
-      || { log_error "migration payload: invalid SSL vhost record"; return 1; }
-    for key in "${!SITE_ENV_DOMAIN[@]}"; do
-      [[ "$name" != "${SITE_ENV_DOMAIN[$key]}.conf" ]] \
-        || { log_error "migration payload: SSL vhost would replace the site vhost $name"; return 1; }
-    done
-    SSL_VHOST_PATHS+=("$path")
-    SSL_VHOST_NAMES+=("$name")
-  done <<<"${SSL_VHOSTS:-}"
-}
-
 # Renewal would contact the certificate authority for names that still point to the source.
 _migrate_target_hold_certbot() { # DIR
   local systemctl=${MIGRATE_SYSTEMCTL_BIN:-systemctl} unit=snap.certbot.renew.timer
@@ -902,9 +744,7 @@ _migrate_target_hold_certbot() { # DIR
   "$systemctl" disable "$unit" || log_msg "Could not disable $unit"
   "$systemctl" mask "$unit" >/dev/null 2>&1 || log_msg "Could not mask $unit (expected for snap units)"
   if "$systemctl" is-active --quiet "$unit"; then
-    declare -p WARNINGS >/dev/null 2>&1 || declare -ga WARNINGS=()
-    WARNINGS+=("$unit is still active; certificate renewal is not held")
-    log_error "WARNING: ${WARNINGS[-1]}"
+    _migrate_target_warn "$unit is still active; certificate renewal is not held"
     return 0
   fi
   log_msg "Certificate renewal is held until the cutover is verified."
@@ -920,7 +760,7 @@ _migrate_target_release_certbot() { # DIR
 }
 
 _migrate_target_pull_ssh_keys() {
-  local root=$1 ssh_dir=${MIGRATE_SSH_DIR:-/etc/ssh} path name mode
+  local root=$1 ssh_dir=${MIGRATE_SSH_DIR:-/etc/ssh} path name mode pulled=0
   while IFS= read -r path; do
     [[ "$path" == "$ssh_dir"/ssh_host_* ]] || continue
     name=${path#"$ssh_dir/"}
@@ -932,7 +772,49 @@ _migrate_target_pull_ssh_keys() {
     [[ -f "$root$path" && ! -L "$root$path" ]] \
       && chown "${MIGRATE_ROOT_OWNER:-root:root}" "$root$path" && chmod "$mode" "$root$path" \
       || { log_error "cannot set the permissions of $root$path"; return 1; }
+    pulled=1
   done <<<"${SOURCE_PATHS:-}"
+  (( ! pulled )) || _migrate_target_activate_ssh_keys
+}
+
+_migrate_target_check_sshd() {
+  # sshd needs its privilege separation directory, which is absent while only ssh.socket is active.
+  mkdir -p -m 755 "${MIGRATE_SSHD_RUN_DIR:-/run/sshd}" 2>/dev/null || true
+  "${MIGRATE_SSHD_BIN:-sshd}" -t
+}
+
+# A running sshd keeps its old host keys until it is reloaded. Clients must see the source's keys at the cutover.
+_migrate_target_activate_ssh_keys() {
+  local systemctl=${MIGRATE_SYSTEMCTL_BIN:-systemctl}
+  _migrate_target_check_sshd \
+    || { log_error "sshd rejects its configuration with the copied SSH host keys; SSH was not reloaded"; return 1; }
+  if "$systemctl" reload ssh || service ssh reload; then
+    log_msg "SSH now uses the host keys of the source server."
+  elif "$systemctl" is-active --quiet ssh; then
+    _migrate_target_warn "could not reload SSH; run 'systemctl restart ssh' before the cutover to use the source's host keys"
+  else
+    log_msg "The SSH service is not running; it uses the source's host keys from its next start."
+  fi
+}
+
+# Copy the key and settings the deploy script uses to reach private repositories to the same place.
+_migrate_target_pull_deploy_ssh() { # ROOT
+  local dir name mode owner=${MIGRATE_WEB_OWNER:-www-data:www-data} dest key=0
+  dir=$(migrate_deploy_ssh_dir) || { log_error "www-data has no home directory"; return 1; }
+  dest="$1$dir"
+  for name in "${_MIGRATE_DEPLOY_SSH_FILES[@]}"; do
+    migrate_payload_has_source_path "$dir/$name" || continue
+    mode=644
+    [[ "$name" != php-git-deploy_key ]] || mode=600 key=1
+    _migrate_target_prepare_dest "$dest/" 700 && chown "$owner" "$dest" && chmod 700 "$dest" \
+      && _migrate_target_prepare_dest "$dest/$name" \
+      && _migrate_target_pull migrate_transfer_pull_path "$dir/$name" "$dest/$name" 0 || return 1
+    [[ -f "$dest/$name" && ! -L "$dest/$name" ]] && chown "$owner" "$dest/$name" && chmod "$mode" "$dest/$name" \
+      || { log_error "cannot set the permissions of $dest/$name"; return 1; }
+  done
+  if [[ "$DEPLOY_ENABLED" == 1 ]] && (( ! key )); then
+    _migrate_target_warn "the source has no deploy key ($dir/php-git-deploy_key); deploys from private SSH repositories need a new key on this server"
+  fi
 }
 
 _migrate_target_pull_ssl_vhosts() { # ROOT
@@ -948,16 +830,21 @@ _migrate_target_pull_ssl_vhosts() { # ROOT
 }
 
 _migrate_target_pull_sites() { # ROOT FINAL
-  local root=$1 final=$2 list
+  local root=$1 final=$2 group env list=""
   local -a excludes=()
-  list=$(migrate_transfer_site_excludes) || return 1
-  mapfile -t excludes <<<"$list"
+  for group in "${SITE_GROUPS[@]}"; do
+    for env in ${SITE_GROUP_ENVIRONMENTS[$group]}; do
+      list+=$(migrate_transfer_site_excludes "${SITE_ENV_DOMAIN[$group:$env]}" "${SITE_GROUP_WORDPRESS[$group]}" \
+        "${SITE_GROUP_DEPLOY_ENABLED[$group]}")$'\n' || return 1
+    done
+  done
+  mapfile -t excludes <<<"${list%$'\n'}"
   _migrate_target_prepare_dest "$root/srv/www/" \
     && _migrate_target_pull migrate_transfer_pull_path /srv/www/ "$root/srv/www/" "$final" "${excludes[@]}"
 }
 
 _migrate_target_pull_backups() { # ROOT FINAL
-  _migrate_target_has_source_path /var/backups/lyquix || return 0
+  migrate_payload_has_source_path /var/backups/lyquix || return 0
   _migrate_target_prepare_dest "$1/var/backups/lyquix/" 700 \
     && _migrate_target_pull migrate_transfer_pull_backups /var/backups/lyquix/ "$1/var/backups/lyquix/" "$2"
 }
@@ -969,11 +856,12 @@ _migrate_target_copy_initial() { # DIR ROOT
   for path in /etc/lyquix/site-sync.env /root/lyquix/ /etc/daily-backup.env /etc/letsencrypt/ /var/log/lyquix/; do
     # Held even without certificates to copy.
     [[ "$path" != /etc/letsencrypt/ ]] || _migrate_target_hold_certbot "$dir" || return 1
-    _migrate_target_has_source_path "$path" || continue
+    migrate_payload_has_source_path "$path" || continue
     _migrate_target_prepare_dest "$root$path" 700 \
       && _migrate_target_pull migrate_transfer_pull_path "$path" "$root$path" 0 || return 1
   done
-  _migrate_target_pull_ssl_vhosts "$root" && _migrate_target_pull_ssh_keys "$root" \
+  _migrate_target_pull_deploy_ssh "$root" && _migrate_target_pull_ssl_vhosts "$root" \
+    && _migrate_target_pull_ssh_keys "$root" \
     && _migrate_target_pull_backups "$root" 0
 }
 
@@ -1062,7 +950,7 @@ _migrate_target_normalize_sites() {
 
 # --- Validation ---
 
-# Production vhosts answer with the maintenance page, so these requests run no application code.
+# Production vhosts must answer with the maintenance page (503), so these requests run no application code.
 _migrate_target_smoke() {
   local group domain scheme port code
   for group in "${SITE_GROUPS[@]}"; do
@@ -1072,8 +960,26 @@ _migrate_target_smoke() {
       [[ "$scheme" == http || $'\n'"${SSL_VHOSTS:-}"$'\n' == *"|$domain-le-ssl.conf"$'\n'* ]] || continue
       code=$("${MIGRATE_CURL_BIN:-curl}" -sk --noproxy '*' --max-time 20 -o /dev/null -w '%{http_code}' \
         --resolve "$domain:$port:127.0.0.1" "$scheme://$domain/") || code=000
-      [[ "$code" =~ ^[1-5][0-9][0-9]$ ]] || { log_error "no $scheme response from $domain on this server"; return 1; }
+      [[ "$code" == 503 ]] || {
+        log_error "validation failed: $scheme://$domain/ on this server returned $code instead of the maintenance page (503)"
+        return 1
+      }
     done
+  done
+}
+
+# The modules, SSH, fail2ban and saved firewall rules installed by the setup.
+_migrate_target_validate_security() {
+  local modules family file
+  modules=$(apache2ctl -M 2>/dev/null) || { log_error "validation failed: cannot list the Apache modules"; return 1; }
+  [[ "$modules" == *security2_module* ]] || { log_error "validation failed: ModSecurity is not loaded in Apache"; return 1; }
+  [[ -z "${SSL_VHOSTS:-}" || "$modules" == *ssl_module* ]] \
+    || { log_error "validation failed: the SSL module is not loaded in Apache"; return 1; }
+  _migrate_target_check_sshd || { log_error "validation failed: SSH configuration"; return 1; }
+  "${SECURITY_FAIL2BAN_CLIENT:-fail2ban-client}" -t >/dev/null || { log_error "validation failed: fail2ban configuration"; return 1; }
+  for family in 4 6; do
+    file="${FIREWALL_RULES_DIR:-/etc/iptables}/rules.v$family"
+    [[ -f "$file" && -s "$file" ]] || { log_error "validation failed: no saved IPv$family firewall rules ($file)"; return 1; }
   done
 }
 
@@ -1089,7 +995,8 @@ _migrate_target_validate() {
   else
     log_msg "PHP-FPM configuration check skipped (binary not found)"
   fi
-  services=(apache2 "${PHP_FPM_SERVICE:-php$version-fpm}")
+  _migrate_target_validate_security || return 1
+  services=(apache2 "${PHP_FPM_SERVICE:-php$version-fpm}" fail2ban)
   [[ "$MYSQL_MODE" != local ]] || services+=(mysql)
   for service in "${services[@]}"; do
     "$systemctl" is-active --quiet "$service" || { log_error "validation failed: $service is not active"; return 1; }
@@ -1099,8 +1006,7 @@ _migrate_target_validate() {
     _migrate_target_smoke || return 1
   else
     log_msg "External MySQL: only the connection is checked; no application requests are made before the cutover."
-    "${mysql[@]}" >/dev/null 2>&1 \
-      || log_error "WARNING: cannot connect to the external MySQL server; fix this before the cutover"
+    _migrate_target_check_external_mysql
   fi
   log_msg "Validation passed."
 }
@@ -1108,14 +1014,8 @@ _migrate_target_validate() {
 # --- Data sync ---
 
 _migrate_target_wait_final_sync() { # DIR
-  local start=$SECONDS out
   log_msg "Waiting for the source: final-sync-ready"
-  until out=$(migrate_target_remote "$1" 'site-migrate-gateway state-get final-sync-ready' 2>/dev/null) \
-    && [[ -n "$out" ]]; do
-    (( SECONDS - start < ${MIGRATE_WAIT_TIMEOUT:-86400} )) \
-      || { log_error "timed out waiting for the source: final-sync-ready"; return 1; }
-    sleep "${MIGRATE_POLL_INTERVAL:-5}"
-  done
+  _migrate_target_wait_source "$1" final-sync-ready "${MIGRATE_WAIT_TIMEOUT:-86400}" "${MIGRATE_POLL_INTERVAL:-5}"
 }
 
 migrate_target_pull_data() { # SESSION_DIR
@@ -1124,10 +1024,10 @@ migrate_target_pull_data() { # SESSION_DIR
   MIGRATE_TARGET_DIR=$dir
   [[ -d "$dir/state" && -d "${SETUP_DIR:-}" && ${#SITE_GROUPS[@]} -gt 0 ]] \
     || { log_error "no provisioned migration session to copy into"; return 1; }
-  _migrate_target_require_sites && _migrate_target_require_transfer || return 1
+  _migrate_target_require_transfer || return 1
   # Checked before anything is copied.
-  _migrate_target_has_source_path /srv/www || { log_error "the source did not report /srv/www"; return 1; }
-  _migrate_target_ssl_records || return 1
+  migrate_payload_has_source_path /srv/www || { log_error "the source did not report /srv/www"; return 1; }
+  migrate_payload_ssl_records || return 1
   for group in "${SITE_GROUPS[@]}"; do
     _sites_group_is_complete "$group" || {
       log_error "site $group needs production, staging and development environments to generate its files"
@@ -1243,7 +1143,7 @@ migrate_target_finalize() { # SESSION_DIR
     "$USE_TAILNET" "$DEPLOY_ENABLED" || { log_error "cannot write setup.env"; return 1; }
 
   rm -f -- "$dir/manifest.password" "$dir/askpass.sh" "$dir/state/token" "$dir/config.payload" \
-    "$dir/databases.sql" "$dir/known_hosts" "$dir"/.scan.* "$dir"/.hostkey.* "$dir"/.known.* "$dir"/.config.* \
+    "$dir/databases.sql" "$dir/known_hosts" "$dir"/.ssh-error.* "$dir"/.scan.* "$dir"/.hostkey.* "$dir"/.known.* "$dir"/.config.* \
     "$dir"/.databases.* || { log_error "cannot remove the temporary files in $dir"; return 1; }
   migrate_state_set "$dir" status complete && migrate_state_mark "$dir" complete || return 1
 

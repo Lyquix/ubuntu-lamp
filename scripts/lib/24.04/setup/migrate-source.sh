@@ -14,7 +14,10 @@
 #   MIGRATE_SS_BIN, MIGRATE_SSH_KEYGEN_BIN, MIGRATE_SSH_FP_BIN, MIGRATE_USERADD_BIN, MIGRATE_USERDEL_BIN,
 #   MIGRATE_CHPASSWD_BIN, MIGRATE_PKILL_BIN, MIGRATE_SSHD_BIN, MIGRATE_SSHD_RUN_DIR, MIGRATE_VISUDO_BIN,
 #   MIGRATE_SUDOERS_DIR, MIGRATE_SUDOERS_FILE, MIGRATE_IPTABLES_BIN, MIGRATE_IP6TABLES_BIN,
-#   MIGRATE_WAIT_TIMEOUT (seconds per milestone), MIGRATE_POLL_INTERVAL (seconds), SETUP_ENV_FILE
+#   MIGRATE_WAIT_TIMEOUT (seconds per milestone), MIGRATE_POLL_INTERVAL (seconds), SETUP_ENV_FILE,
+#   MIGRATE_MYSQL_BIN, MYSQL_CNF, MIGRATE_RSYNC_BIN, MIGRATE_DF_BIN, MIGRATE_DU_BIN,
+#   MIGRATE_DISK_MARGIN_KB (free space required besides the dumps),
+#   MIGRATE_TERMINAL_GRACE_SECONDS (how long a failure stays readable for the target before access is removed)
 
 # Entry-point guard: executable entry points set LYQUIX_ENTRYPOINT=1 before sourcing libraries.
 if [[ "${BASH_SOURCE[0]}" == "$0" || "${LYQUIX_ENTRYPOINT:-}" != 1 ]]; then
@@ -84,22 +87,64 @@ migrate_preflight_update_check() {
 
 _migrate_source_valid_address() { [[ "$1" =~ ^[A-Za-z0-9._:-]+$ ]]; }
 
+# True for an IP address that is not private, loopback, link-local, carrier-grade NAT, multicast or reserved.
+_migrate_source_public_ip() {
+  python3 -c '
+import ipaddress, sys
+if "%" in sys.argv[1]: sys.exit(1)
+try:
+    ip = ipaddress.ip_address(sys.argv[1])
+except ValueError:
+    sys.exit(1)
+if ip.version == 6 and ip.ipv4_mapped: ip = ip.ipv4_mapped
+blocked = ("0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/3 "
+           "::/127 fc00::/7 fe80::/10 fec0::/10 ff00::/8")
+sys.exit(any(ip in ipaddress.ip_network(net) for net in blocked.split()))
+' "$1"
+}
+
+# True for a public IP address or a fully qualified host name.
+_migrate_source_reachable_address() {
+  _migrate_source_valid_address "$1" || return 1
+  if [[ "$1" == *:* || "$1" =~ ^[0-9.]+$ ]]; then _migrate_source_public_ip "$1"; return; fi
+  [[ "${1,,}" != localhost.* && "$1" =~ ^([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z][A-Za-z0-9-]*$ ]]
+}
+
+# Print the public IPv4 address from the cloud metadata service. AWS may require a session token (IMDSv2), which is
+# passed on stdin to stay out of the process list.
+_migrate_source_metadata_address() {
+  local base=http://169.254.169.254/latest token address=""
+  local -a curl=("${MIGRATE_CURL_BIN:-curl}" -fsS --noproxy '*')
+  token=$("${curl[@]}" -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' --max-time 2 "$base/api/token" 2>/dev/null) \
+    || token=""
+  if [[ "$token" =~ ^[A-Za-z0-9_=+/-]+$ ]]; then
+    address=$("${curl[@]}" -H @- --max-time 2 "$base/meta-data/public-ipv4" 2>/dev/null \
+      <<<"X-aws-ec2-metadata-token: $token") || address=""
+  fi
+  [[ -n "$address" ]] || address=$("${curl[@]}" --max-time 2 "$base/meta-data/public-ipv4" 2>/dev/null) || return 1
+  printf '%s\n' "$address"
+}
+
 # Print the address the target should connect to.
 migrate_source_address() {
-  local address=${MIGRATE_PUBLIC_ADDR:-}
+  local address=${MIGRATE_PUBLIC_ADDR:-} candidate
   if [[ -n "$address" ]]; then
-    _migrate_source_valid_address "$address" || { log_error "invalid MIGRATE_PUBLIC_ADDR"; return 1; }
-  else
-    address=$("${MIGRATE_CURL_BIN:-curl}" -fsS --max-time 2 http://169.254.169.254/latest/meta-data/public-ipv4 2>/dev/null) || address=""
-    if ! _migrate_source_valid_address "$address"; then
-      address=$(hostname -I 2>/dev/null | awk 'NR == 1 {print $1}') || address=""
-    fi
-    if ! _migrate_source_valid_address "$address"; then
-      ask_nonempty "Address the target server uses to reach this server: " address
-      _migrate_source_valid_address "$address" || { log_error "invalid source address"; return 1; }
-    fi
+    _migrate_source_reachable_address "$address" \
+      || { log_error "MIGRATE_PUBLIC_ADDR must be a public IP address or a full host name"; return 1; }
+    printf '%s\n' "$address"
+    return 0
   fi
-  printf '%s\n' "$address"
+  address=$(_migrate_source_metadata_address) || address=""
+  for candidate in "$address" $(hostname -I 2>/dev/null || true); do
+    if _migrate_source_reachable_address "$candidate"; then printf '%s\n' "$candidate"; return 0; fi
+  done
+  printf 'No public address was found on this server.\n' >&2
+  while :; do
+    read -rp "Public IP address or host name the new server uses to reach this server: " address \
+      || { log_error "no source address provided"; return 1; }
+    if _migrate_source_reachable_address "$address"; then printf '%s\n' "$address"; return 0; fi
+    printf 'Enter a public IP address or a full host name\n' >&2
+  done
 }
 
 _migrate_source_valid_ip() {
@@ -442,24 +487,33 @@ _migrate_source_complete() { # DIR
   _migrate_source_summary "$dir"
 }
 
+# Keep the temporary access open for a moment so that a connected target reads the outcome from the control files.
+_migrate_source_terminal_grace() { # DIR
+  [[ -f "$1/token" && -f "$1/observed_ip" ]] && ! _migrate_source_target_failure "$1" >/dev/null || return 0
+  log_msg "Telling the new server that the migration has stopped."
+  sleep "${MIGRATE_TERMINAL_GRACE_SECONDS:-10}"
+}
+
 # The session stays active when service cannot be restored, so the next run retries.
-_migrate_source_abort() { # DIR
+_migrate_source_abort() { # DIR [failed|aborted REASON]
   local dir=$1 rc=0
+  migrate_source_write_state "$dir" "${2:-aborted}" "${3:-operator}" || log_error "cannot record the outcome for the target"
   _migrate_source_restore_service "$dir" || rc=1
+  _migrate_source_terminal_grace "$dir" || true
   _migrate_source_remove_session_files "$dir" || rc=1
   (( rc == 0 )) || return 1
   migrate_state_set "$dir" status aborted && migrate_state_mark "$dir" aborted || return 1
   printf 'Migration aborted: service restored and temporary access removed. Do not reuse the new server.\n'
 }
 
-_migrate_source_fail() { # DIR
+_migrate_source_fail() { # DIR failed|aborted REASON
   [[ "$(migrate_state_get "$1" status 2>/dev/null)" == active ]] || return 0
   if _migrate_source_cutover_phase "$1"; then
     log_error "migration interrupted during cutover: this server stays in maintenance, run site-migrate.sh again to finish the cutover or abort it"
     return 0
   fi
   log_error "migration failed, restoring this server"
-  _migrate_source_abort "$1"
+  _migrate_source_abort "$1" "$2" "$3"
 }
 
 migrate_source_resume() { # DIR
@@ -498,10 +552,65 @@ _migrate_source_print_command() { # DIR
   printf "  bash /root/lamp-ubuntu.sh --migrate '%s'\n\n" "$manifest"
 }
 
+_migrate_source_mysql() { # SQL
+  "${MIGRATE_MYSQL_BIN:-mysql}" --defaults-extra-file="${MYSQL_CNF:-/root/.my.cnf}" --default-character-set=utf8mb4 \
+    --batch --skip-column-names -e "$1" </dev/null
+}
+
+# Compare the local databases with those of the discovered sites: MIGRATE_SOURCE_UNMIGRATED lists the ones that stay
+# behind and DB_SIZE_KB is the size of the ones that are migrated.
+migrate_source_check_databases() {
+  local list name key names=""
+  local -A wanted=() present=()
+  MIGRATE_SOURCE_UNMIGRATED=() DB_SIZE_KB=0
+  [[ "$MYSQL_MODE" != external ]] || return 0
+  for key in "${!SITE_ENV_DBNAME[@]}"; do
+    name=${SITE_ENV_DBNAME[$key]}
+    [[ -n "$name" ]] || continue
+    validate_db_identifier "$name" || { log_error "unsupported database name for $key"; return 1; }
+    wanted["$name"]=1
+  done
+  list=$(_migrate_source_mysql 'SELECT schema_name FROM information_schema.schemata ORDER BY schema_name') && [[ -n "$list" ]] \
+    || { log_error "cannot list the local MySQL databases"; return 1; }
+  while IFS= read -r name; do
+    [[ -n "$name" ]] && ! migrate_mysql_system_schema "$name" || continue
+    if [[ -n "${wanted["$name"]:-}" ]]; then present["$name"]=1; else MIGRATE_SOURCE_UNMIGRATED+=("${name//[[:cntrl:]]/?}"); fi
+  done <<<"$list"
+  for name in "${!wanted[@]}"; do
+    [[ -n "${present["$name"]:-}" ]] || { log_error "database $name is used by a site but does not exist on this server"; return 1; }
+    names+="${names:+,}'$name'"
+  done
+  [[ -n "$names" ]] || return 0
+  DB_SIZE_KB=$(_migrate_source_mysql "SELECT CAST(CEIL(COALESCE(SUM(data_length + index_length), 0) / 1024) AS UNSIGNED) \
+FROM information_schema.tables WHERE table_schema IN ($names)") && [[ "$DB_SIZE_KB" =~ ^[0-9]{1,15}$ ]] \
+    || { log_error "cannot measure the local MySQL databases"; return 1; }
+}
+
+# Discover this server and check, without changing it, everything that would otherwise stop the migration after
+# production is in maintenance. DIR temporarily receives the exported configuration, which holds secrets.
+_migrate_source_check_configuration() { # DIR
+  local dir=$1
+  # Without rotation the payload has every value there is to check.
+  migrate_payload_discover_source "$dir" 0 && migrate_transfer_build_allowlist "$dir" || return 1
+  # The loader replaces the discovered globals, which are exported again later.
+  ( migrate_payload_load "$dir/config.payload" && migrate_payload_validate ) || {
+    log_error "this server's configuration cannot be migrated; fix the problem above and start again"
+    return 1
+  }
+  migrate_source_check_databases || return 1
+  log_msg "Measuring the files to migrate. This can take a few minutes."
+  migrate_payload_measure_source || return 1
+  # The final dump is written next to the first one.
+  migrate_check_disk_space "${MIGRATE_DISK_MARGIN_KB:-262144}" "$MIGRATE_STATE_ROOT" "$(( 2 * DB_SIZE_KB ))"
+}
+
 # Everything before the operator confirms: nothing on this server changes except the session report.
 _migrate_source_preflight() { # DRYRUN_FILE
-  local env_file=${SETUP_ENV_FILE:-/etc/lyquix/setup.env} id dir
+  local env_file=${SETUP_ENV_FILE:-/etc/lyquix/setup.env} id dir deploy_dir
   setup_env_read "$env_file" || { log_error "a current $env_file is required"; return 1; }
+  # The path the gateway runs.
+  [[ -x "${MIGRATE_RSYNC_BIN:-/usr/bin/rsync}" ]] \
+    || { log_error "rsync is required on this server: run apt-get install rsync and start again"; return 1; }
   migrate_preflight_update_check || return 1
   # The update may have changed the installed version.
   setup_env_read "$env_file" || return 1
@@ -511,13 +620,52 @@ _migrate_source_preflight() { # DRYRUN_FILE
   [[ ! -e "$dir" ]] || { log_error "session directory already exists, try again: $dir"; return 1; }
   # Not migrate_state_init: the session must not look interrupted before the operator confirms.
   ( umask 077; mkdir -p "$dir/state" "$dir/control/source" "$dir/control/target" ) || return 1
+  MIGRATE_SOURCE_PREPARED=$dir
   migrate_state_set "$dir" role source && migrate_state_set "$dir" status preparing || return 1
-  migrate_report_generate "$dir/report.txt" "$dir/migrate.log" || return 1
+  _migrate_source_check_configuration "$dir/preflight" || return 1
+  rm -rf -- "$dir/preflight" || return 1
+  migrate_report_generate "$dir/report.txt" "$dir/migrate.log" \
+    && migrate_report_append_databases "$dir/report.txt" "$dir/migrate.log" "${MIGRATE_SOURCE_UNMIGRATED[@]}" || return 1
   printf '\nUnmanaged configuration report: %s\n' "$dir/report.txt"
   if grep -qE '^Sites check: production SSL vhost .* is missing IncludeOptional' "$1"; then
     printf '\nWARNING: a custom production SSL vhost does not include the maintenance configuration. It is not covered by maintenance mode and stays writable during the migration (see the unmanaged report).\n'
   fi
-  MIGRATE_SOURCE_PREPARED=$dir
+  if [[ "$DEPLOY_ENABLED" == 1 ]]; then
+    deploy_dir=$(migrate_deploy_ssh_dir) || deploy_dir="~www-data/.ssh"
+    [[ $'\n'"$SOURCE_SIZES"$'\n' == *"|$deploy_dir/php-git-deploy_key"$'\n'* ]] \
+      || printf '\nWARNING: the deploy script is enabled but %s was not found. Deploys from private SSH repositories will not work on the new server until you create a key there; HTTPS repositories are not affected.\n' "$deploy_dir/php-git-deploy_key"
+  fi
+}
+
+# Remove what a preflight that did not finish left behind.
+_migrate_source_discard_preflight() {
+  [[ -n "$MIGRATE_SOURCE_PREPARED" ]] || return 0
+  [[ "$(migrate_state_get "$MIGRATE_SOURCE_PREPARED" status 2>/dev/null)" == preparing ]] || return 0
+  migrate_source_cleanup_state "$MIGRATE_SOURCE_PREPARED"
+}
+
+# Ask everything the migration needs to know, setting the caller's rotate, address and port. Returns 1 on an error
+# and 2 when the operator declines.
+_migrate_source_confirm() {
+  local names
+  printf '\nOnly standard Lyquix Ubuntu LAMP servers are supported: anything listed in the report must be moved by hand.\n'
+  printf 'Production sites on this server enter maintenance immediately and stay there until cutover.\n'
+  [[ "$MYSQL_MODE" != external ]] \
+    || printf 'External MySQL: database contents are not migrated and database passwords are not rotated.\n'
+  if (( ${#MIGRATE_SOURCE_UNMIGRATED[@]} > 0 )); then
+    printf '\nWARNING: these local MySQL databases are not used by any discovered WordPress site. They and their MySQL accounts will NOT be migrated; copy them by hand before retiring this server:\n'
+    printf '  - %s\n' "${MIGRATE_SOURCE_UNMIGRATED[@]}"
+    printf '\n'
+    names=$(printf '%s, ' "${MIGRATE_SOURCE_UNMIGRATED[@]}")
+    ask_yes_no "These local MySQL databases will NOT be migrated: ${names%, }. Continue without them?" n || return 2
+  fi
+  ask_yes_no "Start the migration now?" n || return 2
+  if ask_yes_no "Rotate the encryption key, salts, DB/deploy/Basic-auth secrets?" n; then rotate=1; fi
+  address=$(migrate_source_address) && port=$(migrate_pick_port) || return 1
+  printf '\nThe new server will connect to this server at %s, TCP port %s.\n' "$address" "$port"
+  printf 'The firewall of your hosting provider must allow that port (the port is always between 41000 and 41999).\n'
+  printf 'To use another address, answer no and run: sudo MIGRATE_PUBLIC_ADDR=<address> site-migrate.sh\n'
+  ask_yes_no "Is this address and port reachable from the new server?" y || return 2
 }
 
 _migrate_source_run() { # DIR ROTATE ADDRESS PORT
@@ -554,14 +702,21 @@ _migrate_source_on_exit() {
   trap - EXIT
   trap '' INT TERM HUP PIPE
   set +e
-  [[ -z "$MIGRATE_SOURCE_SESSION" ]] || _migrate_source_fail "$MIGRATE_SOURCE_SESSION"
+  if [[ -n "$MIGRATE_SOURCE_SESSION" ]]; then
+    case "$rc" in
+      129 | 130 | 143) _migrate_source_fail "$MIGRATE_SOURCE_SESSION" aborted interrupted ;;
+      *) _migrate_source_fail "$MIGRATE_SOURCE_SESSION" failed source-failed ;;
+    esac
+  else
+    _migrate_source_discard_preflight
+  fi
   [[ -z "$MIGRATE_SOURCE_DRYRUN_TMP" ]] || rm -f -- "$MIGRATE_SOURCE_DRYRUN_TMP"
   exit "$rc"
 }
 
 migrate_source_main() {
   local fn dir rotate=0 address port rc=0 MIGRATE_UPDATE_DRYRUN_OUTPUT
-  MIGRATE_SOURCE_SESSION="" MIGRATE_SOURCE_DRYRUN_TMP="" MIGRATE_SOURCE_PREPARED=""
+  MIGRATE_SOURCE_SESSION="" MIGRATE_SOURCE_DRYRUN_TMP="" MIGRATE_SOURCE_PREPARED="" MIGRATE_SOURCE_UNMIGRATED=()
   for fn in migrate_transfer_build_allowlist migrate_transfer_dump_local; do
     declare -F "$fn" >/dev/null 2>&1 || { log_error "$fn is not loaded"; return 1; }
   done
@@ -577,18 +732,11 @@ migrate_source_main() {
   rm -f -- "$MIGRATE_SOURCE_DRYRUN_TMP"
   dir=$MIGRATE_SOURCE_PREPARED
 
-  if (( rc == 0 )); then
-    printf '\nOnly standard Lyquix Ubuntu LAMP servers are supported: anything listed in the report must be moved by hand.\n'
-    printf 'Production sites on this server enter maintenance immediately and stay there until cutover.\n'
-    [[ "$MYSQL_MODE" != external ]] \
-      || printf 'External MySQL: database contents are not migrated and database passwords are not rotated.\n'
-    if ! ask_yes_no "Start the migration now?" n; then
-      migrate_state_set "$dir" status declined
-      printf 'Migration not started, nothing was changed.\n'
-    else
-      if ask_yes_no "Rotate the encryption key, salts, DB/deploy/Basic-auth secrets?" n; then rotate=1; fi
+  if (( rc == 0 )); then _migrate_source_confirm || rc=$?; fi
+  case "$rc" in
+    0)
       # The lock comes first: a failure while another migration holds it must not touch that migration.
-      if address=$(migrate_source_address) && port=$(migrate_pick_port) && migrate_lock_acquire; then
+      if migrate_lock_acquire; then
         MIGRATE_SOURCE_SESSION=$dir
         { migrate_state_set "$dir" release_tag "v${LYQUIX_SETUP_VERSION#v}" \
           && migrate_state_set "$dir" mysql_mode "$MYSQL_MODE" && migrate_state_set "$dir" rotate "$rotate" \
@@ -596,13 +744,18 @@ migrate_source_main() {
           && _migrate_source_run "$dir" "$rotate" "$address" "$port"; } || rc=1
         if (( rc )); then
           trap '' INT TERM HUP
-          _migrate_source_fail "$dir" || true
+          _migrate_source_fail "$dir" failed source-failed || true
         fi
       else
         rc=1
-      fi
-    fi
-  fi
+      fi ;;
+    2)
+      rc=0
+      migrate_state_set "$dir" status declined
+      printf 'Migration not started, nothing was changed.\n' ;;
+    *) rc=1 ;;
+  esac
+  (( rc == 0 )) || _migrate_source_discard_preflight || true
   trap - EXIT HUP INT TERM
   MIGRATE_SOURCE_SESSION=""
   migrate_lock_release

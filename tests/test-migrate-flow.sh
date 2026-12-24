@@ -12,6 +12,7 @@ repo=$PWD
 . scripts/lib/24.04/setup/migrate-source.sh
 . scripts/lib/24.04/setup/migrate-transfer.sh
 . scripts/lib/24.04/setup/migrate-target.sh
+. tests/migrate-fixture.sh
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 export STUB_LOG="$work/stub.log"
@@ -42,14 +43,15 @@ export PATH="$work/bin:$PATH"
 # --- Source start flow -------------------------------------------------------------------------------------------
 source_flow() (
   set +e
-  web="$work/src/www" backups="$work/src/backups" etc="$work/src/etc"
-  mkdir -p "$web/example.com/public_html" "$backups" "$etc/conf-available" "$etc/conf-enabled" "$etc/mods" \
+  etc="$work/src/etc"
+  # What discovery would have collected from the live server.
+  migrate_fixture_source "$work"
+  migrate_fixture_checks "$work"
+  MYSQL_MODE=external
+  mkdir -p "$etc/conf-available" "$etc/conf-enabled" "$etc/mods" \
     "$etc/lyquix" "$etc/empty" "$etc/bin"
   printf 'Alias /custom /opt/custom\n' >"$etc/conf-available/custom-unsupported.conf"
 
-  export SITES_WEB_ROOT="$web" MIGRATE_BACKUP_DIR="$backups" MIGRATE_LOG_DIR="$etc/absent-log" \
-    MIGRATE_SITE_SYNC_ENV="$etc/absent" MIGRATE_ROOT_LYQUIX_DIR="$etc/absent" MIGRATE_DAILY_BACKUP_ENV="$etc/absent" \
-    MIGRATE_LETSENCRYPT_DIR="$etc/absent" MIGRATE_SSH_DIR="$etc/empty"
   export APACHE_CONF_AVAILABLE="$etc/conf-available" APACHE_CONF_ENABLED="$etc/conf-enabled" \
     APACHE_MODS_ENABLED="$etc/mods" SITES_ENABLED_DIR="$etc/empty" MIGRATE_SKIP_APACHE_DISCOVERY=1 \
     MIGRATE_APT_MARK_BIN=true MIGRATE_DPKG_QUERY_BIN=true MIGRATE_APT_CACHE_BIN=true \
@@ -66,14 +68,6 @@ source_flow() (
     >"$SETUP_ENV_FILE"
   chmod 600 "$SETUP_ENV_FILE"
   cp "$TEMPLATE_DIR/apache2/maintenance.conf.tpl" "$MAINTENANCE_CONF_DISABLED"
-
-  # What discovery would have collected from the live server.
-  SITE_GROUPS=(example.com)
-  SITE_GROUP_ENVIRONMENTS=([example.com]=production)
-  SITE_ENV_DOMAIN=([example.com:production]=example.com)
-  SITE_ENV_DBNAME=([example.com:production]=db_production)
-  SITE_ENV_DBPASS=([example.com:production]=S3cret-db)
-  SSL_VHOSTS="" UBUNTU_RELEASE=24.04
 
   maintenance() { if [[ -f "$MAINTENANCE_CONF" ]]; then echo on; else echo off; fi; }
   migrate_preflight_update_check() { echo "preflight $(maintenance)" >>"$work/order"; }
@@ -94,7 +88,7 @@ source_flow() (
 source_flow
 out=$(<"$work/source.out")
 dir=("$MIGRATE_STATE_ROOT"/*); dir=${dir[0]}
-assert_eq $'preflight off\npayload on\nsession on active' "$(<"$work/order")" "source step order"
+assert_eq $'preflight off\npayload off\npayload on\nsession on active' "$(<"$work/order")" "source step order"
 
 # The target never verified the cutover: the source is still in maintenance and the session can be resumed.
 assert_eq 1 "$(<"$work/source.rc")" "$out"
@@ -106,7 +100,14 @@ assert_eq ready-for-cutover "$(migrate_state_get "$dir" milestone)"
 assert_contains "$out" 'External MySQL: database contents are not migrated'
 assert_not_contains "$(<"$STUB_LOG")" mysqldump
 [[ -f "$dir/config.payload" && ! -e "$dir/databases.sql" ]] || fail "external database dumped"
-assert_not_contains "$out" S3cret
+assert_not_contains "$out" payload-secret
+
+# The target accepts what the source exported.
+(
+  migrate_payload_load "$dir/config.payload"
+  migrate_payload_validate
+  assert_eq "$work/src/www" "$(sed -nE 's/^2000\|(.*www)$/\1/p' <<<"$SOURCE_SIZES")"
+) || fail "exported payload rejected"
 
 # Backups are copied; root-only run directories and unmanaged configuration are not.
 grep -qxF "$work/src/backups" "$dir/allow" || fail "backups missing from the allowlist"
@@ -131,7 +132,7 @@ assert_contains "$out" 'site repository'
 provision() (
   . scripts/lib/24.04/setup/packages.sh
   for fn in engine_init assets_apply packages_update_system packages_install_missing _migrate_target_install_certbot \
-    sizing_compute migrate_target_load_payload_arrays migrate_target_prepare_secrets \
+    sizing_compute migrate_payload_load_arrays migrate_target_prepare_secrets \
     migrate_target_choose_encryption migrate_target_set_identity system_apply_fresh system_apply_unattended_upgrades \
     write_features_env php_apply_fresh security_apply_image_policy modsecurity_apply_fresh _migrate_target_security \
     cron_apply_certbot_logrotate cron_apply_logrotate; do
@@ -145,6 +146,7 @@ provision() (
     eval "$fn() { echo 'unexpected $fn'; return 1; }"
   done
   mysql_configure_external_connection_values() { echo external-connection; }
+  mysql() { :; }
   migrate_require_root() { :; }
   CONFIGURE_WORDPRESS=1 MYSQL_MODE=external USE_TAILNET=0 DEPLOY_ENABLED=0
   MYSQL_CNF_HOST=db.example.net MYSQL_CNF_PORT=3306 MYSQL_CNF_USER=root MYSQL_CNF_PASSWORD=S3cret-admin
@@ -165,7 +167,6 @@ assert_eq active "$(migrate_state_get "$work/provision/session" maintenance)"
 
 # Rotation never changes the passwords of an external server.
 rotated() (
-  _migrate_target_require_sites
   SITE_GROUPS=(example.com) ROTATE=1 MYSQL_MODE=external
   SITE_GROUP_ENVIRONMENTS=([example.com]=production) SITE_GROUP_WORDPRESS=([example.com]=1)
   SITE_GROUP_DEPLOY_ENABLED=([example.com]=0)

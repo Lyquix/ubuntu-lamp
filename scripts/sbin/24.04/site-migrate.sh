@@ -10,4 +10,9 @@ for f in common.sh setupenv.sh; do . "$LIB_DIR/$f"; done
 for f in migrate-common migrate-report migrate-payload migrate-transfer migrate-source; do . "$LIB_DIR/setup/$f.sh"; done
 migrate_require_root
 rc=0; migrate_prompt_resume source || rc=$?
-if (( rc == 0 )); then migrate_source_resume "$MIGRATE_RESUME_DIR"; elif (( rc == 2 )); then migrate_source_main; fi
+case "$rc" in
+  0) migrate_source_resume "$MIGRATE_RESUME_DIR" ;;
+  1) ;; # Declined: the session stays available.
+  2) migrate_source_main ;;
+  *) exit 1 ;;
+esac

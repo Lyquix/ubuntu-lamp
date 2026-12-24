@@ -409,6 +409,18 @@ _migrate_report_section() { # TITLE FUNCTION
   "$2" || printf '(section incomplete)\n'
 }
 
+# Add the databases that stay behind to a generated report, print them and copy them to the log. Database names are
+# not secrets, but MySQL allows any character in them.
+migrate_report_append_databases() { # OUTFILE LOGFILE NAME...
+  local out=$1 log=$2 text
+  shift 2
+  (( $# > 0 )) || return 0
+  [[ -f "$out" && ! -L "$out" && ! -L "$log" ]] || { log_error "unsafe report or log path"; return 1; }
+  text=$(printf '\n== Databases that are not migrated ==\n'; printf '%s\n' "${@//[[:cntrl:]]/?}") || return 1
+  printf '\n%s\n' "$text" >>"$out" && ( umask 077; printf '\n%s\n' "$text" >>"$log" ) || return 1
+  printf '%s\n' "$text"
+}
+
 migrate_report_generate() { # OUTFILE [LOGFILE]
   local out=$1 log=${2:-} tmp
   if [[ -L "$out" || -d "$out" || ( -n "$log" && -L "$log" ) ]]; then
