@@ -11,7 +11,7 @@
  *   WP-CLI command would see only the site's encrypted values and no key.
  *
  * WHO RUNS IT / INSTALLED PATH
- *   Installed as /usr/local/lib/lyquix/wp-cli-bootstrap.php (root:root
+ *   Installed as /usr/local/lib/lyquix/wp/wp-cli-bootstrap.php (root:root
  *   0644). It must be readable by www-data because WP-CLI runs as that user;
  *   it is not an executable and is never called directly. lamp-ubuntu.sh
  *   writes the config.yml "require:" entry that loads it for every invocation.
@@ -39,7 +39,7 @@
  * RELATED FILES
  *   templates/24.04/public_html/wp-secrets.php.tpl (consumes WPCONFIG_ENCKEY/WPCONFIG_ENCIV),
  *   scripts/sbin/24.04/secrets-update.sh (rewrites the env file on key rotation),
- *   lamp-ubuntu.sh (installs this file and writes the WP-CLI config.yml).
+ *   scripts/lib/24.04/setup/main.sh and scripts/lib/24.04/migrate/target.sh (write the WP-CLI config.yml).
  */
 
 // --- Locate and load the encryption environment ------------------------------

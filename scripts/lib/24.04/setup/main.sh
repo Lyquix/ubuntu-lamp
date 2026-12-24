@@ -76,6 +76,7 @@ if [[ "${BASH_SOURCE[0]}" == "$0" || "${LYQUIX_ENTRYPOINT:-}" != 1 ]]; then
   exit 1
 fi
 
+# Interactive fresh-install orchestrator for the versioned setup stages (1-13).
 setup_main() {
 # Welcome and instructions. The launcher has already validated the release tag archive; this is the first
 # interactive check before any asset is installed or any system file is changed.
@@ -114,6 +115,7 @@ TEMPLATE_DIR="$LIB_DIR/templates"
 # warn_later logs the message immediately and records it for the final summary. It is used only for conditions
 # the run can survive; anything that would leave the server in an unsafe or inconsistent state calls die.
 WARNINGS=()
+# Log a non-fatal warning and append it to the final summary list.
 warn_later() { log_error "$*"; WARNINGS+=("$*"); }
 
 # Source the shared setup modules from the resolved versioned asset tree and install the resolved library,
@@ -540,7 +542,7 @@ write_features_env /etc/lyquix/features.env "$CONFIGURE_WORDPRESS" || die "canno
 # config would make every wp command fail on its missing bootstrap, so it goes too (the directory only if empty).
 if (( ! CONFIGURE_WORDPRESS )); then
 	SITE_CONFIG_FILES=("${SITE_NONWP_CONFIG_FILES[@]}")
-	rm -f "$SBIN_DIR/wp-cron.sh" "$LIB_DIR/wp-cron-detect.php" "$LIB_DIR/wp-cli-bootstrap.php" /var/www/.wp-cli/config.yml
+	rm -f "$SBIN_DIR/wp-cron.sh" "$LIB_DIR/wp/wp-cron-detect.php" "$LIB_DIR/wp/wp-cli-bootstrap.php" /var/www/.wp-cli/config.yml
 	if [[ -d /var/www/.wp-cli && ! -L /var/www/.wp-cli ]]; then rmdir --ignore-fail-on-non-empty /var/www/.wp-cli; fi
 fi
 
@@ -666,7 +668,7 @@ if (( CONFIGURE_WORDPRESS )); then
 	install -d -m 755 -o www-data -g www-data /var/www/.wp-cli
 	cat >/var/www/.wp-cli/config.yml <<'EOF'
 require:
-  - /usr/local/lib/lyquix/wp-cli-bootstrap.php
+  - /usr/local/lib/lyquix/wp/wp-cli-bootstrap.php
 EOF
 	chown www-data:www-data /var/www/.wp-cli/config.yml
 	chmod 644 /var/www/.wp-cli/config.yml

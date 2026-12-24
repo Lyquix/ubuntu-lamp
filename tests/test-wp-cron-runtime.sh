@@ -145,7 +145,7 @@ chmod +x "$tmp/bin/curl"
 
 run_cron() {
   env SITES_ENABLED_DIR="$srv/sites" SITE_AUTH_DIR="$tmp/auth" LOCK_DIR="$tmp/locks" \
-    WEB_ROOT="$www" DETECT_PHP="$repo/scripts/lib/24.04/wp-cron-detect.php" CURL_BIN="$tmp/bin/curl" TMPDIR="$tmp" "$cron_script" "$@"
+    WEB_ROOT="$www" DETECT_PHP="$repo/scripts/lib/24.04/wp/wp-cron-detect.php" CURL_BIN="$tmp/bin/curl" TMPDIR="$tmp" "$cron_script" "$@"
 }
 # The assertions cover both sides: the log says success AND the curl argv proves
 # the request actually used the www alias with --resolve (not a lucky redirect

@@ -152,7 +152,7 @@ run() { # run [args...] -> output in $out, rc in $rc
   : >"$tmp/curl.log"; : >"$tmp/wp-cron.log"; rm -f "$tmp"/curl.stdin.*
   out=$(env SITES_ENABLED_DIR="$tmp/sites" SITE_AUTH_DIR="$tmp/auth" LOCK_DIR="$tmp/locks" WEB_ROOT="$tmp/www" \
     \
-    FAKE_CURL_REDIRECT="${FAKE_CURL_REDIRECT:-}" DETECT_PHP="$repo/scripts/lib/24.04/wp-cron-detect.php" CURL_BIN="$tmp/bin/curl" TMPDIR="$tmp" \
+    FAKE_CURL_REDIRECT="${FAKE_CURL_REDIRECT:-}" DETECT_PHP="$repo/scripts/lib/24.04/wp/wp-cron-detect.php" CURL_BIN="$tmp/bin/curl" TMPDIR="$tmp" \
     FAKE_CURL_LOG="$tmp/curl.log" FAKE_CURL_STDIN="$tmp/curl.stdin" FAKE_CURL_FAIL="${FAKE_CURL_FAIL:-}" FAKE_CURL_SLOW="${FAKE_CURL_SLOW:-}" \
     "$cron_script" "$@" 2>&1) && rc=0 || rc=$?
   curl_log=$(<"$tmp/curl.log")
@@ -309,7 +309,7 @@ assert_eq 1 "$(requests)" "the second name runs once the lock is free"
 FAKE_CURL_SLOW=dev.example.com run --once dev.example.com &
 sleep 0.5
 second=$(env SITES_ENABLED_DIR="$tmp/sites" SITE_AUTH_DIR="$tmp/auth" LOCK_DIR="$tmp/locks" WEB_ROOT="$tmp/www" FAKE_CURL_REDIRECT= \
-  DETECT_PHP="$repo/scripts/lib/24.04/wp-cron-detect.php" CURL_BIN="$tmp/bin/curl" TMPDIR="$tmp" FAKE_CURL_LOG="$tmp/second-curl.log" \
+  DETECT_PHP="$repo/scripts/lib/24.04/wp/wp-cron-detect.php" CURL_BIN="$tmp/bin/curl" TMPDIR="$tmp" FAKE_CURL_LOG="$tmp/second-curl.log" \
   FAKE_CURL_STDIN="$tmp/second-stdin" FAKE_CURL_FAIL= FAKE_CURL_SLOW= "$second_script" --once shared.example.com 2>&1 || true)
 wait
 assert_contains "$(<"$tmp/second.log")" 'site=shared.example.com env=development status=skipped reason=site-locked'
@@ -373,7 +373,7 @@ rm -f "$tmp/locks"/*
 FAKE_CURL_SLOW=dev.example.com run &
 sleep 0.5
 second=$(env SITES_ENABLED_DIR="$tmp/sites" SITE_AUTH_DIR="$tmp/auth" LOCK_DIR="$tmp/locks" WEB_ROOT="$tmp/www" FAKE_CURL_REDIRECT= \
-  DETECT_PHP="$repo/scripts/lib/24.04/wp-cron-detect.php" CURL_BIN="$tmp/bin/curl" TMPDIR="$tmp" FAKE_CURL_LOG="$tmp/second-curl.log" \
+  DETECT_PHP="$repo/scripts/lib/24.04/wp/wp-cron-detect.php" CURL_BIN="$tmp/bin/curl" TMPDIR="$tmp" FAKE_CURL_LOG="$tmp/second-curl.log" \
   FAKE_CURL_STDIN="$tmp/second-stdin" FAKE_CURL_FAIL= FAKE_CURL_SLOW= "$second_script" 2>&1 || true)
 wait
 assert_contains "$(<"$tmp/second.log")" 'reason=previous-run-still-active'

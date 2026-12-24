@@ -58,7 +58,7 @@ assert_contains "$assets_sh" 'install_asset "$src" "$dest" "$mode"'
 assert_contains "$assets_sh" 'resolved_assets "$LYQUIX_ASSET_ROOT" "$LYQUIX_UBUNTU_RELEASE"'
 assert_contains "$installer" '. "$LIB_DIR/shared/setupenv.sh"'
 assert_contains "$installer" 'setup_env_write /etc/lyquix/setup.env "$LYQUIX_SETUP_VERSION"'
-assert_contains "$installer" '  - /usr/local/lib/lyquix/wp-cli-bootstrap.php'
+assert_contains "$installer" '  - /usr/local/lib/lyquix/wp/wp-cli-bootstrap.php'
 
 # The legacy mutable bootstrap and pinned-ref experiments must not creep back in.
 for forbidden in 'LYQUIX_REF' 'LYQUIX_LAMP_SHA256' 'SHA256SUMS' 'Lyquix/ubuntu-lamp/releases' \
@@ -92,7 +92,7 @@ for asset in \
   scripts/sbin/24.04/daily-backup.sh scripts/sbin/24.04/certbot-renew.sh scripts/sbin/24.04/apache-bad-bot-blocker.sh \
   scripts/sbin/24.04/wp-cron.sh scripts/sbin/24.04/site-sync.sh \
   scripts/lib/24.04/setup/tailnet.sh scripts/lib/24.04/setup/firewall.sh \
-  scripts/lib/24.04/wp-cli-bootstrap.php scripts/lib/24.04/wp-cron-detect.php \
+  scripts/lib/24.04/wp/wp-cli-bootstrap.php scripts/lib/24.04/wp/wp-cron-detect.php \
   scripts/lib/24.04/setup/packages.sh scripts/lib/24.04/setup/assets.sh scripts/lib/24.04/setup/system.sh \
   scripts/lib/24.04/setup/apache.sh scripts/lib/24.04/setup/php.sh scripts/lib/24.04/setup/mysql.sh \
   scripts/lib/24.04/setup/modsecurity.sh scripts/lib/24.04/setup/security.sh \
@@ -101,7 +101,7 @@ for asset in \
   scripts/lib/24.04/sync/main.sh scripts/lib/24.04/sync/config.sh \
   scripts/lib/24.04/sync/preflight.sh scripts/lib/24.04/sync/transfer.sh \
   scripts/sbin/24.04/site-migrate.sh scripts/sbin/24.04/ssh-gateway.sh \
-  scripts/lib/24.04/migrate/common.sh scripts/lib/24.04/migrate/report.sh \
+  scripts/lib/24.04/migrate/main.sh scripts/lib/24.04/migrate/common.sh scripts/lib/24.04/migrate/report.sh \
   scripts/lib/24.04/migrate/gateway.sh scripts/lib/24.04/migrate/ssh-wrapper.sh \
   scripts/lib/24.04/migrate/payload.sh scripts/lib/24.04/migrate/transfer.sh \
   scripts/lib/24.04/migrate/source.sh scripts/lib/24.04/migrate/target.sh; do
@@ -113,7 +113,8 @@ for key in \
   scripts/lib/shared/common.sh scripts/lib/shared/engine.sh scripts/lib/shared/merge.sh \
   scripts/lib/shared/setupenv.sh scripts/lib/shared/versioning.sh scripts/lib/shared/release.sh \
   scripts/lib/shared/tags.sh scripts/lib/shared/archive.sh \
-  scripts/lib/migrate/ssh-wrapper.sh \
+  scripts/lib/wp/wp-cli-bootstrap.php scripts/lib/wp/wp-cron-detect.php \
+  scripts/lib/migrate/main.sh scripts/lib/migrate/ssh-wrapper.sh \
   scripts/sbin/site-migrate.sh scripts/sbin/ssh-gateway.sh; do
   grep -qxF "$key" <<<"$resolved" || fail "not installed by the asset stage: $key"
 done
@@ -339,16 +340,24 @@ trap 'rm -rf "$work" "$asset_work"' EXIT
 asset_fixture="$asset_work/archive"
 mkdir -p "$asset_fixture/scripts/lib/24.04/shared" \
   "$asset_fixture/scripts/lib/24.04/setup" \
+  "$asset_fixture/scripts/lib/24.04/wp" \
   "$asset_fixture/scripts/sbin/24.04" \
   "$asset_fixture/templates/24.04"
 cp scripts/lib/24.04/shared/common.sh "$asset_fixture/scripts/lib/24.04/shared/common.sh"
 cp scripts/lib/24.04/setup/assets.sh "$asset_fixture/scripts/lib/24.04/setup/assets.sh"
+printf 'bootstrap\n' >"$asset_fixture/scripts/lib/24.04/wp/wp-cli-bootstrap.php"
+printf 'detector\n' >"$asset_fixture/scripts/lib/24.04/wp/wp-cron-detect.php"
 printf '#!/usr/bin/env bash\n' >"$asset_fixture/scripts/sbin/24.04/site-update.sh"
 printf 'tpl\n' >"$asset_fixture/templates/24.04/stub.tpl"
 asset_lib="$asset_work/lib"; asset_sbin="$asset_work/sbin"; asset_tpl="$asset_work/templates"
-mkdir -p "$asset_lib/setup" "$asset_lib/shared" "$asset_sbin"
+asset_wpcli="$asset_work/wp-cli/config.yml"
+mkdir -p "$asset_lib/setup" "$asset_lib/shared" "$asset_sbin" "$asset_work/wp-cli"
 printf 'old\n' >"$asset_lib/common.sh"
 printf 'old\n' >"$asset_lib/setup/update-run.sh"
+printf 'old\n' >"$asset_lib/wp-cli-bootstrap.php"
+printf 'old\n' >"$asset_lib/wp-cron-detect.php"
+printf 'require:\n  - %s\n# keep-this-line\n' "$asset_lib/wp-cli-bootstrap.php" >"$asset_wpcli"
+chmod 600 "$asset_wpcli"
 printf 'old\n' >"$asset_sbin/site-migrate-gateway.sh"
 printf 'keep\n' >"$asset_lib/setup/apache.sh"
 mkdir -p "$asset_lib/setup/migrate-common.sh"
@@ -361,6 +370,7 @@ ln -s "$asset_work/link-target" "$asset_lib/release.sh"
   . scripts/lib/24.04/setup/assets.sh
   export LYQUIX_ASSET_ROOT="$asset_fixture" LYQUIX_UBUNTU_RELEASE=24.04
   export LIB_DIR="$asset_lib" SBIN_DIR="$asset_sbin" TEMPLATE_DIR="$asset_tpl"
+  export WPCLI_CONFIG_FILE="$asset_wpcli"
   export ASSET_OWNER="$(id -un)" ASSET_GROUP="$(id -gn)" ENGINE_DRY_RUN=1
   assets_check
   assets_apply
@@ -368,7 +378,11 @@ ln -s "$asset_work/link-target" "$asset_lib/release.sh"
 [[ -f "$asset_lib/common.sh" && -f "$asset_lib/setup/update-run.sh" && -L "$asset_lib/release.sh" ]] \
   || fail "check/dry-run removed obsolete assets"
 [[ -f "$asset_sbin/site-migrate-gateway.sh" ]] || fail "check/dry-run removed obsolete sbin asset"
-[[ ! -e "$asset_lib/shared/common.sh" ]] || fail "check/dry-run installed a new asset"
+[[ -f "$asset_lib/wp-cli-bootstrap.php" && -f "$asset_lib/wp-cron-detect.php" ]] \
+  || fail "check/dry-run removed old WP helpers"
+grep -qF "$asset_lib/wp-cli-bootstrap.php" "$asset_wpcli" || fail "check/dry-run rewrote WP-CLI config"
+[[ ! -e "$asset_lib/shared/common.sh" && ! -e "$asset_lib/wp/wp-cli-bootstrap.php" ]] \
+  || fail "check/dry-run installed a new asset"
 (
   export LYQUIX_ENTRYPOINT=1
   . scripts/lib/24.04/shared/common.sh
@@ -376,26 +390,39 @@ ln -s "$asset_work/link-target" "$asset_lib/release.sh"
   . scripts/lib/24.04/setup/assets.sh
   export LYQUIX_ASSET_ROOT="$asset_fixture" LYQUIX_UBUNTU_RELEASE=24.04
   export LIB_DIR="$asset_lib" SBIN_DIR="$asset_sbin" TEMPLATE_DIR="$asset_tpl"
+  export WPCLI_CONFIG_FILE="$asset_wpcli"
   export ASSET_OWNER="$(id -un)" ASSET_GROUP="$(id -gn)" ENGINE_DRY_RUN=0
   assets_apply
 ) >/dev/null
 [[ -f "$asset_lib/shared/common.sh" ]] || fail "nested shared asset not installed"
+[[ -f "$asset_lib/wp/wp-cli-bootstrap.php" && -f "$asset_lib/wp/wp-cron-detect.php" ]] \
+  || fail "nested WP assets not installed"
 [[ ! -e "$asset_lib/common.sh" && ! -e "$asset_lib/setup/update-run.sh" && ! -e "$asset_sbin/site-migrate-gateway.sh" ]] \
   || fail "obsolete installed assets not cleaned"
+[[ ! -e "$asset_lib/wp-cli-bootstrap.php" && ! -e "$asset_lib/wp-cron-detect.php" ]] \
+  || fail "old WP helpers not cleaned"
 [[ ! -L "$asset_lib/release.sh" ]] || fail "obsolete installed symlink not cleaned"
 [[ -f "$asset_work/link-target" ]] || fail "obsolete symlink target was removed"
 [[ -f "$asset_lib/setup/apache.sh" ]] || fail "unrelated existing library removed"
 [[ -d "$asset_lib/setup/migrate-common.sh" ]] || fail "directory at obsolete path was removed"
+grep -qF "$asset_lib/wp/wp-cli-bootstrap.php" "$asset_wpcli" || fail "WP-CLI bootstrap path not migrated"
+grep -qF '# keep-this-line' "$asset_wpcli" || fail "WP-CLI config lost unrelated lines"
+grep -qF "$asset_lib/wp-cli-bootstrap.php" "$asset_wpcli" && fail "old WP-CLI bootstrap path kept"
+assert_file_mode "$asset_wpcli" 600
 assert_file_mode "$asset_lib/shared/common.sh" 644
+assert_file_mode "$asset_lib/wp/wp-cli-bootstrap.php" 644
 assert_file_mode "$asset_sbin/site-update.sh" 750
 
 # A failed asset install aborts before obsolete files are removed.
 asset_fail="$asset_work/fail"
 asset_fail_lib="$asset_fail/lib"; asset_fail_sbin="$asset_fail/sbin"; asset_fail_tpl="$asset_fail/templates"
-mkdir -p "$asset_fail_lib/setup" "$asset_fail_sbin"
+asset_fail_wpcli="$asset_fail/wp-cli/config.yml"
+mkdir -p "$asset_fail_lib/setup" "$asset_fail_sbin" "$asset_fail/wp-cli"
 printf 'old\n' >"$asset_fail_lib/common.sh"
 printf 'old\n' >"$asset_fail_lib/setup/update-run.sh"
+printf 'old\n' >"$asset_fail_lib/wp-cli-bootstrap.php"
 printf 'old\n' >"$asset_fail_sbin/site-migrate-gateway.sh"
+printf 'require:\n  - %s\n' "$asset_fail_lib/wp-cli-bootstrap.php" >"$asset_fail_wpcli"
 rc=0
 (
   export LYQUIX_ENTRYPOINT=1
@@ -404,6 +431,7 @@ rc=0
   . scripts/lib/24.04/setup/assets.sh
   export LYQUIX_ASSET_ROOT="$asset_fixture" LYQUIX_UBUNTU_RELEASE=24.04
   export LIB_DIR="$asset_fail_lib" SBIN_DIR="$asset_fail_sbin" TEMPLATE_DIR="$asset_fail_tpl"
+  export WPCLI_CONFIG_FILE="$asset_fail_wpcli"
   export ASSET_OWNER="$(id -un)" ASSET_GROUP="$(id -gn)" ENGINE_DRY_RUN=0
   install() {
     local arg
@@ -420,6 +448,9 @@ rc=0
 [[ -f "$asset_fail_lib/shared/common.sh" ]] || fail "failed-install fixture did not reach the install step"
 [[ -f "$asset_fail_lib/common.sh" && -f "$asset_fail_lib/setup/update-run.sh" && -f "$asset_fail_sbin/site-migrate-gateway.sh" ]] \
   || fail "obsolete assets removed after a failed install"
+[[ -f "$asset_fail_lib/wp-cli-bootstrap.php" ]] || fail "old WP helper removed after a failed install"
+grep -qF "$asset_fail_lib/wp-cli-bootstrap.php" "$asset_fail_wpcli" \
+  || fail "WP-CLI config rewritten after a failed install"
 rm -rf "$asset_work"
 
 echo "PASS: install layout"

@@ -41,9 +41,10 @@ for file in scripts/lib/24.04/setup/main.sh scripts/lib/24.04/setup/tailnet.sh s
   scripts/lib/24.04/setup/modsecurity.sh scripts/lib/24.04/setup/security.sh \
   scripts/lib/24.04/setup/cron.sh scripts/lib/24.04/setup/sites.sh \
   scripts/lib/24.04/update/main.sh scripts/lib/24.04/update/converge.sh \
+  scripts/lib/24.04/wp/wp-cli-bootstrap.php scripts/lib/24.04/wp/wp-cron-detect.php \
   scripts/lib/24.04/sync/{main,config,preflight,transfer}.sh \
   scripts/sbin/24.04/site-update.sh \
-  scripts/lib/24.04/migrate/{common,report,payload,transfer,gateway,ssh-wrapper,source,target}.sh \
+  scripts/lib/24.04/migrate/{main,common,report,payload,transfer,gateway,ssh-wrapper,source,target}.sh \
   scripts/sbin/24.04/site-migrate.sh scripts/sbin/24.04/ssh-gateway.sh \
   tests/migrate-fixture.sh tests/test-migrate-common.sh tests/test-migrate-gateway.sh tests/test-migrate-helpers.sh \
   tests/test-migrate-locks.sh tests/test-migrate-payload.sh tests/test-migrate-report.sh \

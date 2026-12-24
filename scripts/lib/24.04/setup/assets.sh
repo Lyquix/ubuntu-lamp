@@ -9,8 +9,9 @@
 #   scripts/sbin/* -> $SBIN_DIR/*      0750
 #   templates/*    -> $TEMPLATE_DIR/*  0644
 # assets_check reports missing, outdated, mode and owner drift without changing
-# anything; assets_apply installs the resolved files with install_asset and
-# removes obsolete files left by older installed layouts.
+# anything; assets_apply installs the resolved files with install_asset, rewrites
+# the old WP-CLI bootstrap path when upgrading a WordPress host, and removes
+# obsolete files left by older installed layouts only after all installs succeed.
 
 # Entry-point guard: executable entry points set LYQUIX_ENTRYPOINT=1 before sourcing libraries.
 if [[ "${BASH_SOURCE[0]}" == "$0" || "${LYQUIX_ENTRYPOINT:-}" != 1 ]]; then
@@ -60,13 +61,15 @@ _assets_key_destination() {
   printf '%s\t%s\n' "$dest" "$mode"
 }
 
-# Old installed locations from before the workflow-directory reorganization.
+# Old installed locations from before the workflow-directory reorganization and the wp/ helper directory move.
+# Only regular files and symlinks at these exact paths are removed during assets_apply.
 _assets_obsolete_paths() {
   local path
   for path in \
     "$LIB_DIR/common.sh" "$LIB_DIR/setupenv.sh" "$LIB_DIR/versioning.sh" \
     "$LIB_DIR/release.sh" "$LIB_DIR/release-tags.sh" "$LIB_DIR/installer.sh" \
     "$LIB_DIR/tailnet.sh" "$LIB_DIR/firewall.sh" \
+    "$LIB_DIR/wp-cli-bootstrap.php" "$LIB_DIR/wp-cron-detect.php" \
     "$LIB_DIR/setup/engine.sh" "$LIB_DIR/setup/merge.sh" \
     "$LIB_DIR/setup/update-run.sh" \
     "$LIB_DIR/setup/migrate-common.sh" "$LIB_DIR/setup/migrate-report.sh" \
@@ -78,6 +81,52 @@ _assets_obsolete_paths() {
   done
 }
 
+# _assets_migrate_wp_cli_config
+# Existing WordPress installations use /var/www/.wp-cli/config.yml with the old flat bootstrap path. Before
+# removing the obsolete root helper files, replace that path with the new wp/ location atomically, preserving
+# the file mode/owner and any unrelated lines. WPCLI_CONFIG_FILE is a test override; production uses the
+# www-data-owned config written by the installer and target provisioning.
+_assets_migrate_wp_cli_config() {
+  local config=${WPCLI_CONFIG_FILE:-/var/www/.wp-cli/config.yml}
+  local old="${LIB_DIR%/}/wp-cli-bootstrap.php" new="${LIB_DIR%/}/wp/wp-cli-bootstrap.php"
+  local dir base tmp mode owner line
+  [[ -f "$config" && ! -L "$config" ]] || return 0
+  grep -qF -- "$old" "$config" || return 0
+  dir=$(dirname -- "$config")
+  base=$(basename -- "$config")
+  if ! tmp=$(umask 077; mktemp "$dir/.$base.XXXXXX"); then
+    log_error "assets_apply: cannot create temporary WP-CLI config in $dir"
+    return 1
+  fi
+  if ! { while IFS= read -r line || [[ -n "$line" ]]; do
+      printf '%s\n' "${line//"$old"/"$new"}"
+    done <"$config" >"$tmp"; }; then
+    rm -f -- "$tmp"
+    log_error "assets_apply: cannot rewrite WP-CLI config $config"
+    return 1
+  fi
+  if ! mode=$(stat -c '%a' "$config") || ! owner=$(stat -c '%u:%g' "$config") || ! chmod "$mode" "$tmp"; then
+    rm -f -- "$tmp"
+    log_error "assets_apply: cannot preserve attributes of WP-CLI config $config"
+    return 1
+  fi
+  if [[ "$(stat -c '%u:%g' "$tmp")" != "$owner" ]] && ! chown "$owner" "$tmp"; then
+    rm -f -- "$tmp"
+    log_error "assets_apply: cannot preserve owner of WP-CLI config $config"
+    return 1
+  fi
+  if ! mv -f -- "$tmp" "$config"; then
+    rm -f -- "$tmp"
+    log_error "assets_apply: cannot replace WP-CLI config $config"
+    return 1
+  fi
+  log_msg "Migrated WP-CLI bootstrap path in $config"
+  return 0
+}
+
+# _assets_cleanup_obsolete
+# Remove regular files and symlinks at the obsolete paths listed by _assets_obsolete_paths. Directories and
+# all other paths are left untouched; a removal failure aborts assets_apply.
 _assets_cleanup_obsolete() {
   local path kind
   while IFS=$'\t' read -r path kind; do
@@ -191,6 +240,7 @@ assets_apply() {
       return 1
     fi
   done <<<"$resolved"
+  _assets_migrate_wp_cli_config || return 1
   _assets_cleanup_obsolete || return 1
   return 0
 }

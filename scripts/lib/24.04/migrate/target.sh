@@ -67,6 +67,7 @@ _migrate_target_release() {
     || { log_error "this server must run a supported Ubuntu release (24.04 or newer)"; return 1; }
 }
 
+# Ensure the source Ubuntu release is not newer than this target release.
 migrate_target_target_os_ok() { # SOURCE_VERSION
   local source=${1:-} target
   [[ "$source" =~ ^[0-9]{2}\.[0-9]{2}$ ]] || { log_error "missing or invalid source Ubuntu release"; return 1; }
@@ -75,6 +76,7 @@ migrate_target_target_os_ok() { # SOURCE_VERSION
     || { log_error "this server runs Ubuntu $target, which is older than the source server's $source"; return 1; }
 }
 
+# Reject a target server that is already configured or has a non-empty web root.
 migrate_target_require_fresh_host() {
   local env_file=${MIGRATE_TARGET_SETUP_ENV:-/etc/lyquix/setup.env} root=${SITE_ROOT:-/srv/www} entry
   [[ ! -e "$env_file" && ! -L "$env_file" ]] \
@@ -116,6 +118,7 @@ migrate_target_known_hosts_from_scan() { # HOST PORT EXPECTED_FP SCAN_FILE OUT
   fi
 }
 
+# Write the session password and an askpass helper for noninteractive SSH.
 migrate_target_write_askpass() { # DIR PASSWORD
   local dir=$1 password=$2
   rm -f -- "$dir/manifest.password" "$dir/askpass.sh" || return 1
@@ -255,6 +258,7 @@ _migrate_target_release_match() {
   }
 }
 
+# Print the source server, sites, setup release and target summary.
 _migrate_target_summary() {
   local host=${MIGRATE_PAYLOAD[HOSTNAME]:-unknown} sites=${MIGRATE_PAYLOAD[SITE_GROUPS]:-}
   sites=${sites//$'\n'/, }
@@ -314,6 +318,7 @@ _migrate_target_discard() { # DIR
   rm -rf -- "$1"
 }
 
+# Terminal handler: report an interruption and discard the partial session.
 _migrate_target_interrupted() { # DIR EXIT_STATUS
   # A second signal or a closed terminal must not stop the report and cleanup.
   trap '' HUP INT TERM PIPE
@@ -462,6 +467,7 @@ _migrate_target_hosts_has() { # ADDR HOST FILE
     END { exit !found }' "$3"
 }
 
+# Apply the source hostname, timezone and hosts entries to the target.
 migrate_target_set_identity() {
   local host=${MIGRATE_PAYLOAD[HOSTNAME]:-} tz=${MIGRATE_PAYLOAD[TIMEZONE]:-} addr
   local zoneinfo=${MIGRATE_ZONEINFO_DIR:-/usr/share/zoneinfo}
@@ -479,6 +485,7 @@ migrate_target_set_identity() {
   done
 }
 
+# Prompt for and validate the Headscale pre-auth key in noninteractive target setup.
 migrate_target_prompt_tailnet_authkey() {
   local key
   [[ "${USE_TAILNET:-0}" == 1 ]] || return 0
@@ -507,6 +514,7 @@ _migrate_target_root_access() {
   TAILNET_ROOT_PASSWORD_HASH=""
 }
 
+# Apply security provisioning, including noninteractive tailnet settings when enabled.
 _migrate_target_security() {
   if [[ "$USE_TAILNET" == 1 ]]; then
     migrate_target_prompt_tailnet_authkey || return 1
@@ -561,16 +569,17 @@ migrate_target_provision_sites() {
 
   if [[ "$CONFIGURE_WORDPRESS" == 1 ]]; then
     mkdir -p "$wpcli" && chmod 755 "$wpcli" && chown "$owner" "$wpcli" \
-      && printf 'require:\n  - /usr/local/lib/lyquix/wp-cli-bootstrap.php\n' >"$wpcli/config.yml" \
+      && printf 'require:\n  - /usr/local/lib/lyquix/wp/wp-cli-bootstrap.php\n' >"$wpcli/config.yml" \
       && chown "$owner" "$wpcli/config.yml" && chmod 644 "$wpcli/config.yml" \
       || { log_error "cannot write $wpcli/config.yml"; return 1; }
   else
     # As the installer: nothing for the WordPress helpers installed with the other assets to serve.
-    rm -f "${SBIN_DIR:-/usr/local/sbin}/wp-cron.sh" "${LIB_DIR:-/usr/local/lib/lyquix}/wp-cron-detect.php" \
-      "${LIB_DIR:-/usr/local/lib/lyquix}/wp-cli-bootstrap.php" "$wpcli/config.yml" || return 1
+    rm -f "${SBIN_DIR:-/usr/local/sbin}/wp-cron.sh" "${LIB_DIR:-/usr/local/lib/lyquix}/wp/wp-cron-detect.php" \
+      "${LIB_DIR:-/usr/local/lib/lyquix}/wp/wp-cli-bootstrap.php" "$wpcli/config.yml" || return 1
   fi
 }
 
+# Install or refresh snap Certbot and link the certbot binary.
 _migrate_target_install_certbot() {
   local snap=${MIGRATE_SNAP_BIN:-snap}
   "$snap" install core && "$snap" refresh core && "$snap" install --classic certbot \
@@ -578,6 +587,7 @@ _migrate_target_install_certbot() {
     || { log_error "cannot install Certbot"; return 1; }
 }
 
+# Create target databases and users from the migration payload.
 _migrate_target_provision_databases() {
   local group env key MYSQL_ACCOUNT_HOST=localhost
   local -A dbnames=() dbusers=() dbpasss=()
@@ -700,6 +710,7 @@ _migrate_target_send() { # DIR NAME
     || { log_error "cannot report $2 to the source server"; return 1; }
 }
 
+# Report a milestone to the source and record it in local state.
 _migrate_target_milestone() { # DIR NAME
   _migrate_target_send "$1" "$2" && migrate_state_mark "$1" "$2" \
     || { log_error "cannot record the migration state $2"; return 1; }
@@ -750,6 +761,7 @@ _migrate_target_hold_certbot() { # DIR
   log_msg "Certificate renewal is held until the cutover is verified."
 }
 
+# Release the Certbot timer held during provisioning by unmasking and starting it.
 _migrate_target_release_certbot() { # DIR
   local systemctl=${MIGRATE_SYSTEMCTL_BIN:-systemctl} unit=snap.certbot.renew.timer action
   [[ "$(migrate_state_get "$1" certbot_timer_held 2>/dev/null)" == 1 ]] || return 0
@@ -759,6 +771,7 @@ _migrate_target_release_certbot() { # DIR
   migrate_state_set "$1" certbot_timer_held 0
 }
 
+# Pull and install the source SSH host keys from the payload.
 _migrate_target_pull_ssh_keys() {
   local root=$1 ssh_dir=${MIGRATE_SSH_DIR:-/etc/ssh} path name mode pulled=0
   while IFS= read -r path; do
@@ -777,6 +790,7 @@ _migrate_target_pull_ssh_keys() {
   (( ! pulled )) || _migrate_target_activate_ssh_keys
 }
 
+# Create /run/sshd and validate the target sshd configuration.
 _migrate_target_check_sshd() {
   # sshd needs its privilege separation directory, which is absent while only ssh.socket is active.
   mkdir -p -m 755 "${MIGRATE_SSHD_RUN_DIR:-/run/sshd}" 2>/dev/null || true
@@ -817,6 +831,7 @@ _migrate_target_pull_deploy_ssh() { # ROOT
   fi
 }
 
+# Pull the source SSL vhosts into the target Apache directory and set their modes.
 _migrate_target_pull_ssl_vhosts() { # ROOT
   local vhosts=${MIGRATE_APACHE_SITES_DIR:-$1/etc/apache2/sites-available} i dest
   for i in "${!SSL_VHOST_NAMES[@]}"; do
@@ -829,6 +844,7 @@ _migrate_target_pull_ssl_vhosts() { # ROOT
   done
 }
 
+# Pull site trees from the source with generated-file exclusions.
 _migrate_target_pull_sites() { # ROOT FINAL
   local root=$1 final=$2 group env list=""
   local -a excludes=()
@@ -843,6 +859,7 @@ _migrate_target_pull_sites() { # ROOT FINAL
     && _migrate_target_pull migrate_transfer_pull_path /srv/www/ "$root/srv/www/" "$final" "${excludes[@]}"
 }
 
+# Pull the source backup tree when it is part of the payload.
 _migrate_target_pull_backups() { # ROOT FINAL
   migrate_payload_has_source_path /var/backups/lyquix || return 0
   _migrate_target_prepare_dest "$1/var/backups/lyquix/" 700 \
@@ -938,6 +955,7 @@ _migrate_target_install_bundles() { # DIR
   log_msg "WARNING: $_MIGRATE_TARGET_REPO_WARNING"
 }
 
+# Secure site log files and restore site ownership after copying.
 _migrate_target_normalize_sites() {
   local key site
   for key in "${!SITE_ENV_DOMAIN[@]}"; do
@@ -983,6 +1001,7 @@ _migrate_target_validate_security() {
   done
 }
 
+# Validate Apache, PHP-FPM, MySQL and required services after provisioning.
 _migrate_target_validate() {
   local systemctl=${MIGRATE_SYSTEMCTL_BIN:-systemctl} version=${PHP_VERSION:-8.3} fpm service
   local -a services=()
@@ -1018,6 +1037,7 @@ _migrate_target_wait_final_sync() { # DIR
   _migrate_target_wait_source "$1" final-sync-ready "${MIGRATE_WAIT_TIMEOUT:-86400}" "${MIGRATE_POLL_INTERVAL:-5}"
 }
 
+# Copy payload data, sites and backups from the source into the provisioned target.
 migrate_target_pull_data() { # SESSION_DIR
   local dir=$1 root=${MIGRATE_TARGET_ROOT:-} group path
   root=${root%/}
@@ -1057,22 +1077,26 @@ _migrate_target_cutover_phase() { # DIR
   [[ "$(migrate_state_get "$1" maintenance 2>/dev/null)" == disabled ]]
 }
 
+# Print setup warnings collected before cutover.
 _migrate_target_print_warnings() {
   local warning
   declare -p WARNINGS >/dev/null 2>&1 || return 0
   for warning in "${WARNINGS[@]}"; do log_msg "WARNING from setup: $warning"; done
 }
 
+# Ask whether to disable maintenance and announce the cutover on the target.
 _migrate_target_confirm_disable() {
   ask_yes_no "All setup and copying complete. Disable maintenance on this server now?" y
 }
 
+# Disable maintenance, mark ready-for-cutover and record state.
 _migrate_target_disable_maintenance() { # DIR
   migrate_maintenance_disable || { log_error "cannot disable maintenance mode; fix Apache and try again"; return 1; }
   migrate_state_set "$1" maintenance disabled && migrate_state_mark "$1" ready-for-cutover \
     || { log_error "cannot record the migration state"; return 1; }
 }
 
+# Print the instructions for cutting traffic over to the target.
 _migrate_target_cutover_instructions() {
   printf '\nMaintenance is off on this server. Cut over now:\n'
   printf '  1. Swap the provider IP address, or point the DNS A/AAAA records to this server.\n'
@@ -1081,10 +1105,12 @@ _migrate_target_cutover_instructions() {
   printf '  4. After a restart, run lamp-ubuntu.sh here again to finish.\n\n'
 }
 
+# Ask whether the new server is serving normal traffic while the old one shows maintenance.
 _migrate_target_confirm_cutover() {
   ask_yes_no "Is the new server serving normal traffic while the old server shows maintenance?" n
 }
 
+# Confirm and disable maintenance, print cutover instructions and wait for confirmation.
 migrate_target_disable_maintenance_confirmed() {
   local dir=$MIGRATE_TARGET_DIR
   _migrate_target_print_warnings
@@ -1173,6 +1199,7 @@ _migrate_target_report_failure() { # DIR failed|aborted REASON
   log_error "this server is partially configured: rebuild it before trying again"
 }
 
+# EXIT trap: report failure/interruption and restore the previous EXIT handler.
 _migrate_target_on_exit() {
   local rc=$? previous=$_MIGRATE_TARGET_PREV_EXIT
   trap - EXIT
@@ -1279,6 +1306,7 @@ _migrate_target_resume_session() { # SESSION_DIR
   log_msg "Removed the session. This server is partially configured: discard or rebuild it before migrating again."
 }
 
+# Validate, lock and resume an active target migration session.
 migrate_target_resume() { # SESSION_DIR
   local dir=$1 status rc=0
   _migrate_target_session_dir_ok "$dir" || return 1

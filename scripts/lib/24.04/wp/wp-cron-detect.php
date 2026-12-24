@@ -11,7 +11,7 @@
  *   an active define('DISABLE_WP_CRON', true|1).
  *
  * WHO RUNS IT / INSTALLED PATH
- *   Installed as /usr/local/lib/lyquix/wp-cron-detect.php (root:root 0644)
+ *   Installed as /usr/local/lib/lyquix/wp/wp-cron-detect.php (root:root 0644)
  *   and called as `php wp-cron-detect.php <wp-config.php>` by
  *   /usr/local/sbin/wp-cron.sh for every enabled site, once a minute.
  *

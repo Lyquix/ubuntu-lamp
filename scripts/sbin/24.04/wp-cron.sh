@@ -72,7 +72,7 @@
 #     that cron ran.
 #
 # RELATED FILES
-#   scripts/lib/24.04/wp-cron-detect.php (static DISABLE_WP_CRON detection),
+#   scripts/lib/24.04/wp/wp-cron-detect.php (static DISABLE_WP_CRON detection),
 #   scripts/lib/24.04/shared/common.sh (write_site_auth and log helpers),
 #   templates/24.04/public_html/wp-config.php.tpl (defines DISABLE_WP_CRON),
 #   lamp-ubuntu.sh (installs this script, the cron.d entry and logrotate),
@@ -106,7 +106,7 @@ SITE_AUTH_DIR="${SITE_AUTH_DIR:-/etc/lyquix/site-auth}"
 WEB_ROOT="${WEB_ROOT:-/srv/www}"
 LOG_FILE=/var/log/lyquix/wp-cron.log
 LOCK_DIR="${LOCK_DIR:-/run/lock}"
-DETECT_PHP="${DETECT_PHP:-/usr/local/lib/lyquix/wp-cron-detect.php}"
+DETECT_PHP="${DETECT_PHP:-/usr/local/lib/lyquix/wp/wp-cron-detect.php}"
 PHP_BIN="${PHP_BIN:-php}"
 CURL_BIN="${CURL_BIN:-curl}"
 MAX_TIME="${MAX_TIME:-60}"

@@ -54,7 +54,7 @@ assert_not_contains "$modsecurity_sh" 'rm -rf /etc/modsecurity/rules"'
 # tag, and the bad-bot blocker intentionally consumes upstream data-only lists
 # from master. Every other /master/ URL would be an unpinned moving dependency,
 # so the allowlist is asserted across all network-using scripts.
-migration=(scripts/lib/24.04/migrate/{common,report,gateway,ssh-wrapper,payload,transfer,source,target}.sh
+migration=(scripts/lib/24.04/migrate/{main,common,report,gateway,ssh-wrapper,payload,transfer,source,target}.sh
   scripts/sbin/24.04/site-migrate.sh scripts/sbin/24.04/ssh-gateway.sh)
 for file in "${migration[@]}"; do
   [[ -f "$file" ]] || fail "missing $file"

@@ -321,7 +321,7 @@ done
 assert_contains "$(<"$work/local/vhosts/$g.conf")" "DocumentRoot $work/local/www/$g/public_html/"
 assert_contains "$(<"$work/local/vhosts/$g.conf")" 'maintenance.conf'
 assert_file_mode "$work/local/vhosts/$g.conf" 644
-assert_contains "$(<"$work/local/wp-cli/config.yml")" '/usr/local/lib/lyquix/wp-cli-bootstrap.php'
+assert_contains "$(<"$work/local/wp-cli/config.yml")" '/usr/local/lib/lyquix/wp/wp-cli-bootstrap.php'
 assert_eq install-complete "$(<"$work/local/session/state/milestone")"
 assert_eq active "$(<"$work/local/session/state/maintenance")"
 log=("$work"/local/lamp-setup-*/lamp-ubuntu.log)

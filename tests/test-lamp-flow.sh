@@ -642,7 +642,7 @@ assert_eq 1 "$(grep -c 'daily-backup.sh' <<<"$nwp_cron")" "daily backup still sc
 for job in apache-bad-bot-blocker.sh certbot-renew.sh 'service mysql restart'; do
   assert_eq 1 "$(grep -c -- "$job" <<<"$nwp_cron")" "cron entry [$job] without WordPress"
 done
-[[ ! -e "$R/usr/local/sbin/wp-cron.sh" && ! -e "$R/usr/local/lib/lyquix/wp-cli-bootstrap.php" ]] || fail "WordPress helpers installed"
+[[ ! -e "$R/usr/local/sbin/wp-cron.sh" && ! -e "$R/usr/local/lib/lyquix/wp/wp-cli-bootstrap.php" ]] || fail "WordPress helpers installed"
 [[ ! -e "$R/var/www/.wp-cli/config.yml" ]] || fail "WP-CLI bootstrap configured without WordPress"
 [[ ! -e "$R/etc/logrotate.d/wordpress" && ! -e "$R/etc/logrotate.d/lyquix-wp-cron" ]] || fail "WordPress log rotation installed"
 [[ -f "$R/etc/logrotate.d/daily-backup" ]] || fail "non-WordPress logrotate for backups missing"
