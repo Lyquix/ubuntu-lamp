@@ -1275,16 +1275,17 @@ sites_fetch_encrypted_salts() {
   return 0
 }
 
-# sites_prepare_deploy_config GROUP KEY REPO PROD_BRANCH STAGING_BRANCH DEV_BRANCH
-# Populate the deploy-config bundle inputs for GROUP: one random 32-byte webhook
-# token per environment (encrypted into SITE_ENV_DEPLOY_TOKEN), branch names,
-# repository URL and the operator webhook URL lines in
-# SITE_GROUP_CREDENTIALS_EXTRA. Uses SITE_GROUP_CANONICAL, SITE_ENV_DOMAIN and
-# SITE_GROUP_HTUSER/HTPASS. Returns 1 on failure.
-sites_prepare_deploy_config() {
+# sites_prepare_deploy_config_tokens GROUP KEY REPO PROD_BRANCH STG_BRANCH DEV_BRANCH PROD_TOKEN STG_TOKEN DEV_TOKEN
+# Populate the deploy-config bundle inputs for GROUP from plaintext webhook
+# tokens (each encrypted into SITE_ENV_DEPLOY_TOKEN), branch names, repository
+# URL and the operator webhook URL lines in SITE_GROUP_CREDENTIALS_EXTRA. Uses
+# SITE_GROUP_CANONICAL, SITE_ENV_DOMAIN and SITE_GROUP_HTUSER/HTPASS. Returns 1
+# on failure.
+sites_prepare_deploy_config_tokens() {
   local group=${1:-} key=${2:-} repo=${3:-} prod=${4:-} stg=${5:-} dev=${6:-}
   local env token branch_q line canonical htuser htpass domain
   local -A branches=([production]=$prod [staging]=$stg [development]=$dev)
+  local -A tokens=([production]=${7:-} [staging]=${8:-} [development]=${9:-})
   [[ -n "$group" && -n "$key" && -n "$repo" ]] || {
     log_error "sites_prepare_deploy_config: GROUP, KEY and REPO are required"
     return 1
@@ -1305,19 +1306,31 @@ sites_prepare_deploy_config() {
       log_error "sites_prepare_deploy_config: missing domain or branch for $group:$env"
       return 1
     fi
+    token=${tokens[$env]}
+    [[ -n "$token" ]] || { log_error "sites_prepare_deploy_config: missing token for $group:$env"; return 1; }
     SITE_ENV_DEPLOY_BRANCH["$group:$env"]=${branches[$env]}
-    token=$(rand_hex 32) || return 1
     branch_q=$(url_encode "${branches[$env]}") || return 1
     domain=${SITE_ENV_DOMAIN[$group:$env]}
     if [[ "$env" == production ]]; then
       line=$(printf '%s webhook: https://%s/deploy.php?t=%s&b=%s' "$env" "$canonical" "$token" "$branch_q")
     else
-      line=$(printf '%s webhook: https://%s:%s@%s/deploy.php?t=%s&b=%s'         "$env" "$htuser" "$htpass" "$domain" "$token" "$branch_q")
+      line=$(printf '%s webhook: https://%s:%s@%s/deploy.php?t=%s&b=%s' \
+        "$env" "$htuser" "$htpass" "$domain" "$token" "$branch_q")
     fi
     SITE_GROUP_CREDENTIALS_EXTRA["$group"]+="$line"$'\n'
     SITE_ENV_DEPLOY_TOKEN["$group:$env"]=$(encrypt_value "$token" "$key") || return 1
   done
   return 0
+}
+
+# sites_prepare_deploy_config GROUP KEY REPO PROD_BRANCH STAGING_BRANCH DEV_BRANCH
+# sites_prepare_deploy_config_tokens with a new random 32-byte webhook token per
+# environment.
+sites_prepare_deploy_config() {
+  local prod_token stg_token dev_token
+  prod_token=$(rand_hex 32) && stg_token=$(rand_hex 32) && dev_token=$(rand_hex 32) || return 1
+  sites_prepare_deploy_config_tokens "${1:-}" "${2:-}" "${3:-}" "${4:-}" "${5:-}" "${6:-}" \
+    "$prod_token" "$stg_token" "$dev_token"
 }
 
 # --- Bundle rendering ---
