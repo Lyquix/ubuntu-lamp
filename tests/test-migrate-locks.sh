@@ -81,7 +81,7 @@ if { true >&8; } 2>/dev/null; then fail "migration lock fd stayed open after sit
 if ( exec 9>"$MIGRATE_LOCK_FILE"; flock -n 9 ); then :; else fail "migration lock was not released after site-update conflict"; fi
 rm -rf "$UPDATE_LOCK_DIR"
 
-# UPDATE_LOCK_PATH (the exact lock path used by update-run.sh) also blocks migration.
+# UPDATE_LOCK_PATH (the exact lock path used by converge.sh) also blocks migration.
 UPDATE_LOCK_PATH="$work/custom-update/lock"
 mkdir -p "$UPDATE_LOCK_PATH"
 rc=0
@@ -107,7 +107,7 @@ rc=0
   export UPDATE_LOCK_DIR="$work/update-active" UPDATE_SYNC_LOCK_DIR="$work/sync-active"
   export SITE_SYNC_LOCK_FILE="$work/sync-active.lock"
   . scripts/lib/24.04/shared/common.sh
-  . scripts/lib/24.04/setup/update-run.sh
+  . scripts/lib/24.04/update/converge.sh
   update_acquire_lock
 ) 2>"$work/err" || rc=$?
 assert_eq 1 "$rc" "update_acquire_lock must fail while migration lock is held"
@@ -128,7 +128,7 @@ mkdir -p "$race_dir"
   export SITE_SYNC_STATE_DIR="$work/sync-race-state"
   export UPDATE_LOCK_PATH="$race_path"
   . scripts/lib/24.04/shared/common.sh
-  . scripts/lib/24.04/setup/update-run.sh
+  . scripts/lib/24.04/update/converge.sh
   calls=0
   migrate_lock_active() {
     calls=$((calls + 1))
@@ -151,7 +151,7 @@ assert_contains "$(<"$work/race.err")" "a site migration operation is active; wa
 grep -q 'migrate_lock_active' scripts/sbin/24.04/site-sync.sh || fail "site-sync missing migration lock check"
 grep -q 'wait for it to finish before running site-sync.sh' scripts/sbin/24.04/site-sync.sh \
   || fail "site-sync missing migration lock conflict message"
-grep -q 'migrate_lock_active' scripts/lib/24.04/setup/update-run.sh || fail "update missing migration lock check"
-grep -q 'wait for it to finish before updating' scripts/lib/24.04/setup/update-run.sh \
+grep -q 'migrate_lock_active' scripts/lib/24.04/update/converge.sh || fail "update missing migration lock check"
+grep -q 'wait for it to finish before updating' scripts/lib/24.04/update/converge.sh \
   || fail "update missing migration lock conflict message"
 echo "PASS: migrate locks"

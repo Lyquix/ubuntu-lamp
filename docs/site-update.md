@@ -20,7 +20,7 @@ downgrade, and builds the ascending chain of versions newer than `SETUP_VERSION`
 For each step it downloads that tag's archive over HTTPS into a private `0700` temporary directory, validates the
 archive root and effective-Ubuntu asset tree, and runs the `site-update.sh` from that archive. Libraries, templates,
 shared modules and version delta scripts always come from the verified tag archive, not from drifted installed files.
-Every archive in the chain must ship `setup/update-run.sh` (the convergence pass with the lock, confirmation, backups and
+Every archive in the chain must ship `update/converge.sh` (the convergence pass with the lock, confirmation, backups and
 rollback); an archive without it is reported by `--dry-run` but refused on apply, before any of its version delta runs.
 
 **Version delta scripts.** Each release may ship `updates/<version>/update.sh` for one-time structural changes that

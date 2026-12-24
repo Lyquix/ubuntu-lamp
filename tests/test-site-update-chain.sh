@@ -19,13 +19,27 @@ script_src=$(<"$script_rel")
 
 # --- Static contract ----------------------------------------------------------------------------------------
 assert_contains "$script_src" 'Version: 6.0.0'
-assert_contains "$script_src" 'Usage: site-update.sh [--dry-run] [-h|--help]'
-for required in '--dry-run' 'update_discover_tags' 'update_semver_le' 'update_version_chain' \
-  'update_download_tag' 'update_run_delta' 'shared/tags.sh' 'setupenv.sh' \
-  'LYQUIX_UPDATE_ARCHIVE_ROOT' 'LYQUIX_UPDATE_TARGET_TAG' 'LYQUIX_UPDATE_FROM_TAG' 'LYQUIX_UPDATE_APT_DONE'; do
-  assert_contains "$script_src" "$required"
-done
+assert_contains "$script_src" 'LYQUIX_ENTRYPOINT=1'
+assert_contains "$script_src" 'update_main "$@"'
+assert_contains "$script_src" 'shared/versioning.sh'
+assert_contains "$script_src" 'update/main.sh'
 assert_not_contains "$script_src" 'archive/refs/heads/master'
+
+main_src=$(<scripts/lib/24.04/update/main.sh)
+assert_contains "$main_src" 'Version: 6.0.0'
+assert_contains "$main_src" 'Usage: site-update.sh [--dry-run] [-h|--help]'
+for required in '--dry-run' 'update_discover_tags' 'update_semver_le' 'update_version_chain' \
+  'update_run_delta' 'archive_download_tag' \
+  'LYQUIX_UPDATE_ARCHIVE_ROOT' 'LYQUIX_UPDATE_TARGET_TAG' 'LYQUIX_UPDATE_FROM_TAG' 'LYQUIX_UPDATE_APT_DONE'; do
+  assert_contains "$main_src" "$required"
+done
+assert_not_contains "$main_src" 'archive/refs/heads/master'
+
+archive_src=$(<scripts/lib/24.04/shared/archive.sh)
+for required in 'archive_select_versioning' 'archive_asset' 'archive_download_tag' 'tag_archive_url'; do
+  assert_contains "$archive_src" "$required"
+done
+assert_not_contains "$archive_src" 'archive/refs/heads/master'
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -89,15 +103,19 @@ write_setup_env() { # write_setup_env FILE VERSION
   chmod 600 "$file"
 }
 
-# Neutralize only the root guard in a copy of the real script, as the other flow tests do for lam-ubuntu.sh.
 make_runnable() { # make_runnable SRC DEST
   local src=$1 dest=$2
-  sed 's/^\[\[ \$EUID -eq 0 \]\] ||/true ||/' "$src" >"$dest"
+  cp "$src" "$dest"
   chmod 755 "$dest"
-  grep -q '^true ||' "$dest" || fail "could not neutralise the root check in $src"
 }
 SITE_UPDATE="$work/site-update.sh"
 make_runnable "$script_rel" "$SITE_UPDATE"
+# Neutralized flat library copy used by CLI runs (the thin entrypoint resolves update/main.sh through LIB_DIR).
+lib_copy="$work/lib-copy"
+mkdir -p "$lib_copy"
+cp -R scripts/lib/24.04/. "$lib_copy/"
+sed -i 's/^\[\[ \$EUID -eq 0 \]\] ||/true ||/' "$lib_copy/update/main.sh"
+grep -q '^true ||' "$lib_copy/update/main.sh" || fail "could not neutralise root check in update/main.sh"
 
 new_case() { # new_case NAME -> prints directory
   local dir="$work/cases/$1"
@@ -126,7 +144,7 @@ run_script() {
   (
     cd "$REPO"
     env PATH="$work/bin:$PATH" \
-      LIB_DIR="$REPO/scripts/lib/24.04" \
+      LIB_DIR="${RUN_LIB_DIR:-$lib_copy}" \
       SETUP_ENV_FILE="$case_dir/setup.env" \
       OS_RELEASE="$work/os-release" \
       SETUP_ENV_OWNER="$SETUP_ENV_OWNER" \
@@ -179,16 +197,21 @@ make_real_archive() { # make_real_archive TAG [WITH_DELTA=1] [ARCHIVE_DIR] [DELT
   local src="$work/build-real-$tag-$with_delta-$delta_mode"
   local root="$src/$root_name"
   rm -rf "$src"
-  mkdir -p "$root/scripts/lib/24.04/shared" "$root/scripts/sbin/24.04" \
+  mkdir -p "$root/scripts/lib/24.04/shared" "$root/scripts/lib/24.04/setup" \
+    "$root/scripts/lib/24.04/update" "$root/scripts/sbin/24.04" \
     "$root/templates/24.04" "$root/updates/${tag#v}"
   cp scripts/lib/24.04/shared/common.sh scripts/lib/24.04/shared/setupenv.sh \
     scripts/lib/24.04/shared/tags.sh scripts/lib/24.04/shared/versioning.sh \
-    scripts/lib/24.04/shared/release.sh "$root/scripts/lib/24.04/shared/"
+    scripts/lib/24.04/shared/release.sh scripts/lib/24.04/shared/archive.sh \
+    "$root/scripts/lib/24.04/shared/"
+  cp scripts/lib/24.04/update/main.sh "$root/scripts/lib/24.04/update/main.sh"
+  sed -i 's/^\[\[ \$EUID -eq 0 \]\] ||/true ||/' "$root/scripts/lib/24.04/update/main.sh"
+  grep -q '^true ||' "$root/scripts/lib/24.04/update/main.sh" \
+    || fail "could not neutralise root check in archive update/main.sh"
   printf 'tpl\n' >"$root/templates/24.04/stub.tpl"
   # The real updater refuses to apply an archive without the convergence pass, so every real archive ships a
   # stub of it (lock, apt prompt, check and apply are no-ops here; the delta runner is what these cases test).
-  mkdir -p "$root/scripts/lib/24.04/setup"
-  cat >"$root/scripts/lib/24.04/setup/update-run.sh" <<'EOF'
+  cat >"$root/scripts/lib/24.04/update/converge.sh" <<'EOF'
 update_check_all() { return 0; }
 update_apply_all() { return 0; }
 update_acquire_lock() { return 0; }
@@ -236,7 +259,7 @@ assert_no_archive_roots() { # assert_no_archive_roots CASE_DIR
 # --- Function contract --------------------------------------------------------------------------------------
 . scripts/lib/24.04/shared/common.sh
 . scripts/lib/24.04/shared/tags.sh
-. "$script_rel"
+. scripts/lib/24.04/update/main.sh
 
 assert_exit_code 0 update_semver_le 6.2.0 6.10.0
 assert_exit_code 0 update_semver_le 6.2.0 6.2.0
@@ -287,14 +310,16 @@ c=$(new_case nonroot)
 write_setup_env "$c/setup.env" 6.0.0
 if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
   rc=0
-  run_script "$script_rel" "$c" -- --dry-run || rc=$?
+  RUN_LIB_DIR="$REPO/scripts/lib/24.04" run_script "$script_rel" "$c" -- --dry-run || rc=$?
 else
   # Running the suite as root: force only the root-guard branch to fail so the same error path is exercised.
-  rootfail="$work/site-update-rootfail.sh"
-  sed 's/^\[\[ \$EUID -eq 0 \]\] ||/false ||/' "$script_rel" >"$rootfail"
-  chmod 755 "$rootfail"
+  rootfail_lib="$work/lib-rootfail"
+  mkdir -p "$rootfail_lib"
+  cp -R scripts/lib/24.04/. "$rootfail_lib/"
+  sed -i 's/^\[\[ \$EUID -eq 0 \]\] ||/false ||/' "$rootfail_lib/update/main.sh"
+  grep -q '^false ||' "$rootfail_lib/update/main.sh" || fail "could not force root guard failure in update/main.sh"
   rc=0
-  run_script "$rootfail" "$c" -- --dry-run || rc=$?
+  RUN_LIB_DIR="$rootfail_lib" run_script "$script_rel" "$c" -- --dry-run || rc=$?
 fi
 [[ $rc -ne 0 ]] || fail "non-root run must fail"
 assert_contains "$(<"$c/out")" 'root'
@@ -555,13 +580,13 @@ assert_eq 'SETUP_VERSION=6.0.0' "$(sed -n '1p' "$c/setup.env")" "non-executable 
 [[ ! -s "$c/delta.log" ]] || fail "non-executable delta was executed"
 assert_temp_cleaned "$c"
 
-# M7: an archive without setup/update-run.sh is refused on apply (no lock, confirmation or rollback), before its
+# M7: an archive without update/converge.sh is refused on apply (no lock, confirmation or rollback), before its
 # delta runs; a dry run still reports it.
 noconv="$work/archives-noconv"
 make_real_archive v6.1.0 1 "$noconv"
 for t in v6.1.0; do
   tar -xzf "$noconv/$t.tar.gz" -C "$work"
-  rm -f "$work/ubuntu-lamp-${t#v}/scripts/lib/24.04/setup/update-run.sh"
+  rm -f "$work/ubuntu-lamp-${t#v}/scripts/lib/24.04/update/converge.sh"
   tar -czf "$noconv/$t.tar.gz" -C "$work" "ubuntu-lamp-${t#v}"
   rm -rf "$work/ubuntu-lamp-${t#v}"
 done
@@ -569,15 +594,15 @@ c=$(new_case no-convergence-apply)
 write_setup_env "$c/setup.env" 6.0.0
 rc=0
 run_script "$SITE_UPDATE" "$c" "ARCHIVE_DIR=$noconv" "TAGS_FILE=$work/tags-latest-610.json" -- || rc=$?
-[[ $rc -ne 0 ]] || fail "archive without update-run.sh must be refused on apply"
-assert_contains "$(<"$c/out")" 'release v6.1.0 archive has no setup/update-run.sh; refusing to apply it'
+[[ $rc -ne 0 ]] || fail "archive without converge.sh must be refused on apply"
+assert_contains "$(<"$c/out")" 'release v6.1.0 archive has no update/converge.sh; refusing to apply it'
 [[ ! -e "$c/delta.marker" && ! -s "$c/delta.log" ]] || fail "delta ran for an archive without convergence support"
 assert_eq 'SETUP_VERSION=6.0.0' "$(sed -n '1p' "$c/setup.env")" "refused archive advanced setup.env"
 assert_temp_cleaned "$c"
 c=$(new_case no-convergence-dry-run)
 write_setup_env "$c/setup.env" 6.0.0
 run_script "$SITE_UPDATE" "$c" "ARCHIVE_DIR=$noconv" "TAGS_FILE=$work/tags-latest-610.json" -- --dry-run
-assert_eq 0 "$?" "dry run of an archive without update-run.sh"
+assert_eq 0 "$?" "dry run of an archive without converge.sh"
 assert_contains "$(<"$c/out")" 'skipping convergence checks'
 
 echo "PASS: site update chain"

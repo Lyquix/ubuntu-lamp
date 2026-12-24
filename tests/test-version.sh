@@ -34,12 +34,12 @@ for file in scripts/lib/24.04/setup/main.sh scripts/lib/24.04/setup/tailnet.sh s
   scripts/lib/24.04/shared/common.sh \
   scripts/lib/24.04/shared/engine.sh scripts/lib/24.04/shared/merge.sh \
   scripts/lib/24.04/shared/setupenv.sh scripts/lib/24.04/shared/versioning.sh \
-  scripts/lib/24.04/shared/release.sh scripts/lib/24.04/shared/tags.sh \
+  scripts/lib/24.04/shared/release.sh scripts/lib/24.04/shared/tags.sh scripts/lib/24.04/shared/archive.sh \
   scripts/lib/24.04/setup/packages.sh scripts/lib/24.04/setup/assets.sh scripts/lib/24.04/setup/system.sh \
   scripts/lib/24.04/setup/apache.sh scripts/lib/24.04/setup/php.sh scripts/lib/24.04/setup/mysql.sh \
   scripts/lib/24.04/setup/modsecurity.sh scripts/lib/24.04/setup/security.sh \
   scripts/lib/24.04/setup/cron.sh scripts/lib/24.04/setup/sites.sh \
-  scripts/lib/24.04/setup/update-run.sh \
+  scripts/lib/24.04/update/main.sh scripts/lib/24.04/update/converge.sh \
   scripts/sbin/24.04/site-update.sh \
   scripts/lib/24.04/migrate/{common,report,payload,transfer,gateway,ssh-wrapper,source,target}.sh \
   scripts/sbin/24.04/site-migrate.sh scripts/sbin/24.04/ssh-gateway.sh \

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 # Version: 6.0.0
-# Orchestration for the site-update check/apply flow. Sourced by site-update.sh
-# from the verified tag archive after common.sh/setupenv.sh are loaded.
+# converge.sh - orchestration for the site-update check/apply flow. Sourced by the site-update
+# archive entrypoint from the verified tag archive after common.sh/setupenv.sh are loaded.
 #
 # Flow entry points:
 #   update_check_all       read-only check pass (no prompts, no writes, no dirs)
@@ -28,35 +28,35 @@ if [[ "${BASH_SOURCE[0]}" == "$0" || "${LYQUIX_ENTRYPOINT:-}" != 1 ]]; then
   exit 1
 fi
 
-_update_run_script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+_update_converge_script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 if ! declare -F log_msg >/dev/null 2>&1; then
-  for _update_run_dep in "$_update_run_script_dir/../shared/common.sh" "$_update_run_script_dir/../../24.04/shared/common.sh"; do
-    if [[ -f "$_update_run_dep" ]]; then
+  for _update_converge_dep in "$_update_converge_script_dir/../shared/common.sh" "$_update_converge_script_dir/../../24.04/shared/common.sh"; do
+    if [[ -f "$_update_converge_dep" ]]; then
       # shellcheck source=../shared/common.sh
-      . "$_update_run_dep"
+      . "$_update_converge_dep"
       break
     fi
   done
 fi
 if ! declare -F setup_env_read >/dev/null 2>&1; then
-  for _update_run_dep in "$_update_run_script_dir/../shared/setupenv.sh" "$_update_run_script_dir/../../24.04/shared/setupenv.sh"; do
-    if [[ -f "$_update_run_dep" ]]; then
+  for _update_converge_dep in "$_update_converge_script_dir/../shared/setupenv.sh" "$_update_converge_script_dir/../../24.04/shared/setupenv.sh"; do
+    if [[ -f "$_update_converge_dep" ]]; then
       # shellcheck source=../shared/setupenv.sh
-      . "$_update_run_dep"
+      . "$_update_converge_dep"
       break
     fi
   done
 fi
 if ! declare -F resolve_asset >/dev/null 2>&1; then
-  for _update_run_dep in "$_update_run_script_dir/../shared/versioning.sh" "$_update_run_script_dir/../../24.04/shared/versioning.sh"; do
-    if [[ -f "$_update_run_dep" ]]; then
+  for _update_converge_dep in "$_update_converge_script_dir/../shared/versioning.sh" "$_update_converge_script_dir/../../24.04/shared/versioning.sh"; do
+    if [[ -f "$_update_converge_dep" ]]; then
       # shellcheck source=../shared/versioning.sh
-      . "$_update_run_dep"
+      . "$_update_converge_dep"
       break
     fi
   done
 fi
-unset _update_run_dep
+unset _update_converge_dep
 
 : "${LIB_DIR:=/usr/local/lib/lyquix}"
 : "${SBIN_DIR:=/usr/local/sbin}"
@@ -73,7 +73,7 @@ UPDATE_LOG_FILE=${UPDATE_LOG_FILE:-}
 UPDATE_BACKUP_DIR=${UPDATE_BACKUP_DIR:-}
 
 # _update_ensure_module NAME
-# Source one shared setup module from the same directory as update-run.sh when
+# Source one shared setup module from ../setup/<name>.sh when
 # its public check/apply functions are not already defined.
 _update_ensure_module() {
   local name=$1
@@ -82,7 +82,7 @@ _update_ensure_module() {
       return 0
     fi
   fi
-  local src="$_update_run_script_dir/${name}.sh"
+  local src="$_update_converge_script_dir/../setup/${name}.sh"
   if [[ ! -f "$src" || -L "$src" ]]; then
     log_error "update-run: missing setup module $name.sh"
     return 1
@@ -111,8 +111,8 @@ _update_load_modules() {
     if [[ -n "${LYQUIX_ASSET_ROOT:-}" && -n "${LYQUIX_UBUNTU_RELEASE:-}" ]] && declare -F resolve_asset >/dev/null 2>&1; then
       release=$(resolve_asset "$LYQUIX_ASSET_ROOT" scripts/lib shared/release.sh "$LYQUIX_UBUNTU_RELEASE" 2>/dev/null || true)
     fi
-    if [[ -z "$release" && -f "$_update_run_script_dir/../shared/release.sh" ]]; then
-      release="$_update_run_script_dir/../shared/release.sh"
+    if [[ -z "$release" && -f "$_update_converge_script_dir/../shared/release.sh" ]]; then
+      release="$_update_converge_script_dir/../shared/release.sh"
     fi
     if [[ -n "$release" && -f "$release" && ! -L "$release" ]]; then
       # shellcheck source=/dev/null
@@ -120,7 +120,7 @@ _update_load_modules() {
     fi
   fi
   if ! declare -F engine_manage_file >/dev/null 2>&1; then
-    local engine="$_update_run_script_dir/../shared/engine.sh"
+    local engine="$_update_converge_script_dir/../shared/engine.sh"
     if [[ ! -f "$engine" || -L "$engine" ]]; then
       log_error "update-run: missing engine.sh"
       return 1
@@ -156,7 +156,7 @@ _update_ensure_setup_globals() {
 _update_load_system_defaults() {
   if ! declare -F sizing_load_defaults >/dev/null 2>&1; then
     local dep
-    for dep in "$_update_run_script_dir/../shared/common.sh" "$_update_run_script_dir/../../24.04/shared/common.sh"; do
+    for dep in "$_update_converge_script_dir/../shared/common.sh" "$_update_converge_script_dir/../../24.04/shared/common.sh"; do
       if [[ -f "$dep" ]]; then
         # shellcheck source=../shared/common.sh
         . "$dep"
@@ -860,6 +860,6 @@ update_print_summary() {
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
-  echo "update-run.sh is sourced by site-update.sh, not executed directly" >&2
+  echo "converge.sh is sourced by the site-update entrypoint, not executed directly" >&2
   exit 1
 fi

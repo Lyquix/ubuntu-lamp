@@ -61,6 +61,7 @@ done
 unexpected=$(grep -nE 'https?://[^ ]*/master/' "${migration[@]}" lamp-ubuntu.sh scripts/lib/24.04/setup/main.sh \
   scripts/lib/24.04/setup/modsecurity.sh scripts/lib/24.04/setup/security.sh \
   scripts/lib/24.04/setup/sites.sh \
+  scripts/lib/24.04/update/main.sh scripts/lib/24.04/update/converge.sh scripts/lib/24.04/shared/archive.sh \
   scripts/sbin/24.04/site-setup.sh scripts/sbin/24.04/secrets-update.sh \
   | grep -vE 'Lyquix/php-git-deploy/master/deploy\.php|Lyquix/ubuntu-lamp/archive/refs/tags/' || true)
 [[ -z "$unexpected" ]] || fail "unpinned master download: $unexpected"

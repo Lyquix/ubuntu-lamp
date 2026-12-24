@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Version: 6.0.0
-# Tests for the site-update check/apply orchestration (scripts/lib/24.04/setup/update-run.sh and the
+# Tests for the site-update check/apply orchestration (scripts/lib/24.04/update/converge.sh and the
 # archive-mode flow in scripts/sbin/24.04/site-update.sh): read-only dry run, apply ordering, apt
 # prompt/handoff, package installation, locking, extra-line keep/discard, rollback on validation
 # failure, site bundle generation and optional copy, setup/backup modes, and secret redaction.
@@ -10,14 +10,18 @@ cd "$(dirname "$0")/.."
 
 repo=$PWD
 script_rel=scripts/sbin/24.04/site-update.sh
-update_run_rel=scripts/lib/24.04/setup/update-run.sh
+update_run_rel=scripts/lib/24.04/update/converge.sh
 [[ -f "$update_run_rel" ]] || fail "missing $update_run_rel"
 [[ -f "$script_rel" ]] || fail "missing $script_rel"
 assert_contains "$(<"$update_run_rel")" 'Version: 6.0.0'
 for fn in update_check_all update_apply_all update_acquire_lock update_prompt_apt update_missing_packages update_service_validate_reload; do
   grep -qE "^${fn}\(\)" "$update_run_rel" || fail "missing flow function $fn in $update_run_rel"
 done
-assert_contains "$(<"$script_rel")" 'update-run.sh'
+assert_contains "$(<"$script_rel")" 'LYQUIX_ENTRYPOINT=1'
+assert_contains "$(<"$script_rel")" 'update_main "$@"'
+assert_contains "$(<"scripts/lib/24.04/update/main.sh")" 'Usage: site-update.sh'
+assert_contains "$(<"scripts/lib/24.04/update/main.sh")" 'update_main()'
+assert_contains "$(<"scripts/lib/24.04/update/main.sh")" 'update_archive_main'
 assert_contains "$(<"$update_run_rel")" 'Apply the update and run apt-get update and apt-get upgrade now?'
 assert_contains "$(<"$update_run_rel")" 'run: site-update.sh --dry-run'
 assert_contains "$(<"scripts/lib/24.04/shared/merge.sh")" 'keep or discard?'
@@ -176,27 +180,29 @@ chmod +x "$stubs"/*
 
 make_runnable() { # make_runnable SRC DEST
   local src=$1 dest=$2
-  sed 's/^\[\[ \$EUID -eq 0 \]\] ||/true ||/' "$src" >"$dest"
+  cp "$src" "$dest"
   chmod 755 "$dest"
-  grep -q '^true ||' "$dest" || fail "could not neutralise root check in $src"
 }
 make_runnable "$script_rel" "$work/site-update.sh"
 
 # --- Fixture archive ------------------------------------------------------------------------------------------
-# Real common/setupenv/versioning/release-tags/release, engine, merge, packages, assets, apache, sites and
-# update-run; lightweight replacements for system/php/mysql/modsecurity/security/cron that record the call
+# Real common/setupenv/versioning/tags/release, engine, merge, archive, packages, assets, apache, sites and
+# update/converge; lightweight replacements for system/php/mysql/modsecurity/security/cron that record the call
 # order and can simulate a module failure. Real modules are covered by their own suites; here the focus is the
 # Task 12 orchestration, with real engine/assets/packages/apache/sites behavior exercised where it matters.
 fixture_root="$work/fixture/ubuntu-lamp-6.1.0"
 build_fixture_root() { # build_fixture_root ROOT
-  local root=$1 lib="$1/scripts/lib/24.04" shared="$1/scripts/lib/24.04/shared" setup="$1/scripts/lib/24.04/setup"
-  mkdir -p "$shared" "$setup" "$1/scripts/sbin/24.04" "$1/templates"
+  local root=$1 lib="$1/scripts/lib/24.04" shared="$1/scripts/lib/24.04/shared" setup="$1/scripts/lib/24.04/setup" update="$1/scripts/lib/24.04/update"
+  mkdir -p "$shared" "$setup" "$update" "$1/scripts/sbin/24.04" "$1/templates"
   cp scripts/lib/24.04/shared/common.sh scripts/lib/24.04/shared/setupenv.sh scripts/lib/24.04/shared/tags.sh \
     scripts/lib/24.04/shared/versioning.sh scripts/lib/24.04/shared/release.sh \
-    scripts/lib/24.04/shared/engine.sh scripts/lib/24.04/shared/merge.sh "$shared/"
+    scripts/lib/24.04/shared/engine.sh scripts/lib/24.04/shared/merge.sh \
+    scripts/lib/24.04/shared/archive.sh "$shared/"
   cp scripts/lib/24.04/setup/packages.sh scripts/lib/24.04/setup/assets.sh \
-    scripts/lib/24.04/setup/apache.sh scripts/lib/24.04/setup/sites.sh \
-    scripts/lib/24.04/setup/update-run.sh "$setup/"
+    scripts/lib/24.04/setup/apache.sh scripts/lib/24.04/setup/sites.sh "$setup/"
+  cp scripts/lib/24.04/update/main.sh scripts/lib/24.04/update/converge.sh "$update/"
+  sed -i 's/^\[\[ \$EUID -eq 0 \]\] ||/true ||/' "$update/main.sh"
+  grep -q '^true ||' "$update/main.sh" || fail "could not neutralise root check in update/main.sh"
   make_runnable "$script_rel" "$1/scripts/sbin/24.04/site-update.sh"
   chmod 750 "$1/scripts/sbin/24.04/site-update.sh"
   cp -R templates/24.04 "$1/templates/24.04"
@@ -278,7 +284,7 @@ legacy_src="$work/build-legacy-6.1.0/ubuntu-lamp-6.1.0"
 rm -rf "$work/build-legacy-6.1.0"
 mkdir -p "$work/build-legacy-6.1.0"
 cp -R "$fixture_root" "$legacy_src"
-rm -f "$legacy_src/scripts/lib/24.04/setup/update-run.sh"
+rm -f "$legacy_src/scripts/lib/24.04/update/converge.sh"
 mkdir -p "$legacy_src/updates/6.1.0"
 cp "$work/build-v6.1.0/ubuntu-lamp-6.1.0/updates/6.1.0/update.sh" "$legacy_src/updates/6.1.0/update.sh"
 chmod 755 "$legacy_src/updates/6.1.0/update.sh"
@@ -707,6 +713,30 @@ assert_eq "$im_installed_before_hash" "$(sha256sum "$im_installed_tpl" | awk '{p
 assert_eq "$im_policy_before_hash" "$(sha256sum "$im_policy" | awk '{print $1}')" \
   "dry-run ImageMagick check modified the live policy"
 
+# --- 1d. Archive provenance: archive mode executes archive libraries, not installed copies --------------------
+prov_case="$work/archive-provenance"
+mkdir -p "$prov_case"
+seed_case "$prov_case/root" 6.0.0
+prov_src="$work/build-provenance-6.1.0/ubuntu-lamp-6.1.0"
+rm -rf "$work/build-provenance-6.1.0"
+mkdir -p "$work/build-provenance-6.1.0"
+cp -R "$fixture_root" "$prov_src"
+printf '\nprintf "archive-common-sourced\\n" >>"${UPDATE_LOG:-/dev/null}"\n' \
+  >>"$prov_src/scripts/lib/24.04/shared/common.sh"
+prov_archives="$work/archives-provenance"
+rm -rf "$prov_archives"
+mkdir -p "$prov_archives"
+tar -czf "$prov_archives/v6.1.0.tar.gz" -C "$work/build-provenance-6.1.0" ubuntu-lamp-6.1.0
+prov_tags="$work/tags-provenance.json"
+printf '[{"name":"v6.1.0"}]\n' >"$prov_tags"
+: >"$prov_case/provenance.log"
+printf '' >"$prov_case/stdin"
+if ! run_bootstrap_cli "$prov_case/root" "$prov_case/stdin" --dry-run \
+  "FAKE_ARCHIVES_DIR=$prov_archives" "FAKE_TAGS_JSON=$prov_tags" "UPDATE_LOG=$prov_case/provenance.log"; then
+  fail "archive provenance dry-run failed: $(<"$prov_case/root/state/run.out")"
+fi
+assert_contains "$(<"$prov_case/provenance.log")" 'archive-common-sourced'
+
 # --- 2. Apply chain: apt prompt once, packages installed, order, prompts, bundle/setup dirs, public_html safe --
 apply_case="$work/apply-chain"
 mkdir -p "$apply_case"
@@ -1000,7 +1030,7 @@ for secret in "$SECRET_KEY" "$SECRET_IV" "$SECRET_DBPASS" "$SECRET_TOKEN" "$SECR
   done
 done
 
-# --- 7b. M7: an archive without setup/update-run.sh is refused on apply (no lock/confirmation/rollback) ------
+# --- 7b. M7: an archive without update/converge.sh is refused on apply (no lock/confirmation/rollback) ------
 mixed_case="$work/legacy-first-chain"
 mkdir -p "$mixed_case"
 seed_case "$mixed_case/root" 6.0.0
@@ -1012,9 +1042,9 @@ mixed_before_hash=$(sha256sum "$mixed_prod_pub/wp-config.php" "$mixed_prod_pub/w
 printf 'y\ndiscard\nn\n' >"$mixed_case/stdin"
 rc=0
 run_bootstrap_cli "$mixed_case/root" "$mixed_case/stdin" "FAKE_ARCHIVES_DIR=$mixed_archives" || rc=$?
-[[ $rc -ne 0 ]] || fail "legacy archive without update-run.sh must be refused on apply"
+[[ $rc -ne 0 ]] || fail "legacy archive without converge.sh must be refused on apply"
 mixed_out=$(<"$mixed_case/root/state/run.out")
-assert_contains "$mixed_out" 'release v6.1.0 archive has no setup/update-run.sh; refusing to apply it'
+assert_contains "$mixed_out" 'release v6.1.0 archive has no update/converge.sh; refusing to apply it'
 assert_eq '6.0.0' "$(sed -n 's/^SETUP_VERSION=//p' "$mixed_case/root/etc/lyquix/setup.env")" "refused legacy archive advanced setup.env"
 [[ ! -e "$mixed_case/root/state/delta.marker" ]] || fail "legacy delta ran without convergence support"
 assert_eq "" "$(grep -v '^curl ' "$mixed_case/root/state/calls.log" || true)" "refused legacy archive ran non-download commands"
@@ -1029,8 +1059,8 @@ seed_case "$direct_case/root" 6.0.0
 printf 'y\n' >"$direct_case/stdin"
 rc=0
 run_archive_cli "$direct_case/root" "$work/build-legacy-6.1.0/ubuntu-lamp-6.1.0" v6.1.0 v6.0.0 "$direct_case/stdin" || rc=$?
-[[ $rc -ne 0 ]] || fail "archive updater without update-run.sh must refuse apply"
-assert_contains "$(<"$direct_case/root/state/run.out")" 'has no setup/update-run.sh; refusing to apply it'
+[[ $rc -ne 0 ]] || fail "archive updater without converge.sh must refuse apply"
+assert_contains "$(<"$direct_case/root/state/run.out")" 'has no update/converge.sh; refusing to apply it'
 [[ ! -e "$direct_case/root/state/delta.marker" ]] || fail "legacy delta ran from the archive updater"
 
 # --- 8. update_service_validate_reload helper: dry-run, validation failure and service mapping ----------------

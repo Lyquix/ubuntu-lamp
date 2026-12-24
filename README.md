@@ -255,11 +255,11 @@ EC2 Serial Console, logging in as root with the root password set during setup. 
     `site-sync.sh`, `wp-cron.sh`). A newer `scripts/sbin/<version>/` directory may override single files, but none
     exists today.
   * `scripts/lib/24.04/` — sourced shell libraries: shared helpers under `shared/` (`common.sh`, `engine.sh`,
-    `merge.sh`, `versioning.sh`, `release.sh`, `setupenv.sh`, `tags.sh`), the versioned installer (`setup/main.sh`),
-    `setup/tailnet.sh`, `setup/firewall.sh`, the shared setup/update modules under `setup/` (`update-run.sh`,
-    `packages.sh`, `assets.sh`, `system.sh`, `apache.sh`, `php.sh`, `mysql.sh`, `modsecurity.sh`, `security.sh`,
-    `cron.sh`, `sites.sh`), the migration modules under `migrate/`, and the PHP helpers (`wp-cli-bootstrap.php`,
-    `wp-cron-detect.php`).
+    `merge.sh`, `versioning.sh`, `release.sh`, `setupenv.sh`, `tags.sh`, `archive.sh`), the versioned installer
+    (`setup/main.sh`), `setup/tailnet.sh`, `setup/firewall.sh`, the shared setup modules under `setup/`
+    (`packages.sh`, `assets.sh`, `system.sh`, `apache.sh`, `php.sh`, `mysql.sh`, `modsecurity.sh`, `security.sh`,
+    `cron.sh`, `sites.sh`), the update workflow (`update/main.sh`, `update/converge.sh`), the migration modules under
+    `migrate/`, and the PHP helpers (`wp-cli-bootstrap.php`, `wp-cron-detect.php`).
   * `scripts/lib/26.04/` — release profile override (`release.sh`).
   * `templates/24.04/` — generated configuration templates, organized as `apache2/`, `public_html/`, `mysql/`,
     `cron/`, `imagemagick/` and `etc/maintenance.html`. `templates/26.04/` holds overrides only (the ImageMagick 7

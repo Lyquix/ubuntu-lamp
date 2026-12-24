@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 
 repo=$PWD
 script_rel=scripts/sbin/24.04/site-update.sh
-update_run_rel=scripts/lib/24.04/setup/update-run.sh
+update_run_rel=scripts/lib/24.04/update/converge.sh
 [[ -f "$script_rel" ]] || fail "missing $script_rel"
 [[ -f "$update_run_rel" ]] || fail "missing $update_run_rel"
 assert_contains "$(<"$script_rel")" 'Version: 6.0.0'
@@ -153,23 +153,25 @@ chmod +x "$stubs"/*
 
 make_runnable() { # make_runnable SRC DEST
   local src=$1 dest=$2
-  sed 's/^\[\[ \$EUID -eq 0 \]\] ||/true ||/' "$src" >"$dest"
+  cp "$src" "$dest"
   chmod 755 "$dest"
-  grep -q '^true ||' "$dest" || fail "could not neutralise root check in $src"
 }
 make_runnable "$script_rel" "$work/site-update.sh"
 
 # --- Fixture archives ----------------------------------------------------------------------------------------
 base_fixture="$work/fixture-base"
 build_base_fixture() {
-  local root=$1 lib="$1/scripts/lib/24.04" shared="$1/scripts/lib/24.04/shared" setup="$1/scripts/lib/24.04/setup"
-  mkdir -p "$shared" "$setup" "$1/scripts/sbin/24.04" "$1/templates"
+  local root=$1 lib="$1/scripts/lib/24.04" shared="$1/scripts/lib/24.04/shared" setup="$1/scripts/lib/24.04/setup" update="$1/scripts/lib/24.04/update"
+  mkdir -p "$shared" "$setup" "$update" "$1/scripts/sbin/24.04" "$1/templates"
   cp scripts/lib/24.04/shared/common.sh scripts/lib/24.04/shared/setupenv.sh scripts/lib/24.04/shared/tags.sh \
     scripts/lib/24.04/shared/versioning.sh scripts/lib/24.04/shared/release.sh \
-    scripts/lib/24.04/shared/engine.sh scripts/lib/24.04/shared/merge.sh "$shared/"
+    scripts/lib/24.04/shared/engine.sh scripts/lib/24.04/shared/merge.sh \
+    scripts/lib/24.04/shared/archive.sh "$shared/"
   cp scripts/lib/24.04/setup/packages.sh scripts/lib/24.04/setup/assets.sh \
-    scripts/lib/24.04/setup/apache.sh scripts/lib/24.04/setup/sites.sh \
-    scripts/lib/24.04/setup/update-run.sh "$setup/"
+    scripts/lib/24.04/setup/apache.sh scripts/lib/24.04/setup/sites.sh "$setup/"
+  cp scripts/lib/24.04/update/main.sh scripts/lib/24.04/update/converge.sh "$update/"
+  sed -i 's/^\[\[ \$EUID -eq 0 \]\] ||/true ||/' "$update/main.sh"
+  grep -q '^true ||' "$update/main.sh" || fail "could not neutralise root check in update/main.sh"
   make_runnable "$script_rel" "$1/scripts/sbin/24.04/site-update.sh"
   chmod 750 "$1/scripts/sbin/24.04/site-update.sh"
   cp -R templates/24.04 "$1/templates/24.04"
