@@ -82,6 +82,18 @@ log_separator() { printf '=%.0s' {1..80}; }
 # unprivileged must fail before anything is attempted.
 require_root() { [[ "${EUID:-$(id -u)}" -eq 0 ]] || die "This script must be run as root"; }
 
+# migrate_lock_active
+# Return 0 when the site-migration lock file exists and is held by an active
+# flock (MIGRATE_LOCK_FILE, default /run/lock/lyquix-site-migrate.lock). Return
+# 1 when the file is absent or unheld. If flock is unavailable, an existing lock
+# file is treated as active so sync/update refuse conservatively.
+migrate_lock_active() {
+  local lock=${MIGRATE_LOCK_FILE:-/run/lock/lyquix-site-migrate.lock}
+  [[ -e "$lock" || -L "$lock" ]] || return 1
+  command -v flock >/dev/null 2>&1 || return 0
+  ! flock -n "$lock" true 2>/dev/null
+}
+
 # --- Interactive prompts and domain validation ---
 
 # ask_nonempty PROMPT VAR

@@ -185,10 +185,36 @@ migrate_payload_load() { # FILE -> global associative MIGRATE_PAYLOAD
 }
 
 migrate_lock_acquire() {
-  local dir; dir=$(dirname "$MIGRATE_LOCK_FILE")
+  local dir sync_lock legacy_sync_lock sync_state update_lock conflict=""
+  dir=$(dirname "$MIGRATE_LOCK_FILE")
+  sync_lock=${SITE_SYNC_LOCK_FILE:-/run/lock/lyquix-site-sync.lock}
+  legacy_sync_lock="${UPDATE_SYNC_LOCK_DIR:-/var/lib/lyquix/site-sync}/lock"
+  sync_state="${SITE_SYNC_STATE_DIR:-/var/lib/lyquix/site-sync}/session.env"
+  update_lock="${UPDATE_LOCK_PATH:-${UPDATE_LOCK_DIR:-/var/lib/lyquix/site-update}/lock}"
   mkdir -p "$dir" 2>/dev/null || true
   exec 8>"$MIGRATE_LOCK_FILE" || { log_error "cannot open migration lock $MIGRATE_LOCK_FILE"; return 1; }
   flock -n 8 || { { exec 8>&-; } 2>/dev/null || true; log_error "another migration operation is active ($MIGRATE_LOCK_FILE)"; return 1; }
+  # Serialize with site-sync and site-update without creating or modifying their
+  # lock paths: only inspect existing locks after taking our own.
+  if [[ -e "$sync_lock" || -L "$sync_lock" ]]; then
+    if ! flock -n "$sync_lock" true 2>/dev/null; then
+      conflict="a site-sync operation is active; wait for it to finish before migrating ($sync_lock)"
+    fi
+  fi
+  if [[ -z "$conflict" && ( -e "$legacy_sync_lock" || -L "$legacy_sync_lock" ) ]]; then
+    conflict="a site-sync operation is active; wait for it to finish before migrating ($legacy_sync_lock)"
+  fi
+  if [[ -z "$conflict" && ( -e "$sync_state" || -L "$sync_state" ) ]]; then
+    conflict="an unfinished site-sync session exists ($sync_state); run site-sync.sh status to inspect it or site-sync.sh abort to clear a partial hold before migrating"
+  fi
+  if [[ -z "$conflict" && ( -e "$update_lock" || -L "$update_lock" ) ]]; then
+    conflict="a site-update operation is active; wait for it to finish before migrating ($update_lock)"
+  fi
+  if [[ -n "$conflict" ]]; then
+    { exec 8>&-; } 2>/dev/null || true
+    log_error "$conflict"
+    return 1
+  fi
 }
 migrate_lock_release() { { exec 8>&-; } 2>/dev/null || true; }
 

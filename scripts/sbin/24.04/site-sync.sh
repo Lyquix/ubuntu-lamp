@@ -153,6 +153,9 @@ acquire_lock() {
   if [[ ! -d "$dir" ]]; then mkdir -p "$dir" 2>/dev/null || true; fi
   exec 9>"$LOCK_FILE" || die "cannot open lock file $LOCK_FILE"
   flock -n 9 || die "another site-sync operation is already running"
+  if declare -F migrate_lock_active >/dev/null 2>&1 && migrate_lock_active; then
+    die "a site migration operation is active; wait for it to finish before running site-sync.sh"
+  fi
 }
 
 # write_state PHASE [BACKUP_DIR]

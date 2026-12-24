@@ -217,6 +217,10 @@ update_acquire_lock() {
   local lock="${UPDATE_LOCK_DIR%/}/lock"
   local sync_lock="${UPDATE_SYNC_LOCK_DIR%/}/lock"
   local sync_flock=${SITE_SYNC_LOCK_FILE:-/run/lock/lyquix-site-sync.lock}
+  if declare -F migrate_lock_active >/dev/null 2>&1 && migrate_lock_active; then
+    log_error "a site migration operation is active; wait for it to finish before updating"
+    return 1
+  fi
   if [[ -e "$sync_lock" || -L "$sync_lock" ]]; then
     log_error "a site-sync operation is active ($sync_lock); wait for it to finish before updating"
     return 1
@@ -238,6 +242,15 @@ update_acquire_lock() {
     else
       log_error "cannot create update lock: $lock"
     fi
+    return 1
+  fi
+  # Re-check after mkdir: migration may have started between the early check
+  # and creating the lock directory. Migration sees this lock path and backs
+  # off; if migration won the race, remove our new lock before failing.
+  if declare -F migrate_lock_active >/dev/null 2>&1 && migrate_lock_active; then
+    rm -rf -- "$lock" || true
+    UPDATE_LOCK_PATH=""
+    log_error "a site migration operation is active; wait for it to finish before updating"
     return 1
   fi
   if ! ( umask 077; printf '%s\n' "$$" >"$lock/pid" ); then
