@@ -6,8 +6,10 @@ set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
 
-# Every shell library under scripts/lib carries the guard.
+# Every shell library under scripts/lib carries the guard. The SSH forced-command wrapper is the one script there
+# that is executed rather than sourced (and sources nothing), so the guard would stop it from running.
 while IFS= read -r file; do
+  [[ "$file" == scripts/lib/24.04/setup/migrate-ssh-wrapper.sh ]] && continue
   assert_contains "$(<"$file")" 'Entry-point guard: executable entry points set LYQUIX_ENTRYPOINT=1' "$file is missing the library guard"
   assert_contains "$(<"$file")" 'if [[ "${BASH_SOURCE[0]}" == "$0" || "${LYQUIX_ENTRYPOINT:-}" != 1 ]]; then' "$file guard condition changed"
 done < <(find scripts/lib -type f -name '*.sh' | sort)
