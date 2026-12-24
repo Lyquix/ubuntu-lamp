@@ -21,7 +21,7 @@
 #   MIGRATE_HOSTNAME_FILE, MIGRATE_TIMEZONE_FILE, MIGRATE_LOCALTIME_LINK, MIGRATE_ZONEINFO_DIR,
 #   MIGRATE_TAILSCALE_BIN, MIGRATE_SHADOW_FILE, MIGRATE_ROOT_AUTHORIZED_KEYS,
 #   MIGRATE_SITE_SYNC_ENV, MIGRATE_ROOT_LYQUIX_DIR, MIGRATE_DAILY_BACKUP_ENV, MIGRATE_LETSENCRYPT_DIR,
-#   MIGRATE_LOG_DIR, MIGRATE_BACKUP_DIR, MIGRATE_SSH_DIR,
+#   MIGRATE_LOG_DIR, MIGRATE_BACKUP_DIR, MIGRATE_SSH_DIR, MIGRATE_SOURCE_OS_RELEASE (else OS_RELEASE),
 #   MIGRATE_TEST_PRECOLLECT=1 (export the current globals without discovery)
 
 # Entry-point guard: executable entry points set LYQUIX_ENTRYPOINT=1 before sourcing libraries.
@@ -38,6 +38,10 @@ fi
 if ! declare -F migrate_payload_begin >/dev/null 2>&1; then
   # shellcheck source=migrate-common.sh
   . "$_MIGRATE_PAYLOAD_DIR/migrate-common.sh"
+fi
+if ! declare -F ubuntu_release_effective >/dev/null 2>&1; then
+  # shellcheck source=../versioning.sh
+  . "$_MIGRATE_PAYLOAD_DIR/../versioning.sh"
 fi
 if ! declare -F setup_env_read >/dev/null 2>&1; then
   # shellcheck source=../setupenv.sh
@@ -315,6 +319,8 @@ _migrate_payload_collect_access() {
 migrate_payload_collect_source() {
   local hostname_file=${MIGRATE_HOSTNAME_FILE:-/etc/hostname}
   setup_env_read "${SETUP_ENV_FILE:-/etc/lyquix/setup.env}" || { log_error "migration: cannot read setup.env"; return 1; }
+  UBUNTU_RELEASE=$(ubuntu_release_effective "${MIGRATE_SOURCE_OS_RELEASE:-${OS_RELEASE:-/etc/os-release}}") \
+    || { log_error "migration: missing or unsupported Ubuntu release (24.04 or newer is required)"; return 1; }
   HOSTNAME=""
   if [[ -f "$hostname_file" ]]; then IFS=$' \t\r' read -r HOSTNAME <"$hostname_file" || true; fi
   [[ "$HOSTNAME" =~ ^[A-Za-z0-9.-]+$ ]] || { log_error "migration: missing or invalid $hostname_file"; return 1; }
@@ -361,7 +367,7 @@ _migrate_payload_add_element() { # FILE ARRAY INDEX KEY
 _migrate_payload_write() { # FILE ROTATE SOURCE_PATHS
   local file=$1 rotate=$2 paths=$3 name group env key groups keep_dbpass=1
   if [[ "$rotate" == 1 && "${MYSQL_MODE:-local}" != external ]]; then keep_dbpass=0; fi
-  for name in SETUP_VERSION CONFIGURE_WORDPRESS MYSQL_MODE USE_TAILNET DEPLOY_ENABLED HOSTNAME TIMEZONE \
+  for name in SETUP_VERSION UBUNTU_RELEASE CONFIGURE_WORDPRESS MYSQL_MODE USE_TAILNET DEPLOY_ENABLED HOSTNAME TIMEZONE \
     MYSQL_CNF_HOST MYSQL_CNF_PORT MYSQL_CNF_USER MYSQL_CNF_PASSWORD TAILNET_LOGIN_SERVER TAILNET_CIDR4 \
     TAILNET_CIDR6 TAILNET_USER TAILNET_EXTRA_USERS TAILNET_KEYS TAILNET_USER_PASSWORD_HASH \
     TAILNET_ROOT_PASSWORD_HASH ROOT_AUTHORIZED_KEYS SSL_VHOSTS; do

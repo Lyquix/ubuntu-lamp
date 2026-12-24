@@ -78,7 +78,7 @@ declare -A SITE_GROUP_HTPASS=([example.com]=review)
 declare -A SITE_GROUP_SALT=([example.com:AUTH_KEY]=encsalt)
 SITE_GROUPS=(example.com) SITE_GROUP_COUNT=1
 TAILNET_LOGIN_SERVER="" TAILNET_CIDR4="" TAILNET_CIDR6="" TAILNET_USER="" TAILNET_EXTRA_USERS="" TAILNET_KEYS="" TAILNET_USER_PASSWORD_HASH="" TAILNET_ROOT_PASSWORD_HASH="" ROOT_AUTHORIZED_KEYS=""
-SSL_VHOSTS="example.com-le-ssl.conf"
+SSL_VHOSTS="example.com-le-ssl.conf" UBUNTU_RELEASE=24.04
 migrate_payload_export "$work/out0" 0
 migrate_payload_load "$work/out0/config.payload"
 assert_eq "example.com" "${MIGRATE_PAYLOAD[SITE_ENV_DOMAIN:example.com:production]}"
@@ -90,6 +90,7 @@ assert_eq "1" "${MIGRATE_PAYLOAD[SITE_GROUP_COUNT]}"
 assert_eq "production staging development" "${MIGRATE_PAYLOAD[SITE_GROUP_ENVIRONMENTS:example.com]}"
 assert_eq "example.com-le-ssl.conf" "${MIGRATE_PAYLOAD[SSL_VHOSTS]}"
 assert_eq "0" "${MIGRATE_PAYLOAD[ROTATE]}"
+assert_eq "24.04" "${MIGRATE_PAYLOAD[UBUNTU_RELEASE]}"
 assert_file_mode "$work/out0" 700
 assert_file_mode "$work/out0/config.payload" 600
 assert_file_mode "$work/out0/source.paths" 600
@@ -170,6 +171,7 @@ printf '[client]\nhost=localhost\nport=3306\nuser=root\npassword="admin-secret"\
 printf 'SetEnv WPCONFIG_ENCKEY %s\nSetEnv WPCONFIG_ENCIV %s\n' "$key" "$iv" >"$host/etc/lyquix.conf"
 printf 'web01\n' >"$host/etc/hostname"
 printf 'Etc/UTC\n' >"$host/etc/timezone"
+printf 'ID=ubuntu\nVERSION_ID="26.04"\n' >"$host/etc/os-release"
 : >"$host/zoneinfo/Etc/UTC"
 printf 'TAILNET_CIDR4="100.64.0.0/10"\nTAILNET_CIDR6="fd7a:115c:a1e0::/48"\nTAILNET_USER="ops"\n' >"$host/etc/tailnet.env"
 printf 'AllowUsers root ops ubuntu\n' >"$host/dropin/01-lyquix-root.conf"
@@ -196,6 +198,7 @@ collect() ( # OUTDIR ROTATE
   PATH="$host/bin:$PATH" TMPDIR="$work" \
     SETUP_ENV_FILE="$host/etc/setup.env" SETUP_ENV_OWNER="$(id -un):$(id -gn)" MYSQL_CNF="$host/etc/my.cnf" \
     APACHE_CONF="$host/etc/lyquix.conf" WPCLI_ENV_FILE="$host/etc/wpcli.env" \
+    MIGRATE_SOURCE_OS_RELEASE="$host/etc/os-release" \
     MIGRATE_HOSTNAME_FILE="$host/etc/hostname" MIGRATE_TIMEZONE_FILE="$host/etc/timezone" MIGRATE_ZONEINFO_DIR="$host/zoneinfo" \
     SECURITY_TAILNET_ENV_FILE="$host/etc/tailnet.env" SECURITY_SSHD_DROPIN_DIR="$host/dropin" \
     MIGRATE_SHADOW_FILE="$host/etc/shadow" MIGRATE_ROOT_AUTHORIZED_KEYS="$host/etc/root_keys" \
@@ -217,6 +220,7 @@ p() { printf '%s' "${MIGRATE_PAYLOAD[$1]-<missing>}"; }
 assert_eq "web01" "$(p HOSTNAME)"
 assert_eq "Etc/UTC" "$(p TIMEZONE)"
 assert_eq "6.0.0" "$(p SETUP_VERSION)"
+assert_eq "26.04" "$(p UBUNTU_RELEASE)"
 assert_eq "admin-secret" "$(p MYSQL_CNF_PASSWORD)"
 assert_eq "root" "$(p MYSQL_CNF_USER)"
 assert_eq "example.com" "$(p SITE_GROUPS)"
@@ -249,6 +253,16 @@ $host/letsencrypt
 $host/backups
 $host/ssh/ssh_host_ed25519_key
 $host/sites-available/example.com-le-ssl.conf" "$(p SOURCE_PATHS)"
+
+# A missing or unsupported source release stops discovery.
+for release in $'ID=ubuntu\nVERSION_ID="22.04"' $'ID=debian\nVERSION_ID="26.04"' 'ID=ubuntu'; do
+  printf '%s\n' "$release" >"$host/etc/os-release"
+  rc=0; out=$(collect "$work/release" 0 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  assert_contains "$out" "Ubuntu release"
+  [[ ! -e "$work/release/config.payload" ]] || fail "payload written without a source release"
+done
+printf 'ID=ubuntu\nVERSION_ID="26.04"\n' >"$host/etc/os-release"
 
 # A missing per-environment config fails without printing secrets or leaving a payload.
 rm "$host/www/stg.example.com/public_html/wp-secrets.php"

@@ -209,6 +209,7 @@ run_launcher() { # run_launcher DIR MODE [OS_VERSION]
         *) return 1 ;;
       esac
     }
+    set -- # the sourced launcher must not see this helper's arguments
     . ./launcher.sh
   ) >"$dir/out" 2>&1
 }

@@ -108,6 +108,7 @@ run_case() {
         *) return 1 ;;
       esac
     }
+    set -- # the sourced launcher must not see this helper's arguments
     . "$work/launcher.sh"
   ) >"$case_dir/out" 2>&1
 }

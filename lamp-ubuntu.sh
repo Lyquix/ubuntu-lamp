@@ -12,6 +12,9 @@
 # Asset resolution is provided by the archive's newest versioning script (for 24.04, scripts/lib/24.04/versioning.sh; or a
 # newer scripts/lib/<version>/versioning.sh whose effective Ubuntu release is <= the running release).
 # The installer itself lives in scripts/lib/24.04/installer.sh and is invoked once through installer_main.
+#
+# With --migrate '<base64-manifest>' (printed by the source server) the launcher runs the site migration instead of
+# the fresh install. An interrupted migration on this server is detected and offered for continuation first.
 
 # Authorized entry point for the library guard.
 LYQUIX_ENTRYPOINT=1
@@ -33,6 +36,45 @@ PRETTY_NAME=$(sed -n 's/^PRETTY_NAME=//p' "$OS_RELEASE" | head -n 1 | tr -d '"')
 [[ "$(printf '%s\n24.04\n' "$VERSION_ID" | sort -V | head -n 1)" == 24.04 ]] || {
   echo "Unsupported Ubuntu release: ${PRETTY_NAME:-unknown}. This installer supports Ubuntu 24.04 and newer." >&2; exit 1; }
 
+# --- Arguments and interrupted migration ---
+
+# MIGRATE_MODE: 0 fresh install, 1 migration from a manifest, 2 continue an interrupted migration.
+MIGRATE_MODE=0 MIGRATE_MANIFEST="" MIGRATE_TARGET_SESSION_DIR=""
+usage() { echo "Usage: lamp-ubuntu.sh [--migrate '<base64-manifest>']" >&2; exit 2; }
+case "${1-}" in
+  "") [[ $# -eq 0 ]] || usage ;;
+  --migrate) [[ $# -eq 2 ]] || usage; MIGRATE_MODE=1; MIGRATE_MANIFEST=$2 ;;
+  *) echo "Unknown argument: $1" >&2; usage ;;
+esac
+
+# The state files are read as data. Detection happens before anything is downloaded.
+interrupted=()
+state_root=${MIGRATE_STATE_ROOT:-/var/lib/lyquix/site-migrate}
+for d in "${state_root%/}"/*; do
+  [[ -d "$d/state" && ! -L "$d" ]] || continue
+  [[ "$(cat "$d/state/role" 2>/dev/null || true)" == target \
+    && "$(cat "$d/state/status" 2>/dev/null || true)" == active ]] || continue
+  interrupted+=("$d")
+done
+if (( ${#interrupted[@]} > 1 )); then
+  echo "multiple interrupted target migration sessions found; inspect ${interrupted[0]%/*}" >&2
+  exit 1
+fi
+if (( ${#interrupted[@]} == 1 )); then
+  d=${interrupted[0]}
+  printf 'Interrupted target migration session found: %s\n  state: %s  release: %s\n' "${d##*/}" \
+    "$(cat "$d/state/milestone" 2>/dev/null || echo unknown)" \
+    "$(cat "$d/state/release_tag" 2>/dev/null || echo unknown)"
+  while :; do
+    read -rp 'Continue this session? [Y/n] ' answer || answer=n
+    case "${answer:-y}" in
+      [Yy]*) MIGRATE_MODE=2; MIGRATE_TARGET_SESSION_DIR=$d; break ;;
+      [Nn]*) exit 0 ;;
+      *) echo "Please answer y or n" >&2 ;;
+    esac
+  done
+fi
+
 # --- Download workspace ---
 #
 # ASSET_DIR is the private temporary directory created for this run. It holds the downloaded tags JSON,
@@ -45,13 +87,21 @@ ASSET_DIR=$(mktemp -d "${TMPDIR:-/tmp}/lyquix.XXXXXX") || { echo "cannot create 
 cleanup_bootstrap() { [[ -z "${ASSET_DIR:-}" ]] || rm -rf "$ASSET_DIR"; }
 trap cleanup_bootstrap EXIT
 
-# Resolve the newest strict vX.Y.Z tag from the GitHub tags API (numeric version sort; other tag names ignored).
-TAGS_API="https://api.github.com/repos/Lyquix/ubuntu-lamp/tags?per_page=100"
-curl -fsSL --retry 3 --connect-timeout 10 --max-time 120 "$TAGS_API" -o "$ASSET_DIR/tags.json" \
-  || { echo "cannot query Lyquix/ubuntu-lamp tags" >&2; exit 1; }
-LATEST_TAG=$(grep -oE '"name"[[:space:]]*:[[:space:]]*"v[0-9]+\.[0-9]+\.[0-9]+"' "$ASSET_DIR/tags.json" \
-  | sed -E 's/.*"(v[0-9]+\.[0-9]+\.[0-9]+)".*/\1/' | sort -Vu | tail -n 1) || true
-[[ -n "$LATEST_TAG" ]] || { echo "no valid vX.Y.Z release tag found" >&2; exit 1; }
+# A continued migration uses the release it started with. Otherwise resolve the newest strict vX.Y.Z tag from the
+# GitHub tags API (numeric version sort; other tag names ignored).
+if (( MIGRATE_MODE == 2 )); then
+  LATEST_TAG=$(cat "$MIGRATE_TARGET_SESSION_DIR/state/release_tag" 2>/dev/null) || LATEST_TAG=""
+  [[ "$LATEST_TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+    || { echo "missing or invalid release in $MIGRATE_TARGET_SESSION_DIR" >&2; exit 1; }
+  LATEST_TAG=v${LATEST_TAG#v}
+else
+  TAGS_API="https://api.github.com/repos/Lyquix/ubuntu-lamp/tags?per_page=100"
+  curl -fsSL --retry 3 --connect-timeout 10 --max-time 120 "$TAGS_API" -o "$ASSET_DIR/tags.json" \
+    || { echo "cannot query Lyquix/ubuntu-lamp tags" >&2; exit 1; }
+  LATEST_TAG=$(grep -oE '"name"[[:space:]]*:[[:space:]]*"v[0-9]+\.[0-9]+\.[0-9]+"' "$ASSET_DIR/tags.json" \
+    | sed -E 's/.*"(v[0-9]+\.[0-9]+\.[0-9]+)".*/\1/' | sort -Vu | tail -n 1) || true
+  [[ -n "$LATEST_TAG" ]] || { echo "no valid vX.Y.Z release tag found" >&2; exit 1; }
+fi
 
 # Download that tag's source archive, extract it inside ASSET_DIR, and locate its repository root.
 curl -fsSL --retry 3 --connect-timeout 10 --max-time 120 \
@@ -101,12 +151,29 @@ INSTALLER=$(resolve_asset "$ASSET_ROOT" scripts/lib installer.sh "$VERSION_ID") 
 . "$COMMON"
 trap trap_err ERR
 . "$RELEASE"
-. "$INSTALLER"
 
-# Export the downloaded archive location and run context; the installer resolves and copies the
-# remaining versioned assets from LYQUIX_ASSET_ROOT and records LYQUIX_SETUP_VERSION in setup.env.
+# Export the downloaded archive location and run context; the installer and the migration resolve and copy the
+# remaining versioned assets from LYQUIX_ASSET_ROOT and record LYQUIX_SETUP_VERSION in setup.env.
 export LYQUIX_ASSET_ROOT=$ASSET_ROOT
 export LYQUIX_TEMP_DIR=$ASSET_DIR
 export LYQUIX_SETUP_VERSION=${LATEST_TAG#v}
 export LYQUIX_UBUNTU_RELEASE=$VERSION_ID
+
+if (( MIGRATE_MODE != 0 )); then
+  for module in setup/engine setup/merge setup/assets setup/packages setup/system setup/apache setup/php \
+    setup/mysql setup/modsecurity setup/security setup/cron setup/sites setupenv tailnet firewall \
+    setup/migrate-common setup/migrate-payload setup/migrate-transfer setup/migrate-target; do
+    module_src=$(resolve_asset "$ASSET_ROOT" scripts/lib "$module.sh" "$VERSION_ID") \
+      || { echo "release $LATEST_TAG has no scripts/lib/$module.sh for Ubuntu $VERSION_ID" >&2; exit 1; }
+    . "$module_src"
+  done
+  if (( MIGRATE_MODE == 1 )); then
+    migrate_target_main manifest "$MIGRATE_MANIFEST"
+  else
+    migrate_target_main resume "$MIGRATE_TARGET_SESSION_DIR"
+  fi
+  exit 0
+fi
+
+. "$INSTALLER"
 installer_main
