@@ -4,7 +4,7 @@ set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
 . scripts/lib/24.04/shared/common.sh
-. scripts/lib/24.04/setup/migrate-common.sh
+. scripts/lib/24.04/migrate/common.sh
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 export MIGRATE_LOCK_FILE="$work/migrate.lock" SITE_SYNC_LOCK_FILE="$work/sync.lock"
 export UPDATE_SYNC_LOCK_DIR="$work/legacy-sync" UPDATE_LOCK_DIR="$work/update"

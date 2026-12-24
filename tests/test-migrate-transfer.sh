@@ -6,8 +6,8 @@ set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
 . scripts/lib/24.04/shared/common.sh
-. scripts/lib/24.04/setup/migrate-common.sh
-. scripts/lib/24.04/setup/migrate-transfer.sh
+. scripts/lib/24.04/migrate/common.sh
+. scripts/lib/24.04/migrate/transfer.sh
 
 repo=$PWD
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
@@ -300,7 +300,7 @@ cat >"$work/bin/ssh" <<SH
 #!/usr/bin/env bash
 while ((\$#)) && [[ "\$1" != site-migrate-gateway* ]]; do shift; done
 MIGRATE_GATEWAY_COMMAND="\$*" LYQUIX_ENTRYPOINT=1 exec bash -c \\
-  '. "$repo/scripts/lib/24.04/setup/migrate-gateway.sh"; migrate_gateway_main "$gw" "127.0.0.1 1 2 3"'
+  '. "$repo/scripts/lib/24.04/migrate/gateway.sh"; migrate_gateway_main "$gw" "127.0.0.1 1 2 3"'
 SH
 chmod +x "$work/bin/ssh"
 mapfile -t excludes < <(migrate_transfer_site_excludes site 1 1)

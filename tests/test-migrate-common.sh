@@ -4,7 +4,7 @@ set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
 . scripts/lib/24.04/shared/common.sh
-. scripts/lib/24.04/setup/migrate-common.sh
+. scripts/lib/24.04/migrate/common.sh
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 export MIGRATE_STATE_ROOT="$work/state" MIGRATE_LOCK_FILE="$work/migrate.lock"
@@ -132,7 +132,7 @@ EOF
 chmod +x "$stub/apache2ctl" "$stub/systemctl"
 export PATH="$stub:$PATH" MAINTENANCE_CONF="$mconf" MAINTENANCE_CONF_DISABLED="$mdisabled" \
   MAINTENANCE_PAGE="$mpage" TEMPLATE_DIR="$PWD/templates/24.04"
-bash -c '. scripts/lib/24.04/shared/common.sh; . scripts/lib/24.04/setup/migrate-common.sh; migrate_maintenance_enable; [[ -f "$MAINTENANCE_CONF" && -f "$MAINTENANCE_PAGE" ]] || exit 1; migrate_maintenance_disable'
+bash -c '. scripts/lib/24.04/shared/common.sh; . scripts/lib/24.04/migrate/common.sh; migrate_maintenance_enable; [[ -f "$MAINTENANCE_CONF" && -f "$MAINTENANCE_PAGE" ]] || exit 1; migrate_maintenance_disable'
 [[ -f "$mdisabled" && ! -e "$mconf" ]] || fail "maintenance toggle did not restore disabled name"
 assert_file_mode "$mpage" 644
 echo "PASS: migrate common"

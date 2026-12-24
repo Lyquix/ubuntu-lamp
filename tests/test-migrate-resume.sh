@@ -8,10 +8,10 @@ cd "$(dirname "$0")/.."
 repo=$PWD
 . tests/lib.sh
 . scripts/lib/24.04/shared/common.sh
-. scripts/lib/24.04/setup/migrate-common.sh
+. scripts/lib/24.04/migrate/common.sh
 
 # --- No resume arguments anywhere ---------------------------------------------------------------------------------
-for file in lamp-ubuntu.sh scripts/sbin/24.04/site-migrate.sh scripts/sbin/24.04/site-migrate-gateway.sh; do
+for file in lamp-ubuntu.sh scripts/sbin/24.04/site-migrate.sh scripts/sbin/24.04/ssh-gateway.sh; do
   script=$(<"$file")
   for flag in --resume --migrate-resume --session; do
     assert_not_contains "$script" "$flag"
@@ -19,7 +19,7 @@ for file in lamp-ubuntu.sh scripts/sbin/24.04/site-migrate.sh scripts/sbin/24.04
 done
 assert_contains "$(<lamp-ubuntu.sh)" 'Continue this session?'
 assert_contains "$(<scripts/sbin/24.04/site-migrate.sh)" 'migrate_prompt_resume source'
-assert_contains "$(<scripts/lib/24.04/setup/migrate-common.sh)" 'Continue this migration session?'
+assert_contains "$(<scripts/lib/24.04/migrate/common.sh)" 'Continue this migration session?'
 assert_exit_code 2 bash scripts/sbin/24.04/site-migrate.sh resume >/dev/null 2>&1
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
@@ -122,7 +122,7 @@ fixture="$work/fixture/ubuntu-lamp-6.0.0"
 mkdir -p "$fixture/scripts"
 cp -R scripts/lib scripts/sbin "$fixture/scripts/"
 cp -R templates "$fixture/"
-sed -i 's/^migrate_require_root() .*/migrate_require_root() { :; }/' "$fixture/scripts/lib/24.04/setup/migrate-common.sh"
+sed -i 's/^migrate_require_root() .*/migrate_require_root() { :; }/' "$fixture/scripts/lib/24.04/migrate/common.sh"
 tar -czf "$work/release.tar.gz" -C "$work/fixture" ubuntu-lamp-6.0.0
 export BUNDLE="$work/release.tar.gz"
 stub curl 'while (($#)); do case "$1" in -o) out=$2; shift ;; -*) ;; *) url=$1 ;; esac; shift; done

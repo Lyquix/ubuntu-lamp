@@ -23,8 +23,8 @@ if ! declare -F log_msg >/dev/null 2>&1; then
   . "$_MIGRATE_TRANSFER_DIR/../shared/common.sh"
 fi
 if ! declare -F migrate_payload_load >/dev/null 2>&1; then
-  # shellcheck source=migrate-common.sh
-  . "$_MIGRATE_TRANSFER_DIR/migrate-common.sh"
+  # shellcheck source=common.sh
+  . "$_MIGRATE_TRANSFER_DIR/common.sh"
 fi
 
 # --- Allowlist ---

@@ -98,27 +98,28 @@ for asset in \
   scripts/lib/24.04/setup/modsecurity.sh scripts/lib/24.04/setup/security.sh \
   scripts/lib/24.04/setup/cron.sh scripts/lib/24.04/setup/sites.sh \
   scripts/lib/24.04/setup/update-run.sh \
-  scripts/sbin/24.04/site-migrate.sh scripts/sbin/24.04/site-migrate-gateway.sh \
-  scripts/lib/24.04/setup/migrate-common.sh scripts/lib/24.04/setup/migrate-report.sh \
-  scripts/lib/24.04/setup/migrate-gateway.sh scripts/lib/24.04/setup/migrate-ssh-wrapper.sh \
-  scripts/lib/24.04/setup/migrate-payload.sh scripts/lib/24.04/setup/migrate-transfer.sh \
-  scripts/lib/24.04/setup/migrate-source.sh scripts/lib/24.04/setup/migrate-target.sh; do
+  scripts/sbin/24.04/site-migrate.sh scripts/sbin/24.04/ssh-gateway.sh \
+  scripts/lib/24.04/migrate/common.sh scripts/lib/24.04/migrate/report.sh \
+  scripts/lib/24.04/migrate/gateway.sh scripts/lib/24.04/migrate/ssh-wrapper.sh \
+  scripts/lib/24.04/migrate/payload.sh scripts/lib/24.04/migrate/transfer.sh \
+  scripts/lib/24.04/migrate/source.sh scripts/lib/24.04/migrate/target.sh; do
   [[ -f "$asset" ]] || fail "missing asset: $asset"
 done
 # The sudoers rule and the forced command name installed paths, so the asset mapping must produce them.
 resolved=$(LYQUIX_ENTRYPOINT=1 bash -c '. scripts/lib/24.04/shared/versioning.sh; resolved_assets "$PWD" 24.04' | cut -f1)
-for key in scripts/sbin/site-migrate.sh scripts/sbin/site-migrate-gateway.sh scripts/lib/setup/migrate-ssh-wrapper.sh; do
+for key in scripts/sbin/site-migrate.sh scripts/sbin/ssh-gateway.sh scripts/lib/migrate/ssh-wrapper.sh; do
   grep -qxF "$key" <<<"$resolved" || fail "not installed by the asset stage: $key"
 done
-migrate_source=$(<scripts/lib/24.04/setup/migrate-source.sh)
-assert_contains "$migrate_source" '/usr/local/sbin/site-migrate-gateway.sh'
-assert_contains "$migrate_source" '/usr/local/lib/lyquix/setup/migrate-ssh-wrapper.sh'
+migrate_source=$(<scripts/lib/24.04/migrate/source.sh)
+assert_contains "$migrate_source" '/usr/local/sbin/ssh-gateway.sh'
+assert_contains "$migrate_source" '/usr/local/lib/lyquix/migrate/ssh-wrapper.sh'
 find templates -type f | grep -q . || fail "missing templates"
 
 # Syntax-check the launcher, installer and every shipped shell asset before relying on any of them.
 assert_exit_code 0 bash -n lamp-ubuntu.sh
 for script_file in scripts/sbin/24.04/*.sh scripts/lib/24.04/*.sh scripts/lib/26.04/*.sh \
-  scripts/lib/24.04/shared/*.sh scripts/lib/26.04/shared/*.sh scripts/lib/24.04/setup/*.sh; do
+  scripts/lib/24.04/shared/*.sh scripts/lib/26.04/shared/*.sh scripts/lib/24.04/setup/*.sh \
+  scripts/lib/24.04/migrate/*.sh; do
   [[ -f "$script_file" ]] || continue
   assert_exit_code 0 bash -n "$script_file"
 done

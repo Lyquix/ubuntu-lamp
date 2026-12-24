@@ -4,7 +4,7 @@ set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
 . scripts/lib/24.04/shared/common.sh
-. scripts/lib/24.04/setup/migrate-gateway.sh
+. scripts/lib/24.04/migrate/gateway.sh
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 s="$work/session"
@@ -99,7 +99,7 @@ printf '#!/usr/bin/env bash\nexit 23\n' >"$work/bin/fail-rsync"; chmod +x "$work
 MIGRATE_RSYNC_BIN="$work/bin/fail-rsync" assert_exit_code 23 gw "rsync --server --sender . $work/tree/"
 
 # Entry point: runs against the repository libraries and exits with the gateway status.
-entry=scripts/sbin/24.04/site-migrate-gateway.sh
+entry=scripts/sbin/24.04/ssh-gateway.sh
 assert_eq "tok-123" "$(LIB_DIR=scripts/lib/24.04 bash "$entry" "$s" "$conn" 'site-migrate-gateway hello')"
 LIB_DIR=scripts/lib/24.04 assert_exit_code 1 bash "$entry" "$s" "$conn" 'id'
 
@@ -137,7 +137,7 @@ assert_eq "tok-123" "$(unset MIGRATE_GATEWAY_TOKEN; gw hello)"
 
 # Forced-command wrapper: command and token reach the gateway only through the environment; sudo's argv (which
 # sudo logs and ps shows) holds just the session and connection.
-wrapper=scripts/lib/24.04/setup/migrate-ssh-wrapper.sh
+wrapper=scripts/lib/24.04/migrate/ssh-wrapper.sh
 cat >"$work/bin/fake-sudo" <<'SH'
 #!/usr/bin/env bash
 printf '[%s]' "$@" >"$SUDO_ARGV"

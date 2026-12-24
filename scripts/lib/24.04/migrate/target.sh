@@ -34,16 +34,16 @@ if ! declare -F log_msg >/dev/null 2>&1; then
   . "$_MIGRATE_TARGET_LIB_DIR/../shared/common.sh"
 fi
 if ! declare -F migrate_state_init >/dev/null 2>&1; then
-  # shellcheck source=migrate-common.sh
-  . "$_MIGRATE_TARGET_LIB_DIR/migrate-common.sh"
+  # shellcheck source=common.sh
+  . "$_MIGRATE_TARGET_LIB_DIR/common.sh"
 fi
 if ! declare -F ubuntu_release_effective >/dev/null 2>&1; then
   # shellcheck source=../shared/versioning.sh
   . "$_MIGRATE_TARGET_LIB_DIR/../shared/versioning.sh"
 fi
 if ! declare -F migrate_payload_validate >/dev/null 2>&1; then
-  # shellcheck source=migrate-payload.sh
-  . "$_MIGRATE_TARGET_LIB_DIR/migrate-payload.sh"
+  # shellcheck source=payload.sh
+  . "$_MIGRATE_TARGET_LIB_DIR/payload.sh"
 fi
 
 MIGRATE_TARGET_DIR=""
@@ -690,8 +690,8 @@ migrate_target_provision() {
 
 _migrate_target_require_transfer() {
   declare -F migrate_transfer_pull_path >/dev/null 2>&1 && return 0
-  # shellcheck source=migrate-transfer.sh
-  . "$_MIGRATE_TARGET_LIB_DIR/migrate-transfer.sh"
+  # shellcheck source=transfer.sh
+  . "$_MIGRATE_TARGET_LIB_DIR/transfer.sh"
 }
 
 # Report a milestone to the source.
@@ -1130,8 +1130,8 @@ migrate_target_finalize() { # SESSION_DIR
   version=${version:-${MIGRATE_PAYLOAD[SETUP_VERSION]:-}}
   if [[ "${MIGRATE_SKIP_CRON_RENDER:-0}" != 1 ]]; then
     if ! declare -F cron_apply_crontab >/dev/null 2>&1; then
-      # shellcheck source=cron.sh
-      . "$_MIGRATE_TARGET_LIB_DIR/cron.sh"
+      # shellcheck source=../setup/cron.sh
+      . "$_MIGRATE_TARGET_LIB_DIR/../setup/cron.sh"
     fi
     cron_apply_crontab || { log_error "cannot enable the scheduled jobs"; return 1; }
   fi

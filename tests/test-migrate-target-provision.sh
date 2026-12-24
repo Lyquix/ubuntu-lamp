@@ -7,8 +7,8 @@ set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
 . scripts/lib/24.04/shared/common.sh
-. scripts/lib/24.04/setup/migrate-common.sh
-. scripts/lib/24.04/setup/migrate-target.sh
+. scripts/lib/24.04/migrate/common.sh
+. scripts/lib/24.04/migrate/target.sh
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 export MIGRATE_WPCLI_OWNER
@@ -379,7 +379,7 @@ assert_exit_code 1 provision failed >"$work/failed.out" 2>&1
 assert_not_contains "$(<"$work/failed/calls")" a2ensite
 [[ ! -e "$work/failed/session/state/milestone" ]] || fail "failed provisioning was marked complete"
 
-mod=$(<scripts/lib/24.04/setup/migrate-target.sh)
+mod=$(<scripts/lib/24.04/migrate/target.sh)
 assert_contains "$mod" 'mysql_configure_external_connection_values'
 assert_contains "$mod" 'External MySQL: database contents are not migrated'
 assert_contains "$mod" 'TAILNET_NONINTERACTIVE=1'

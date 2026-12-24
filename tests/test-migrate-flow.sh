@@ -8,10 +8,10 @@ cd "$(dirname "$0")/.."
 repo=$PWD
 . tests/lib.sh
 . scripts/lib/24.04/shared/common.sh
-. scripts/lib/24.04/setup/migrate-common.sh
-. scripts/lib/24.04/setup/migrate-source.sh
-. scripts/lib/24.04/setup/migrate-transfer.sh
-. scripts/lib/24.04/setup/migrate-target.sh
+. scripts/lib/24.04/migrate/common.sh
+. scripts/lib/24.04/migrate/source.sh
+. scripts/lib/24.04/migrate/transfer.sh
+. scripts/lib/24.04/migrate/target.sh
 . tests/migrate-fixture.sh
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT

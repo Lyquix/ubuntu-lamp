@@ -41,8 +41,8 @@ if ! declare -F log_msg >/dev/null 2>&1; then
   . "$_MIGRATE_PAYLOAD_DIR/../shared/common.sh"
 fi
 if ! declare -F migrate_payload_begin >/dev/null 2>&1; then
-  # shellcheck source=migrate-common.sh
-  . "$_MIGRATE_PAYLOAD_DIR/migrate-common.sh"
+  # shellcheck source=common.sh
+  . "$_MIGRATE_PAYLOAD_DIR/common.sh"
 fi
 if ! declare -F ubuntu_release_effective >/dev/null 2>&1; then
   # shellcheck source=../shared/versioning.sh
@@ -53,24 +53,24 @@ if ! declare -F setup_env_read >/dev/null 2>&1; then
   . "$_MIGRATE_PAYLOAD_DIR/../shared/setupenv.sh"
 fi
 if ! declare -F sites_discover >/dev/null 2>&1; then
-  # shellcheck source=sites.sh
-  . "$_MIGRATE_PAYLOAD_DIR/sites.sh"
+  # shellcheck source=../setup/sites.sh
+  . "$_MIGRATE_PAYLOAD_DIR/../setup/sites.sh"
 fi
 if ! declare -F mysql_apply >/dev/null 2>&1; then
-  # shellcheck source=mysql.sh
-  . "$_MIGRATE_PAYLOAD_DIR/mysql.sh"
+  # shellcheck source=../setup/mysql.sh
+  . "$_MIGRATE_PAYLOAD_DIR/../setup/mysql.sh"
 fi
 if ! declare -F _apache_read_enc_material >/dev/null 2>&1; then
-  # shellcheck source=apache.sh
-  . "$_MIGRATE_PAYLOAD_DIR/apache.sh"
+  # shellcheck source=../setup/apache.sh
+  . "$_MIGRATE_PAYLOAD_DIR/../setup/apache.sh"
 fi
 if ! declare -F _security_tailnet_parse_env >/dev/null 2>&1; then
-  # shellcheck source=security.sh
-  . "$_MIGRATE_PAYLOAD_DIR/security.sh"
+  # shellcheck source=../setup/security.sh
+  . "$_MIGRATE_PAYLOAD_DIR/../setup/security.sh"
 fi
 if ! declare -F validate_tailnet_pubkey >/dev/null 2>&1; then
-  # shellcheck source=tailnet.sh
-  . "$_MIGRATE_PAYLOAD_DIR/tailnet.sh"
+  # shellcheck source=../setup/tailnet.sh
+  . "$_MIGRATE_PAYLOAD_DIR/../setup/tailnet.sh"
 fi
 
 # Print the still-encrypted value of KEY in the GROUP block of a generated wp-secrets.php.

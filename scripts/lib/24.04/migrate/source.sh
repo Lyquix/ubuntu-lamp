@@ -31,16 +31,16 @@ if ! declare -F log_msg >/dev/null 2>&1; then
   . "$_MIGRATE_SOURCE_DIR/../shared/common.sh"
 fi
 if ! declare -F migrate_state_init >/dev/null 2>&1; then
-  # shellcheck source=migrate-common.sh
-  . "$_MIGRATE_SOURCE_DIR/migrate-common.sh"
+  # shellcheck source=common.sh
+  . "$_MIGRATE_SOURCE_DIR/common.sh"
 fi
 if ! declare -F migrate_payload_discover_source >/dev/null 2>&1; then
-  # shellcheck source=migrate-payload.sh
-  . "$_MIGRATE_SOURCE_DIR/migrate-payload.sh"
+  # shellcheck source=payload.sh
+  . "$_MIGRATE_SOURCE_DIR/payload.sh"
 fi
 if ! declare -F migrate_report_generate >/dev/null 2>&1; then
-  # shellcheck source=migrate-report.sh
-  . "$_MIGRATE_SOURCE_DIR/migrate-report.sh"
+  # shellcheck source=report.sh
+  . "$_MIGRATE_SOURCE_DIR/report.sh"
 fi
 
 # --- Update preflight ---
@@ -200,7 +200,7 @@ KbdInteractiveAuthentication no
 UsePAM yes
 PermitRootLogin no
 AllowUsers $user
-ForceCommand /bin/bash /usr/local/lib/lyquix/setup/migrate-ssh-wrapper.sh $dir
+ForceCommand /bin/bash /usr/local/lib/lyquix/migrate/ssh-wrapper.sh $dir
 PermitTTY no
 AllowAgentForwarding no
 AllowTcpForwarding no
@@ -218,7 +218,7 @@ _migrate_source_write_sudoers() { # FILE USER
   mkdir -p "$(dirname -- "$file")" || return 1
   tmp=$(umask 077; mktemp "$(dirname -- "$file")/.lyquix-migrate.XXXXXX") || return 1
   if ! { printf 'Defaults:%s env_keep += "MIGRATE_GATEWAY_COMMAND MIGRATE_GATEWAY_TOKEN"\n' "$user" >"$tmp" \
-    && printf '%s ALL=(root) NOPASSWD: /usr/local/sbin/site-migrate-gateway.sh\n' "$user" >>"$tmp" \
+    && printf '%s ALL=(root) NOPASSWD: /usr/local/sbin/ssh-gateway.sh\n' "$user" >>"$tmp" \
     && chmod 440 "$tmp" && "${MIGRATE_VISUDO_BIN:-visudo}" -cf "$tmp" >/dev/null && mv -f "$tmp" "$file"; }; then
     rm -f "$tmp"
     log_error "cannot install the temporary sudoers rule"

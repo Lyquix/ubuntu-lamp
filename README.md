@@ -121,15 +121,16 @@ and for running the test suite, not for a production install.
 Libraries, commands and templates are organized by effective Ubuntu release:
 
   * `scripts/lib/<version>/` — shared libraries under `shared/` (`common.sh`, `engine.sh`, `merge.sh`, `release.sh`,
-    `setupenv.sh`, `tags.sh`, `versioning.sh`), and the setup modules under `setup/`, including `tailnet.sh`,
-    `firewall.sh`, the shared setup modules and the versioned installer (`main.sh`).
+    `setupenv.sh`, `tags.sh`, `versioning.sh`), the setup modules under `setup/`, including `tailnet.sh`,
+    `firewall.sh`, the shared setup modules and the versioned installer (`main.sh`), and the migration modules
+    under `migrate/`.
   * `scripts/sbin/<version>/` — command entry points installed to `/usr/local/sbin`.
   * `templates/<version>/` — configuration templates.
 
 For a server running Ubuntu `R`, assets from every version directory `<= R` are merged in ascending version order: a
 file in a newer version tree overrides the same relative path from an older tree, and all other files are inherited.
 `24.04/` is the base tree; `26.04/` currently provides the release profile override and the ImageMagick 7 policy
-override. Installed files are flattened into `/usr/local/lib/lyquix/` (including `setup/`), the template directory
+override. Installed files are flattened into `/usr/local/lib/lyquix/` (including `setup/` and `migrate/`), the template directory
 `/usr/local/lib/lyquix/templates/`, and `/usr/local/sbin/`.
 
 ### Supported releases
@@ -234,7 +235,7 @@ EC2 Serial Console, logging in as root with the root password set during setup. 
 | Path | Content |
 | --- | --- |
 | `/root/lamp-setup-*` | Generated files, credentials, logs and update site bundles of a run (root only, `0700`); copy what you need by hand |
-| `/usr/local/lib/lyquix` | Installed flattened library (`shared/*.sh` and `setup/*.sh`, including `setup/main.sh`, `setup/tailnet.sh`, `setup/firewall.sh`), templates under `templates/`; WordPress only: `wp-cron-detect.php`, `wp-cli-bootstrap.php` |
+| `/usr/local/lib/lyquix` | Installed flattened library (`shared/*.sh`, `setup/*.sh` and `migrate/*.sh`, including `setup/main.sh`, `setup/tailnet.sh`, `setup/firewall.sh`), templates under `templates/`; WordPress only: `wp-cron-detect.php`, `wp-cli-bootstrap.php` |
 | `/usr/local/sbin` | `site-update.sh`, `site-setup.sh`, `secrets-update.sh` (WordPress only), `file-permissions.sh`, `daily-backup.sh`, `certbot-renew.sh`, `apache-bad-bot-blocker.sh`, `site-sync.sh`; WordPress only: `wp-cron.sh` |
 | `/var/www/.wp-cli/config.yml` | WordPress only: WP-CLI bootstrap config |
 | root crontab | Managed block rendered from `templates/24.04/cron/root-crontab.tpl` (installed as `/usr/local/lib/lyquix/templates/cron/root-crontab.tpl`; backup, WP-Cron, maintenance, bad-bot, certificate renewal) |
@@ -257,7 +258,7 @@ EC2 Serial Console, logging in as root with the root password set during setup. 
     `merge.sh`, `versioning.sh`, `release.sh`, `setupenv.sh`, `tags.sh`), the versioned installer (`setup/main.sh`),
     `setup/tailnet.sh`, `setup/firewall.sh`, the shared setup/update modules under `setup/` (`update-run.sh`,
     `packages.sh`, `assets.sh`, `system.sh`, `apache.sh`, `php.sh`, `mysql.sh`, `modsecurity.sh`, `security.sh`,
-    `cron.sh`, `sites.sh`), the migration modules under `setup/`, and the PHP helpers (`wp-cli-bootstrap.php`,
+    `cron.sh`, `sites.sh`), the migration modules under `migrate/`, and the PHP helpers (`wp-cli-bootstrap.php`,
     `wp-cron-detect.php`).
   * `scripts/lib/26.04/` — release profile override (`release.sh`).
   * `templates/24.04/` — generated configuration templates, organized as `apache2/`, `public_html/`, `mysql/`,

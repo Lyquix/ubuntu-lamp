@@ -7,5 +7,5 @@ set -Eeuo pipefail
 session_dir=${1:?missing session directory}
 [[ -n "${SSH_ORIGINAL_COMMAND:-}" ]] || exit 1
 export MIGRATE_GATEWAY_COMMAND=$SSH_ORIGINAL_COMMAND
-exec "${MIGRATE_SUDO_BIN:-sudo}" -n "${MIGRATE_GATEWAY_BIN:-/usr/local/sbin/site-migrate-gateway.sh}" \
+exec "${MIGRATE_SUDO_BIN:-sudo}" -n "${MIGRATE_GATEWAY_BIN:-/usr/local/sbin/ssh-gateway.sh}" \
   "$session_dir" "${SSH_CONNECTION:-unknown}"

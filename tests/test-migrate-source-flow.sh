@@ -7,8 +7,8 @@ set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
 . scripts/lib/24.04/shared/common.sh
-. scripts/lib/24.04/setup/migrate-common.sh
-. scripts/lib/24.04/setup/migrate-source.sh
+. scripts/lib/24.04/migrate/common.sh
+. scripts/lib/24.04/migrate/source.sh
 . tests/migrate-fixture.sh
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
@@ -29,7 +29,7 @@ done
 printf 'y\n' | PATH="$work/bin:$PATH" MIGRATE_STUB_LOG="$work/clean.log" \
   MAINTENANCE_CONF="$work/maint.conf" MAINTENANCE_CONF_DISABLED="$work/maint.conf.disabled" MAINTENANCE_PAGE="$work/maint.html" \
   TEMPLATE_DIR="$PWD/templates/24.04" \
-  bash -c 'export LYQUIX_ENTRYPOINT=1; . scripts/lib/24.04/shared/common.sh; . scripts/lib/24.04/setup/migrate-common.sh; . scripts/lib/24.04/setup/migrate-source.sh; migrate_source_resume "$1"' _ "$work/state/s1" >"$work/out"
+  bash -c 'export LYQUIX_ENTRYPOINT=1; . scripts/lib/24.04/shared/common.sh; . scripts/lib/24.04/migrate/common.sh; . scripts/lib/24.04/migrate/source.sh; migrate_source_resume "$1"' _ "$work/state/s1" >"$work/out"
 assert_eq "complete" "$(migrate_state_get "$work/state/s1" status)"
 assert_eq "complete" "$(migrate_state_get "$work/state/s1" milestone)"
 assert_eq "verified" "$(<"$work/state/s1/control/source/cutover-verified")"
@@ -158,7 +158,7 @@ d=$(new_session wait prepared)
 printf 'ready' >"$d/control/target/connected"
 assert_eq ready "$(migrate_state_wait "$d" target connected 0)"
 assert_exit_code 1 env MIGRATE_POLL_INTERVAL=0.05 bash -c \
-  'LYQUIX_ENTRYPOINT=1; . scripts/lib/24.04/setup/migrate-source.sh; migrate_state_wait "$1" target install-complete 1' _ "$d"
+  'LYQUIX_ENTRYPOINT=1; . scripts/lib/24.04/migrate/source.sh; migrate_state_wait "$1" target install-complete 1' _ "$d"
 migrate_source_write_state "$d" config-ready ready
 assert_eq ready "$(migrate_state_wait "$d" source config-ready 0)"
 assert_file_mode "$d/control/source/config-ready" 600
@@ -253,7 +253,7 @@ assert_not_contains "$out" 'NOT be migrated'
 assert_not_contains "$out" payload-secret
 [[ ! -e "$d/preflight" ]] || fail "preflight export left behind"
 # read shows prompts on terminals only.
-assert_contains "$(<scripts/lib/24.04/setup/migrate-source.sh)" \
+assert_contains "$(<scripts/lib/24.04/migrate/source.sh)" \
   'ask_yes_no "Rotate the encryption key, salts, DB/deploy/Basic-auth secrets?" n'
 for name in "${TARGET_STATES[@]}"; do assert_contains "$out" "Target: $name"; done
 ! grep -rq 'TUFOSUZFU1Q' "$d" || fail "manifest persisted"
@@ -433,7 +433,7 @@ assert_eq 143 "$rc" "$(<"$work/out")"
 assert_restored signal "aborted <== interrupted"
 
 # No prompt carries its own hint.
-if grep -nE 'ask_yes_no ".*\[[yY]/[nN]\]' scripts/lib/24.04/setup/migrate-source.sh; then
+if grep -nE 'ask_yes_no ".*\[[yY]/[nN]\]' scripts/lib/24.04/migrate/source.sh; then
   fail "doubled yes/no hint"
 fi
 

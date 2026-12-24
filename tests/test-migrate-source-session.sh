@@ -6,8 +6,8 @@ set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
 . scripts/lib/24.04/shared/common.sh
-. scripts/lib/24.04/setup/migrate-common.sh
-. scripts/lib/24.04/setup/migrate-source.sh
+. scripts/lib/24.04/migrate/common.sh
+. scripts/lib/24.04/migrate/source.sh
 . tests/migrate-fixture.sh
 
 work=$(mktemp -d)
@@ -58,8 +58,8 @@ export MIGRATE_CHPASSWD_BIN="$work/bin/chpasswd" MIGRATE_PKILL_BIN="$work/bin/pk
 export MIGRATE_LOCK_FILE="$work/migrate.lock" MIGRATE_SSHD_RUN_DIR="$work/run-sshd"
 export MIGRATE_SUDOERS_DIR="$work/sudoers.d" MIGRATE_STUB_LOG="$work/log"
 export PATH="$work/bin:$PATH" LYQUIX_SETUP_VERSION=6.0.0
-. scripts/lib/24.04/setup/migrate-common.sh
-. scripts/lib/24.04/setup/migrate-source.sh
+. scripts/lib/24.04/migrate/common.sh
+. scripts/lib/24.04/migrate/source.sh
 
 # --- Temporary session ---
 dir=$(migrate_session_dir "test-session")
@@ -67,7 +67,7 @@ out=$(migrate_source_prepare_session "$dir" "203.0.113.5" "41022" 2>&1)
 assert_eq "" "$out" "session preparation must be silent"
 [[ -f "$dir/sshd_config" && -f "$dir/token" && -f "$dir/host_key" ]]
 config=$(<"$dir/sshd_config")
-assert_contains "$config" "ForceCommand /bin/bash /usr/local/lib/lyquix/setup/migrate-ssh-wrapper.sh $dir"
+assert_contains "$config" "ForceCommand /bin/bash /usr/local/lib/lyquix/migrate/ssh-wrapper.sh $dir"
 for directive in 'Port 41022' "HostKey $dir/host_key" "PidFile $dir/sshd.pid" \
   'PasswordAuthentication yes' 'PubkeyAuthentication no' 'KbdInteractiveAuthentication no' 'UsePAM yes' \
   'PermitRootLogin no' 'PermitTTY no' 'AllowAgentForwarding no' 'AllowTcpForwarding no' 'X11Forwarding no' \
@@ -88,7 +88,7 @@ assert_file_mode "$dir" 700
 sudoers="$MIGRATE_SUDOERS_DIR/lyquix-site-migrate-test-session"
 assert_file_mode "$sudoers" 440
 assert_eq "Defaults:$user env_keep += \"MIGRATE_GATEWAY_COMMAND MIGRATE_GATEWAY_TOKEN\"
-$user ALL=(root) NOPASSWD: /usr/local/sbin/site-migrate-gateway.sh" "$(<"$sudoers")"
+$user ALL=(root) NOPASSWD: /usr/local/sbin/ssh-gateway.sh" "$(<"$sudoers")"
 assert_eq "$sudoers" "$(echo "$MIGRATE_SUDOERS_DIR"/*)" "no staging files left in sudoers.d"
 grep -q '^visudo -cf ' "$work/log" || fail "sudoers not validated"
 grep -qxF 'iptables -I INPUT 1 -p tcp --dport 41022 -j ACCEPT' "$work/log" || fail "IPv4 firewall rule"
@@ -243,7 +243,7 @@ SH
 chmod +x "$work/bin/busy-ss"
 assert_eq 41002 "$(MIGRATE_SS_BIN="$work/bin/busy-ss" migrate_pick_port)"
 assert_exit_code 1 env MIGRATE_SS_BIN="$work/bin/fail" bash -c \
-  'LYQUIX_ENTRYPOINT=1; . scripts/lib/24.04/setup/migrate-source.sh; migrate_pick_port' 2>/dev/null
+  'LYQUIX_ENTRYPOINT=1; . scripts/lib/24.04/migrate/source.sh; migrate_pick_port' 2>/dev/null
 
 # --- Local databases and disk space ---
 (

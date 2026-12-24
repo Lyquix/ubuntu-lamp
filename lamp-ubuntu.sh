@@ -160,11 +160,11 @@ export LYQUIX_SETUP_VERSION=${LATEST_TAG#v}
 export LYQUIX_UBUNTU_RELEASE=$VERSION_ID
 
 if (( MIGRATE_MODE != 0 )); then
-  for module in shared/engine shared/merge \
+  for module in shared/engine shared/merge shared/setupenv \
     setup/assets setup/packages setup/system setup/apache setup/php \
     setup/mysql setup/modsecurity setup/security setup/cron setup/sites \
-    shared/setupenv setup/tailnet setup/firewall \
-    setup/migrate-common setup/migrate-payload setup/migrate-transfer setup/migrate-target; do
+    setup/tailnet setup/firewall \
+    migrate/common migrate/payload migrate/transfer migrate/target; do
     module_src=$(resolve_asset "$ASSET_ROOT" scripts/lib "$module.sh" "$VERSION_ID") \
       || { echo "release $LATEST_TAG has no scripts/lib/$module.sh for Ubuntu $VERSION_ID" >&2; exit 1; }
     . "$module_src"

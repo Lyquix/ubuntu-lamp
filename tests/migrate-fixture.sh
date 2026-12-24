@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Version: 6.0.0
 # Shared fixture of the migration suites: a discovered source server that passes every migration check, and stubs for
-# the MySQL and disk commands of the checks. Sourced after tests/lib.sh and setup/migrate-payload.sh; tests nothing.
+# the MySQL and disk commands of the checks. Sourced after tests/lib.sh and migrate/payload.sh; tests nothing.
 
 # Set the globals that discovery collects, for the WordPress site example.com, and keep the scanned paths in WORK.
 migrate_fixture_source() { # WORK

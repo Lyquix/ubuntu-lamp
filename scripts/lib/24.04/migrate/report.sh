@@ -22,12 +22,12 @@ if ! declare -F merge_template_file >/dev/null 2>&1; then
   . "$_MIGRATE_REPORT_DIR/../shared/merge.sh"
 fi
 if ! declare -F packages_required >/dev/null 2>&1; then
-  # shellcheck source=packages.sh
-  . "$_MIGRATE_REPORT_DIR/packages.sh"
+  # shellcheck source=../setup/packages.sh
+  . "$_MIGRATE_REPORT_DIR/../setup/packages.sh"
 fi
 if ! declare -p APACHE_MODULES_ENABLE >/dev/null 2>&1; then
-  # shellcheck source=apache.sh
-  . "$_MIGRATE_REPORT_DIR/apache.sh"
+  # shellcheck source=../setup/apache.sh
+  . "$_MIGRATE_REPORT_DIR/../setup/apache.sh"
 fi
 
 # Filter stdin, replacing values that look like secrets with <redacted>.
@@ -157,8 +157,8 @@ migrate_report_extra_lines() { # PATH EXPECTED_FILE [TRUSTED_REGEX]
 
 # Prints enabled vhost basenames that belong to a discovered standard site.
 _migrate_report_standard_vhosts() (
-  # shellcheck source=sites.sh
-  . "$_MIGRATE_REPORT_DIR/sites.sh" &&
+  # shellcheck source=../setup/sites.sh
+  . "$_MIGRATE_REPORT_DIR/../setup/sites.sh" &&
     _sites_scan_vhosts >/dev/null &&
     sites_discover >/dev/null &&
     sites_certbot_ssl_vhosts >/dev/null || exit 1
@@ -298,8 +298,8 @@ _migrate_report_rule_diff() { # REFERENCE CANDIDATE
 # Lists saved and live firewall rules that the setup would not render.
 migrate_report_firewall() (
   _migrate_report_load_options
-  # shellcheck source=firewall.sh
-  . "$_MIGRATE_REPORT_DIR/firewall.sh" || exit 1
+  # shellcheck source=../setup/firewall.sh
+  . "$_MIGRATE_REPORT_DIR/../setup/firewall.sh" || exit 1
   if [[ "${USE_TAILNET:-0}" == 1 ]]; then FIREWALL_MODE=tailnet; else FIREWALL_MODE=public; fi
   FIREWALL_TAILSCALE_UDP=1
   TAILNET_CIDR4="" TAILNET_CIDR6=""
@@ -400,7 +400,7 @@ migrate_report_other_files() {
   for dir in "${MIGRATE_LOCAL_BIN_DIR:-/usr/local/bin}" "${MIGRATE_LOCAL_SBIN_DIR:-/usr/local/sbin}"; do
     _migrate_report_unlisted "$dir" site-update.sh site-setup.sh secrets-update.sh file-permissions.sh \
       daily-backup.sh certbot-renew.sh apache-bad-bot-blocker.sh site-sync.sh wp-cron.sh site-migrate.sh \
-      site-migrate-gateway.sh
+      ssh-gateway.sh
   done
 }
 

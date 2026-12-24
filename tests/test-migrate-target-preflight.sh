@@ -8,8 +8,8 @@ cd "$(dirname "$0")/.."
 repo=$PWD
 . tests/lib.sh
 . scripts/lib/24.04/shared/common.sh
-. scripts/lib/24.04/setup/migrate-common.sh
-. scripts/lib/24.04/setup/migrate-target.sh
+. scripts/lib/24.04/migrate/common.sh
+. scripts/lib/24.04/migrate/target.sh
 . tests/migrate-fixture.sh
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
@@ -36,7 +36,7 @@ assert_contains "$(<"$work/known")" '[203.0.113.5]:41022 ssh-ed25519 AAAATEST'
 assert_file_mode "$work/known" 600
 known_hosts_in_child() { # FP_FILE SCAN OUT [HOST]
   env LYQUIX_ENTRYPOINT=1 FP_FILE="$1" MIGRATE_SSH_KEYGEN_BIN="$work/fpstub" \
-    bash -c '. scripts/lib/24.04/shared/common.sh; . scripts/lib/24.04/setup/migrate-target.sh; migrate_target_known_hosts_from_scan "$3" 41022 SHA256:abcDEF "$1" "$2"' _ "$2" "$3" "${4:-203.0.113.5}" 2>/dev/null
+    bash -c '. scripts/lib/24.04/shared/common.sh; . scripts/lib/24.04/migrate/target.sh; migrate_target_known_hosts_from_scan "$3" 41022 SHA256:abcDEF "$1" "$2"' _ "$2" "$3" "${4:-203.0.113.5}" 2>/dev/null
 }
 assert_exit_code 0 known_hosts_in_child "$work/fp1" "$kat" "$work/good"
 assert_exit_code 1 known_hosts_in_child "$work/fp2" "$kat" "$work/bad"
@@ -433,9 +433,9 @@ cp -R scripts/lib/24.04 scripts/lib/26.04 "$fixture/scripts/lib/"
 echo cmd >"$fixture/scripts/sbin/24.04/site-setup.sh"
 echo tpl >"$fixture/templates/24.04/apache2/a.tpl"
 echo 'setup_main() { :; }; echo installer-sourced >>"$LOG"' >"$fixture/scripts/lib/24.04/setup/main.sh"
-sed -i 's/^migrate_require_root() .*/migrate_require_root() { :; }/' "$fixture/scripts/lib/24.04/setup/migrate-common.sh"
+sed -i 's/^migrate_require_root() .*/migrate_require_root() { :; }/' "$fixture/scripts/lib/24.04/migrate/common.sh"
 tar -czf "$work/real.tar.gz" -C "$work/fixture/src" ubuntu-lamp-6.1.0
-cat >"$fixture/scripts/lib/24.04/setup/migrate-target.sh" <<'SH'
+cat >"$fixture/scripts/lib/24.04/migrate/target.sh" <<'SH'
 migrate_target_main() {
   printf '%s %s %s %s\n' "$1" "$2" "$LYQUIX_SETUP_VERSION" "$LYQUIX_UBUNTU_RELEASE" >>"$LOG"
   return "${MAIN_RC:-0}"

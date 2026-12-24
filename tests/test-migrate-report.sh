@@ -4,7 +4,7 @@ set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 . tests/lib.sh
 . scripts/lib/24.04/shared/common.sh
-. scripts/lib/24.04/setup/migrate-report.sh
+. scripts/lib/24.04/migrate/report.sh
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 printf 'curl\napache2\nmytool\nnginx\nredis-tools\n' >"$work/manual"
