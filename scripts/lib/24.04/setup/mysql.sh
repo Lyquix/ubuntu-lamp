@@ -490,6 +490,9 @@ _mysql_apply_core() {
   sys_user=$(_mysql_owner_user "$sys_owner")
   sys_group=$(_mysql_owner_group "$sys_owner")
 
+  # mysqld --validate-config reads tmpdir from the rendered drop-in, so create it before validation.
+  install -d -m 0700 -o "$tmp_user" -g "$tmp_group" "$MYSQL_TMPDIR" || { rm -rf "$tmp"; return 1; }
+  _mysql_enforce_attributes "$MYSQL_TMPDIR" 0700 "$tmp_owner" || { rm -rf "$tmp"; return 1; }
   install -d -m 755 -o "$dir_user" -g "$dir_group" "$(dirname "$MYSQL_CONF")" || { rm -rf "$tmp"; return 1; }
   before=$ENGINE_CHANGES
   engine_manage_file "$MYSQL_CONF" "$tmp/zz-lyquix.cnf" 0640 "$conf_user" "$conf_group" template \
@@ -504,8 +507,6 @@ _mysql_apply_core() {
       return 1
     fi
   fi
-  install -d -m 0700 -o "$tmp_user" -g "$tmp_group" "$MYSQL_TMPDIR" || { rm -rf "$tmp"; return 1; }
-  _mysql_enforce_attributes "$MYSQL_TMPDIR" 0700 "$tmp_owner" || { rm -rf "$tmp"; return 1; }
   mkdir -p "$(dirname "$MYSQL_SYSTEMD_OVERRIDE")" || { rm -rf "$tmp"; return 1; }
   before=$ENGINE_CHANGES
   engine_manage_file "$MYSQL_SYSTEMD_OVERRIDE" "$tmp/systemd.override" 0644 "$sys_user" "$sys_group" exact \

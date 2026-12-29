@@ -20,6 +20,8 @@ me=$(id -un); grp=$(id -gn)
 install_lists=$packages_sh
 assert_contains "$install_lists" '"libapache2-mod-security2"'
 assert_contains "$install_lists" '"php${PHP_VERSION}-fpm"'
+assert_contains "$install_lists" '"rsync"'
+assert_not_contains "$install_lists" '"php${PHP_VERSION}-mysqli"'
 assert_not_contains "$script" 'PCKGS=('
 # Legacy packages must not be installed. The bare "php${pv}" meta package is exempt: the installer pins its
 # sub-packages instead of naming the meta package.

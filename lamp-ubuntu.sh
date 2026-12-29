@@ -161,7 +161,7 @@ export LYQUIX_UBUNTU_RELEASE=$VERSION_ID
 
 if (( MIGRATE_MODE != 0 )); then
   for module in shared/engine shared/merge shared/setupenv \
-    setup/assets setup/packages setup/system setup/apache setup/php \
+    setup/assets setup/packages setup/system setup/apache setup/php setup/wpcli \
     setup/mysql setup/modsecurity setup/security setup/cron setup/sites \
     setup/tailnet setup/firewall migrate/main; do
     module_src=$(resolve_asset "$ASSET_ROOT" scripts/lib "$module.sh" "$VERSION_ID") \

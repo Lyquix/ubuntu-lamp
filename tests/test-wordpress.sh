@@ -44,7 +44,7 @@ done
 # wp-secrets.php holds decrypted credentials at runtime, so it is rendered 600. wp-config.php contains no
 # secrets itself (it only references $_WP_SECRETS) and is world-readable like a normal web file.
 render_template templates/24.04/public_html/wp-secrets.php.tpl "$tmp/wp-secrets.php" 600 "${secrets_args[@]}"
-render_template templates/24.04/public_html/wp-config.php.tpl "$tmp/wp-config.php" 644
+render_template templates/24.04/public_html/wp-config.php.tpl "$tmp/wp-config.php" 644 TABLE_PREFIX=wp_custom_
 
 # Syntax check with the real parser: catches escaping mistakes in the substituted ciphertexts that grep
 # assertions would miss. The placeholder grep is belt-and-braces: render_template already fails on unresolved
@@ -62,6 +62,7 @@ assert_contains "$config" "define('WP_AUTO_UPDATE_CORE', 'minor');"
 assert_contains "$config" "define('DISALLOW_FILE_EDIT', true);"
 assert_contains "$config" "define('FORCE_SSL_ADMIN', true);"
 assert_contains "$config" "define('DISABLE_WP_CRON', true);"
+assert_contains "$config" "\$table_prefix = 'wp_custom_';"
 # WP_DEBUG itself is always on, but the per-environment secret decides whether errors are displayed or logged.
 # Production/staging return false for display, so the exact markup below (including the $_WP_SECRETS lookup)
 # also pins that wp-config.php reads the secret store instead of hard-coding a display mode. WP_DEBUG_LOG is

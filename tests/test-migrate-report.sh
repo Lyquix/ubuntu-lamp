@@ -142,6 +142,7 @@ ln -s "$work/outside.ini" "$php/30-redis.ini"
 : >"$work/php/fpm/pool.d/shop.conf"
 : >"$work/localsbin/site-update.sh"
 : >"$work/localsbin/my-admin.sh"
+: >"$work/localbin/wp"
 for f in modsecurity/lyquix.conf modsecurity/custom-rules.conf jail.d/lyquix.conf jail.d/custom-jail.conf \
   sshd.d/60-lyquix.conf sshd.d/70-custom.conf mysql/mysql.conf.d/zz-lyquix.cnf mysql/conf.d/custom.cnf; do
   : >"$work/$f"
@@ -157,7 +158,7 @@ for expected in "$work/conf-available/vendor.conf" 'custom-site.conf' "$php/50-c
   assert_contains "$report" "$expected"
 done
 for managed in "$work/conf-available/lyquix.conf" 99-lyquix.ini 20-redis.ini pool.d/www.conf site-update.sh \
-  "$work/modsecurity/lyquix.conf" "$work/jail.d/lyquix.conf" 60-lyquix.conf zz-lyquix.cnf \
+  "$work/localbin/wp" "$work/modsecurity/lyquix.conf" "$work/jail.d/lyquix.conf" 60-lyquix.conf zz-lyquix.cnf \
   apache2.service.d/override.conf; do
   assert_not_contains "$report" "$managed"
 done
@@ -170,6 +171,13 @@ for pair in example.com:production stg.example.com:staging dev.example.com:devel
   printf '<VirtualHost *:80>\n  ServerName %s\n  DocumentRoot %s\n  SetEnv WPCONFIG_ENVNAME %s\n</VirtualHost>\n' \
     "$domain" "$work/www/$domain/public_html" "${pair#*:}" >"$work/sites-enabled/$domain.conf"
 done
+printf '<? echo "short tag";\n' >"$work/www/example.com/public_html/legacy-short.php"
+printf '<?php echo "normal";\n' >"$work/www/example.com/public_html/modern.php"
+assert_eq "$work/www/example.com/public_html/legacy-short.php" "$(short_open_tag_scan "$work/www")"
+migrate_report_generate "$work/report-short-tags" >/dev/null
+assert_contains "$(<"$work/report-short-tags")" 'PHP short open tags (disabled on the new server)'
+assert_contains "$(<"$work/report-short-tags")" "$work/www/example.com/public_html/legacy-short.php"
+assert_not_contains "$(<"$work/report-short-tags")" 'modern.php'
 assert_eq "$work/sites-enabled/custom-site.conf" "$(migrate_report_vhosts)"
 
 # Extra lines relative to an expected file are printed redacted.

@@ -152,6 +152,7 @@ _php_render_target() {
     set_php_ini "$out" post_max_size 50M
     set_php_ini "$out" upload_max_filesize 50M
     set_php_ini "$out" max_input_vars 10000
+    set_php_ini "$out" memory_limit 256M
     set_php_ini "$out" expose_php Off
     set_php_ini "$out" short_open_tag Off
     set_php_ini "$out" cgi.fix_pathinfo 0

@@ -86,10 +86,32 @@ cat >"$stubs/apache2ctl" <<'EOF'
 printf 'apache2ctl %s\n' "$*" >>"$FAKE_CALLS"
 exit "${FAKE_APACHE2CTL_RC:-0}"
 EOF
-for tool in a2enmod a2dismod a2enconf a2disconf php-fpm mysqld sshd fail2ban-client; do
+for tool in php-fpm mysqld sshd fail2ban-client; do
   cat >"$stubs/$tool" <<EOF
 #!/usr/bin/env bash
 printf '$tool %s\n' "\$*" >>"\$FAKE_CALLS"
+exit 0
+EOF
+done
+for tool in a2enmod a2dismod a2enconf a2disconf; do
+  cat >"$stubs/$tool" <<EOF
+#!/usr/bin/env bash
+printf '$tool %s\n' "\$*" >>"\$FAKE_CALLS"
+target=""
+case "$tool" in
+  a2enmod|a2dismod) target="\$APACHE_MODS_ENABLED" ;;
+  a2enconf|a2disconf) target="\$APACHE_CONF_ENABLED" ;;
+esac
+for name in "\$@"; do
+  [[ "\$name" == -* ]] && continue
+  mkdir -p "\$target"
+  case "$tool" in
+    a2enmod) : > "\$target/\$name.load" ;;
+    a2dismod) rm -f "\$target/\$name.load" "\$target/\$name.conf" ;;
+    a2enconf) : > "\$target/\$name.conf" ;;
+    a2disconf) rm -f "\$target/\$name.conf" ;;
+  esac
+done
 exit 0
 EOF
 done
@@ -147,6 +169,15 @@ case "$url" in
   *deploy.php)
     printf '<?php // downloaded deploy fixture\n' | emit ;;
   *) printf 'fixture curl unsupported url: %s\n' "$url" >&2; exit 1 ;;
+esac
+EOF
+cat >"$stubs/crontab" <<EOF
+#!/usr/bin/env bash
+state="$work/crontab-state"
+case "\${1:-}" in
+  -l) [[ -f "\$state" ]] && cat "\$state" || exit 1 ;;
+  -r) rm -f "\$state" ;;
+  *) cp "\$1" "\$state" ;;
 esac
 EOF
 chmod +x "$stubs"/*
@@ -209,7 +240,7 @@ system_apply() {
 }
 EOF
   local mod
-  for mod in php mysql modsecurity security cron; do
+  for mod in php wpcli mysql modsecurity security cron; do
     cat >"$setup/$mod.sh" <<EOF
 #!/usr/bin/env bash
 # Version: 6.0.0
@@ -394,7 +425,7 @@ seed_sites_case() { # ROOT
       render_template "$tpl" "$out" "$mode" "$@"
     ' _ "$fixture_root" "$out" "$TEMPLATE_DIR/$tpl_file" "$mode" "$@" || return 1
   }
-  TEMPLATE_DIR="$tpl" render_fixture_file "$live/wp-config.php" public_html/wp-config.php.tpl 0600 || fail "wp-config fixture"
+  TEMPLATE_DIR="$tpl" render_fixture_file "$live/wp-config.php" public_html/wp-config.php.tpl 0600 TABLE_PREFIX=wp_alpha_ || fail "wp-config fixture"
   TEMPLATE_DIR="$tpl" render_fixture_file "$live/.htaccess" public_html/htaccess.base.tpl 0600 || fail "htaccess fixture"
   TEMPLATE_DIR="$tpl" render_fixture_file "$live/.htaccess.404" public_html/htaccess.404.tpl 0600 || fail "404 fixture"
   TEMPLATE_DIR="$tpl" render_fixture_file "$live/.htaccess.redirects" public_html/htaccess.redirects.tpl 0600 || fail "redirects fixture"
@@ -505,7 +536,7 @@ seed_case() { # ROOT VERSION
   chmod 600 "$root/etc/apache2/conf-available/lyquix.conf"
   printf '/var/log/apache2/*.log {\n\tdaily\n}\n' >"$root/etc/logrotate.d/apache2"
   local m
-  for m in headers rewrite ssl proxy_fcgi setenvif mpm_event http2 security2 reqtimeout; do
+  for m in headers rewrite ssl proxy_fcgi setenvif mpm_event http2 security2 reqtimeout remoteip; do
     : >"$root/etc/apache2/mods-enabled/$m.load"
   done
   : >"$root/etc/apache2/conf-enabled/lyquix.conf"

@@ -9,6 +9,7 @@
 #   engine_backup_file PATH
 #   engine_checkpoint_begin
 #   engine_rollback_checkpoint
+#   engine_rollback_session
 #   engine_rollback_module
 #   engine_validate_command LABEL CMD...
 #   engine_summary
@@ -439,6 +440,50 @@ engine_rollback_checkpoint() {
     return 1
   fi
   return 0
+}
+
+# engine_rollback_session
+# Restore every file changed since engine_init, across all module checkpoints. This is the complete rollback used
+# when a later module of an update step fails after earlier modules already changed files.
+engine_rollback_session() {
+  local i path backup restored=0 removed=0 failed=0 count=${#ENGINE_CHANGED_FILES[@]}
+  local -a files=()
+  if [[ $count -eq 0 ]]; then
+    log_msg "Rollback: no files changed in the update session"
+    return 0
+  fi
+  for ((i = 0; i < count; i++)); do
+    files+=("${ENGINE_CHANGED_FILES[$i]}")
+  done
+  for ((i = ${#files[@]} - 1; i >= 0; i--)); do
+    path=${files[$i]}
+    backup="$ENGINE_BACKUP_DIR/files$path"
+    if [[ -e "$backup" || -L "$backup" ]]; then
+      if _engine_restore_from_backup "$backup" "$path"; then
+        log_msg "Restored: $path"
+        restored=$((restored + 1))
+      else
+        log_error "engine_rollback_session: failed to restore $path"
+        failed=$((failed + 1))
+      fi
+    elif [[ -e "$path" || -L "$path" ]]; then
+      if rm -f -- "$path"; then
+        log_msg "Removed: $path"
+        removed=$((removed + 1))
+      else
+        log_error "engine_rollback_session: failed to remove $path"
+        failed=$((failed + 1))
+      fi
+    else
+      log_msg "Removed: $path"
+      removed=$((removed + 1))
+    fi
+  done
+  ENGINE_CHANGED_FILES=()
+  ENGINE_CHECKPOINT_FILES=()
+  ENGINE_CHECKPOINT_START=0
+  log_msg "Rollback complete: $restored restored, $removed removed"
+  ((failed == 0))
 }
 
 # engine_rollback_module

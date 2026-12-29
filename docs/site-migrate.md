@@ -45,7 +45,8 @@ session on their own and resume without special flags or session IDs.
   own PHP/MySQL release profile). `rsync` is installed during provisioning.
 - There is no unattended mode. Only unavoidable inputs and confirmations are prompted: supported-scenario and start
   confirmation (including the maintenance notice), acknowledgement of databases that are not migrated, the single
-  secret-rotation question, confirmation of the source address and port, unmanaged-report review, interactive `site-update.sh` prompts
+  secret-rotation question, confirmation of the source address and port, unmanaged-report review (including PHP
+  short-open-tag warnings), interactive `site-update.sh` prompts
   when needed, target preflight confirmation, tailnet pre-auth key and the existing tailnet/console verification gate
   when the source uses the tailnet, the pre-cutover maintenance-disable confirmation, and cutover confirmations.
 - Migration is serialized: it refuses to run while a `site-sync.sh`, `site-update.sh` or another migration operation
@@ -132,10 +133,11 @@ These are rebuilt on the target from discovered values, setup choices and host s
 - Apache, PHP, MySQL, ModSecurity, fail2ban, sshd, firewall/iptables, sysctl and logrotate configuration from the
   shared setup modules, including the managed base virtual hosts and maintenance configuration. Source SSH host keys
   are restored; the main `sshd_config` and drop-ins are regenerated.
-- Installed libraries, templates, scripts and commands (`/usr/local/lib/lyquix`, `/usr/local/sbin`) from the resolved
-  release archive.
-- Managed site files: `wp-config.php`, `wp-secrets.php`, `.htaccess*`, `deploy-config.php`, `deploy.php`, `.htpasswd`
-  and `/etc/lyquix/site-auth/<domain>.env`, rendered with the copied or rotated values. Secret-bearing files are
+- Installed libraries, templates, scripts and commands (`/usr/local/lib/lyquix`, `/usr/local/sbin`, and pinned
+  WP-CLI at `/usr/local/bin/wp`) from the resolved release archive.
+- Managed site files: `wp-config.php` (preserving each site's discovered custom `$table_prefix`), `wp-secrets.php`,
+  `.htaccess*`, `deploy-config.php`, `deploy.php`, `.htpasswd` and `/etc/lyquix/site-auth/<domain>.env`, rendered with
+  the copied or rotated values. Secret-bearing files are
   installed live into each site's `public_html`/site root with safe ownership and modes, and a copy is also written
   into the target's root-only `/root/lamp-setup-*` setup directory.
 

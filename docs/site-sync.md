@@ -13,7 +13,10 @@ settings and credentials instead of a new credentials file:
   name;
 - `/root/.my.cnf` provides MySQL admin credentials for dump/import;
 - the target `deploy-config.php` provides the target branch;
-- WP-CLI (`wp`) is used when the target has `wp-config.php` for serialized-safe URL replacement.
+- WP-CLI (`/usr/local/bin/wp`, installed by the setup/update flow) is used when the target has
+  `wp-config.php` for serialized-safe URL replacement.
+- Source and target `wp-config.php` must have the same WordPress `$table_prefix`; preflight rejects a
+  mismatch instead of overwriting the target configuration with a different table prefix.
 
 ```bash
 # With arguments: action, source environment, target environment

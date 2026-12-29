@@ -18,10 +18,10 @@ assert_no_pkg() { ! has_line "$1" "$2" || fail "unexpected package [$2] in requi
 # tailnet-only. CONFIGURE_WORDPRESS and DEPLOY_ENABLED are validated too even though the current installer needs no
 # extra apt packages for them.
 common_packages=(
-  curl vim openssl git htop nload nethogs zip unzip mysqltuner psmisc memcached redis-server redis-tools fail2ban
+  curl vim openssl git rsync htop nload nethogs zip unzip mysqltuner psmisc memcached redis-server redis-tools fail2ban
   software-properties-common goaccess unattended-upgrades
   apache2 apachetop libapache2-mod-security2
-  imagemagick "php${PHP_VERSION}-common" "php${PHP_VERSION}-gd" "php${PHP_VERSION}-mysql" "php${PHP_VERSION}-mysqli"
+  imagemagick "php${PHP_VERSION}-common" "php${PHP_VERSION}-gd" "php${PHP_VERSION}-mysql"
   "php${PHP_VERSION}-cli" "php${PHP_VERSION}-fpm" "php${PHP_VERSION}-zip" php-imagick "php${PHP_VERSION}-curl"
   "php${PHP_VERSION}-mbstring" "php${PHP_VERSION}-bcmath" "php${PHP_VERSION}-xml" "php${PHP_VERSION}-soap"
   "php${PHP_VERSION}-intl" php-apcu "php${PHP_VERSION}-memcached" "php${PHP_VERSION}-redis" composer
@@ -41,6 +41,8 @@ for mysql in local external; do
         req=$(MYSQL_MODE=$mysql CONFIGURE_WORDPRESS=$wp USE_TAILNET=$tailnet DEPLOY_ENABLED=$deploy packages_required) \
           || fail "packages_required failed for $mysql/$wp/$tailnet/$deploy"
         for pkg in "${common_packages[@]}"; do assert_has_pkg "$req" "$pkg"; done
+        # mysqli is provided by php*-mysql; the virtual php*-mysqli package is reported missing by dpkg-query.
+        assert_no_pkg "$req" "php${PHP_VERSION}-mysqli"
         if [[ $mysql == local ]]; then assert_has_pkg "$req" mysql-server; else assert_no_pkg "$req" mysql-server; fi
         if [[ $tailnet == 1 ]]; then assert_has_pkg "$req" tailscale; else assert_no_pkg "$req" tailscale; fi
         for pkg in "${forbidden_packages[@]}"; do assert_no_pkg "$req" "$pkg"; done

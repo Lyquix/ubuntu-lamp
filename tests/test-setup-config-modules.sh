@@ -72,6 +72,10 @@ EOF
 cat >"$stubs/mysqld" <<'EOF'
 #!/usr/bin/env bash
 printf 'mysqld %s\n' "$*" >>"$FAKE_LOG"
+if [[ " $* " == *" --validate-config "* && -n "${MYSQL_TMPDIR:-}" && ! -d "$MYSQL_TMPDIR" ]]; then
+  printf 'mysqld: tmpdir does not exist: %s\n' "$MYSQL_TMPDIR" >&2
+  exit 86
+fi
 exit "${FAKE_MYSQLD_RC:-0}"
 EOF
 cat >"$stubs/mysql" <<'EOF'

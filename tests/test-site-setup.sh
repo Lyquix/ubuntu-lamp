@@ -138,7 +138,8 @@ MYSQL_MODE=local; MYSQL_HOST=localhost; MYSQL_PORT=3306; MYSQL_ACCOUNT_HOST=loca
 
 PATH="$tmp/bin:$PATH"
 # shellcheck disable=SC2218 # defined by eval above; the stub further down replaces it later
-generate_site_files >"$tmp/out.txt" <<<$'git@example.com:acme/site.git\nmain\nstaging\ndevelopment'
+generate_site_files >"$tmp/out.txt" <<<$'custom_wp_\ngit@example.com:acme/site.git\nmain\nstaging\ndevelopment'
+assert_contains "$(<"$SETUP_DIR/wp-config.php")" "\$table_prefix = 'custom_wp_';"
 
 # The generated bundle is root-only (0600) until install_site_files gives it its final site mode.
 for f in wp-secrets.php wp-config.php .htaccess .htaccess.404 .htaccess.redirects .htaccess.production .htaccess.staging .htaccess.development .htpasswd deploy-config.php deploy.php credentials.txt; do
@@ -190,7 +191,7 @@ assert_eq 'release-1.0_x~y' "$(url_encode 'release-1.0_x~y')" "url_encode safe c
 assert_eq 'caf%C3%A9' "$(url_encode 'café')" "url_encode utf-8"
 SETUP_DIR="$tmp/setup-enc"; mkdir -m 700 "$SETUP_DIR"
 # shellcheck disable=SC2218
-generate_site_files >/dev/null <<<$'git@example.com:acme/site.git\nfeature/a b&c\nstaging\ndevelopment'
+generate_site_files >/dev/null <<<$'custom_wp_\ngit@example.com:acme/site.git\nfeature/a b&c\nstaging\ndevelopment'
 grep -q 'production webhook: https://www.example.com/deploy.php?t=[0-9a-f]\{64\}&b=feature%2Fa%20b%26c$' "$SETUP_DIR/credentials.txt" || fail "branch not URL-encoded in webhook"
 
 # Duplicate domains are rejected. The www.example.com cases prove canonical comparison: without it, the bare and
@@ -222,7 +223,8 @@ assert_eq 'if [[ "$MYSQL_MODE" == local ]]; then' "$(grep -B2 '^	service mysql r
 # wp-secrets.php: localhost for a local server (the bundle generated above), the external host otherwise
 assert_contains "$(<"$SETUP_DIR/wp-secrets.php")" "'production' => 'localhost'"
 MYSQL_MODE=external; MYSQL_HOST=db.example.com; MYSQL_PORT=3307; MYSQL_ACCOUNT_HOST=%
-generate_site_files >/dev/null <<<$'git@example.com:acme/site.git\nmain\nstaging\ndevelopment'
+generate_site_files >/dev/null <<<$'\ngit@example.com:acme/site.git\nmain\nstaging\ndevelopment'
+grep -qE "\\\$table_prefix = 'wp_[0-9a-f]{8}_';" "$SETUP_DIR/wp-config.php" || fail "default table prefix is not random"
 for e in production staging development; do assert_contains "$(<"$SETUP_DIR/wp-secrets.php")" "'$e' => 'db.example.com:3307'"; done
 assert_not_contains "$(<"$SETUP_DIR/wp-secrets.php")" "'production' => 'localhost'"
 MYSQL_MODE=local; MYSQL_HOST=localhost; MYSQL_PORT=3306; MYSQL_ACCOUNT_HOST=localhost

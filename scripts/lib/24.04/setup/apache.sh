@@ -60,7 +60,7 @@ unset _apache_script_dir _apache_dep
 : "${ENGINE_DRY_RUN:=1}"
 
 APACHE_MODULES_DISABLE=(mpm_prefork)
-APACHE_MODULES_ENABLE=(headers rewrite ssl proxy_fcgi setenvif mpm_event http2 security2 reqtimeout)
+APACHE_MODULES_ENABLE=(headers rewrite ssl proxy_fcgi setenvif mpm_event http2 security2 reqtimeout remoteip)
 APACHE_CONFS_DISABLE=(security)
 APACHE_CONFS_ENABLE=(lyquix)
 

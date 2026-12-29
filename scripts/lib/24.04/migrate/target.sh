@@ -669,6 +669,7 @@ migrate_target_provision() {
 
   apache_apply_fresh || { log_error "cannot apply Apache configuration"; return 1; }
   php_apply_fresh || { log_error "cannot configure PHP"; return 1; }
+  wpcli_apply_fresh || { log_error "cannot install WP-CLI"; return 1; }
   if [[ "$MYSQL_MODE" == local ]]; then
     mysql_apply_fresh || { log_error "cannot configure MySQL"; return 1; }
     mysql_initialize_root_credentials_value "${MIGRATE_PAYLOAD[MYSQL_CNF_PASSWORD]}" \

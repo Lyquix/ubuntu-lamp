@@ -56,9 +56,10 @@ define('NONCE_SALT', $_WP_SECRETS['NONCE_SALT']);
  * WordPress Database Table prefix.
  */
 // Only change this for a new installation: an existing database uses the
-// prefix it was created with. The custom prefix avoids the most common
-// blind SQL-injection table names, but it is not a security boundary.
-$table_prefix = 'wp_';
+// prefix it was created with. New installations default to a random prefix;
+// wp_ is still accepted when deliberately chosen. The custom prefix avoids the
+// most common blind SQL-injection table names, but it is not a security boundary.
+$table_prefix = 'wp_custom_';
 
 /**
  * For developers: WordPress debugging mode.

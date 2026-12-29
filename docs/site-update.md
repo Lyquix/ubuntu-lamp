@@ -26,14 +26,14 @@ rollback); an archive without it is reported by `--dry-run` but refused on apply
 **Version delta scripts.** Each release may ship `updates/<version>/update.sh` for one-time structural changes that
 declarative convergence cannot express (file moves/removals, layout or value conversions). It is run from the tag
 archive with `--check` and then `--apply`; `--check` is read-only and must be idempotent. After the delta, the shared
-convergence modules run in order: assets, system, Apache, PHP, MySQL, ModSecurity, security, cron and sites.
+convergence modules run in order: assets, system, Apache, PHP, WP-CLI, MySQL, ModSecurity, security, cron and sites.
 `SETUP_VERSION` is written only after all steps for that version succeed, so a failed run stops and the next
 invocation resumes at the last completed version. No delta script is present in 6.0.0.
 
 **Dry run.** `--dry-run` makes no changes, creates no setup or backup directories, runs no apt or service commands and
 asks no questions. It reports the target tag and version chain, missing required packages, installed asset differences
-(content, mode and owner), server configuration diffs and extra lines, paired Certbot SSL vhost differences, and
-generated site bundle differences against the live files.
+(content, mode and owner), server configuration diffs and extra lines, paired Certbot SSL vhost differences,
+short-open-tag PHP warnings, and generated site bundle differences against the live files.
 
 **Apply.** A normal interactive run:
 
@@ -47,12 +47,14 @@ generated site bundle differences against the live files.
 3. Creates a root-only setup/log directory `/root/lamp-setup-*` (`site-update.log`) and a per-session backup under
    `/var/backups/lyquix/update/<session>/` (`0700` directories, `0600` manifest) before replacing files. Backups keep
    the original bytes, mode and owner of each replaced file.
-4. Applies assets and each module with per-module checkpoints and rollback on failure (managed files go through the
-   engine's atomic write and backup; the firewall and fail2ban steps use their own snapshot/restore). Configuration is
-   validated before reload/restart (`apache2ctl configtest`, `php-fpm -t`, `mysqld --validate-config`, `sshd -t`,
+4. Applies assets and each module with per-module checkpoints and a complete rollback on failure: when any module
+   fails, every file, asset/template, Apache/PHP/MySQL/ModSecurity configuration, firewall rule, fail2ban/sshd file,
+   crontab and WP-CLI binary changed by this update step is restored, and the affected services are re-validated and
+   reloaded where possible. An earlier version step in a multi-version chain stays applied. Managed files go through
+   the engine's atomic write and backup; the firewall, ModSecurity CRS and crontab use runtime snapshots. Configuration
+   is validated before reload/restart (`apache2ctl configtest`, `php-fpm -t`, `mysqld --validate-config`, `sshd -t`,
    `fail2ban-client -t` where applicable); only changed services are reloaded/restarted, and a MySQL restart warns
-   about brief downtime. After a module fails, only the services whose files were rolled back are re-validated and
-   reloaded. The firewall is compared first and re-applied only when the saved or live rules differ from the desired
+   about brief downtime. The firewall is compared first and re-applied only when the saved or live rules differ from the desired
    rules; an existing UDP 41641 (direct Tailscale) choice is read back from the rules, so an unchanged firewall asks
    nothing and does not flush fail2ban bans. When a re-apply is needed, tailnet mode asks the usual two lockout
    confirmations and fail2ban is restarted afterwards. The ModSecurity engine of staging/development
@@ -76,7 +78,8 @@ overrides, sysctl) are replaced whole from the template after a diff and backup;
 **Certbot `*-le-ssl.conf` vhosts.** Enabled Certbot SSL vhosts are treated as derived mirrors of their managed base
 vhost, paired by filename prefix or matching `ServerName`/`ServerAlias`, `DocumentRoot` and `WPCONFIG_ENVNAME`. The
 template-owned lines (`ServerName`, `ServerAlias`, `DocumentRoot`, `ErrorLog`, `CustomLog`,
-`SetEnv WPCONFIG_ENVNAME`, production `WPCONFIG_CANONICAL_HOST` and the production maintenance include) are mirrored
+`SetEnv WPCONFIG_ENVNAME`, production `SetEnvIf Request_URI "^" WPCONFIG_ENVNAME=production`,
+`WPCONFIG_CANONICAL_HOST` and the production maintenance include) are mirrored
 into the SSL `*:443` block from the current rendered base vhost. These Certbot-owned lines are trusted extras and
 preserved without prompting: `SSLCertificateFile`/`SSLCertificateChainFile`/`SSLCertificateKeyFile`, `Include`
 of `/etc/letsencrypt/` files or `options-ssl-apache.conf`, `SSLProtocol`/`SSLCipherSuite`/`SSLHonorCipherOrder`/
@@ -85,8 +88,9 @@ wrapper. Any other line in an SSL vhost is reported and needs a keep/discard ans
 vhosts are left untouched (production ones missing the maintenance include are reported). Update never runs `certbot`
 or modifies certificates or renewal configs; Apache is validated and reloaded only when a vhost changed.
 
-**Site bundle and live files.** Generated site files (`wp-config.php`, `wp-secrets.php`, `.htaccess*`,
-`deploy-config.php`, `deploy.php`, `.htpasswd` and paired `/etc/lyquix/site-auth/<domain>.env`) are rendered per site
+**Site bundle and live files.** Generated site files (`wp-config.php`, preserving each site's existing custom
+`$table_prefix`; `wp-secrets.php`, `.htaccess*`, `deploy-config.php`, `deploy.php`, `.htpasswd` and paired
+`/etc/lyquix/site-auth/<domain>.env`) are rendered per site
 group into the root-only `/root/lamp-setup-*` setup directory (`0600`) and compared against the live files. Nothing in
 `/srv/www/*/public_html`, site-root `.htpasswd` or `/etc/lyquix/site-auth` is written automatically during update.
 After convergence the updater asks once, default **no**: `Copy the generated site bundle to the live sites? [y/N]`. On

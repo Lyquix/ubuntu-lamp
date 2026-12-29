@@ -80,6 +80,11 @@ AVAIL="$work/apache/sites-available"
 WEB="$SITES_WEB_ROOT"
 
 . scripts/lib/24.04/setup/sites.sh
+sites_module=$(<scripts/lib/24.04/setup/sites.sh)
+# SetEnv runs after the rewrite phase; SetEnvIf makes production visible to maintenance.conf during mod_rewrite.
+assert_contains "$sites_module" 'SetEnvIf Request_URI "^" WPCONFIG_ENVNAME=production'
+assert_contains "$sites_module" '${base_key[$best_path]}'
+assert_not_contains "$sites_module" '$base_key[$best_path]'
 
 reset_calls() { : >"$calls"; }
 line_number() { grep -nF -- "$1" "$calls" | head -n 1 | cut -d: -f1; }
@@ -102,7 +107,7 @@ make_live_group() { # group prod stg dev canonical prefix
     PRODUCTION_DBHOST="localhost" STAGING_DBHOST="db.stage.internal:3307" DEVELOPMENT_DBHOST="localhost"
   )
   render_template "$TEMPLATE_DIR/public_html/wp-secrets.php.tpl" "$live/wp-secrets.php" 0600 "${args[@]}" "${salt_args[@]}"
-  render_template "$TEMPLATE_DIR/public_html/wp-config.php.tpl" "$live/wp-config.php" 0600
+  render_template "$TEMPLATE_DIR/public_html/wp-config.php.tpl" "$live/wp-config.php" 0600 TABLE_PREFIX="wp_${prefix}_"
   render_template "$TEMPLATE_DIR/public_html/htaccess.base.tpl" "$live/.htaccess" 0600
   render_template "$TEMPLATE_DIR/public_html/htaccess.404.tpl" "$live/.htaccess.404" 0600
   render_template "$TEMPLATE_DIR/public_html/htaccess.redirects.tpl" "$live/.htaccess.redirects" 0600
@@ -371,6 +376,8 @@ assert_not_contains "$base_after" '/old/error.log'
 assert_contains "$base_after" 'Header always set X-Custom "1"'
 assert_contains "$base_after" 'RewriteEngine on'
 assert_contains "$base_after" 'RewriteRule ^ https://www.alpha.example.com%{REQUEST_URI} [R=301,L]'
+assert_contains "$base_after" $'\tSetEnv WPCONFIG_ENVNAME production'
+assert_contains "$base_after" $'\tSetEnvIf Request_URI "^" WPCONFIG_ENVNAME=production'
 ssl_after=$(<"$AVAIL/alpha.example.com-le-ssl.conf")
 assert_contains "$ssl_after" '<IfModule mod_ssl.c>'
 assert_contains "$ssl_after" '</IfModule>'
@@ -381,6 +388,7 @@ assert_contains "$ssl_after" "DocumentRoot $WEB/alpha.example.com/public_html/"
 assert_contains "$ssl_after" "ErrorLog $WEB/alpha.example.com/logs/error.log"
 assert_contains "$ssl_after" "CustomLog $WEB/alpha.example.com/logs/access.log combined"
 assert_contains "$ssl_after" $'\tSetEnv WPCONFIG_ENVNAME production'
+assert_contains "$ssl_after" $'\tSetEnvIf Request_URI "^" WPCONFIG_ENVNAME=production'
 assert_contains "$ssl_after" 'IncludeOptional /etc/apache2/conf-available/maintenance.conf'
 assert_contains "$ssl_after" $'\tSetEnv WPCONFIG_CANONICAL_HOST www.alpha.example.com'
 assert_contains "$ssl_after" 'Header always set X-Ssl-Custom "1"'
@@ -390,6 +398,8 @@ assert_contains "$ssl_after" 'Include /etc/letsencrypt/options-ssl-apache.conf'
 assert_contains "$ssl_after" 'SSLProtocol all -SSLv3'
 assert_contains "$ssl_after" 'RewriteRule ^ https://%{SERVER_NAME}%{REQUEST_URI} [END,NE,R=permanent]'
 beta_ssl_after=$(<"$AVAIL/www.beta.example.org-le-ssl.conf")
+assert_contains "$beta_ssl_after" $'\tSetEnv WPCONFIG_ENVNAME production'
+assert_contains "$beta_ssl_after" $'\tSetEnvIf Request_URI "^" WPCONFIG_ENVNAME=production'
 assert_contains "$beta_ssl_after" $'\tSetEnv WPCONFIG_CANONICAL_HOST www.beta.example.org'
 assert_contains "$beta_ssl_after" $'\tIncludeOptional /etc/apache2/conf-available/maintenance.conf'
 assert_eq "$vanity_before" "$(sha256sum "$AVAIL/vanity.example.net-le-ssl.conf" | awk '{print $1}')" "sites_apply modified unpaired custom SSL vhost"
@@ -490,6 +500,8 @@ for site in alpha.example.com stg.alpha.example.com dev.alpha.example.com; do
   cp -p "$quote_backup/$site.php" "$WEB/$site/public_html/wp-secrets.php"
 done
 sites_discover || fail "sites_discover after quote restore failed"
+assert_contains "$(<"$setup/alpha.example.com/wp-config.php")" "\$table_prefix = 'wp_alpha_';"
+assert_contains "$(<"$setup/beta.example.org/wp-config.php")" "\$table_prefix = 'wp_beta_';"
 alpha_deploy=$(<"$setup/alpha.example.com/deploy-config.php")
 assert_contains "$alpha_deploy" "define('DISABLED', true);"
 assert_contains "$alpha_deploy" 'alpha-token-prod-cipher'

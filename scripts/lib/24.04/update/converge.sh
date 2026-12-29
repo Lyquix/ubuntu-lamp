@@ -71,6 +71,7 @@ UPDATE_LOCK_TRAP_INSTALLED=${UPDATE_LOCK_TRAP_INSTALLED:-0}
 UPDATE_SETUP_DIR=${UPDATE_SETUP_DIR:-}
 UPDATE_LOG_FILE=${UPDATE_LOG_FILE:-}
 UPDATE_BACKUP_DIR=${UPDATE_BACKUP_DIR:-}
+UPDATE_RUNTIME_DIR=${UPDATE_RUNTIME_DIR:-}
 
 # _update_ensure_module NAME
 # Source one shared setup module from ../setup/<name>.sh when
@@ -131,7 +132,7 @@ _update_load_modules() {
   _update_ensure_module packages || return 1
   _update_ensure_module assets || return 1
   local mod
-  for mod in system apache php mysql modsecurity security cron sites; do
+  for mod in system apache php wpcli mysql modsecurity security cron sites; do
     _update_ensure_module "$mod" || return 1
   done
   return 0
@@ -503,6 +504,132 @@ _update_snapshot_features() {
   _update_snapshot_path "$file"
 }
 
+# Snapshot state that modules change outside the engine: root crontab, ModSecurity CRS directories/markers,
+# saved firewall rules (through the engine) and live firewall rules.
+_update_snapshot_runtime_state() {
+  local dir="${UPDATE_BACKUP_DIR%/}/runtime" file rules_dir crs_setup fwdir family save
+  rm -rf -- "$dir" || return 1
+  if ! mkdir -p -- "$dir" || ! chmod 700 "$dir"; then
+    log_error "cannot create runtime snapshot directory: $dir"
+    return 1
+  fi
+  UPDATE_RUNTIME_DIR=$dir
+  if command -v crontab >/dev/null 2>&1; then
+    if crontab -l >"$dir/crontab" 2>/dev/null; then
+      chmod 600 "$dir/crontab"
+      : >"$dir/crontab.present"
+    else
+      rm -f -- "$dir/crontab"
+    fi
+  else
+    : >"$dir/crontab.unavailable"
+  fi
+  if [[ -n "${MODSEC_CONF_DIR:-}" ]]; then
+    rules_dir=${MODSEC_RULES_DIR:-$MODSEC_CONF_DIR/rules}
+    crs_setup=${MODSEC_CRS_SETUP:-$MODSEC_CONF_DIR/owasp-crs-setup.conf}
+    printf '%s\n%s\n' "$rules_dir" "$crs_setup" >"$dir/modsec.paths" || return 1
+    if [[ -d "$rules_dir" && ! -L "$rules_dir" ]]; then
+      cp -a -- "$rules_dir" "$dir/modsec-rules" || return 1
+      : >"$dir/modsec-rules.present"
+    fi
+    if [[ -f "$crs_setup" && ! -L "$crs_setup" ]]; then
+      cp -a -- "$crs_setup" "$dir/modsec-setup" || return 1
+      : >"$dir/modsec-setup.present"
+    fi
+    for file in .lyquix-crs-version .lyquix-crs-fingerprint .lyquix-crs-plugin-version .lyquix-crs-plugin-fingerprint; do
+      if [[ -f "$MODSEC_CONF_DIR/$file" && ! -L "$MODSEC_CONF_DIR/$file" ]]; then
+        cp -a -- "$MODSEC_CONF_DIR/$file" "$dir/modsec-$file" || return 1
+        : >"$dir/modsec-$file.present"
+      fi
+    done
+  fi
+  fwdir=${FIREWALL_RULES_DIR:-${SECURITY_IPTABLES_DIR:-}}
+  if [[ -n "$fwdir" ]]; then
+    _update_snapshot_path "$fwdir/rules.v4" || return 1
+    _update_snapshot_path "$fwdir/rules.v6" || return 1
+    for family in 4 6; do
+      if [[ "$family" == 4 ]]; then save=iptables-save; else save=ip6tables-save; fi
+      if command -v "$save" >/dev/null 2>&1 && "$save" -t filter >"$dir/iptables.v$family" 2>/dev/null; then
+        : >"$dir/iptables.v$family.present"
+      else
+        rm -f -- "$dir/iptables.v$family"
+      fi
+    done
+  fi
+  return 0
+}
+
+# Restore runtime state captured before the update step. Best effort after the engine file restore.
+_update_restore_runtime_state() {
+  local dir=${UPDATE_RUNTIME_DIR:-} file rules_dir crs_setup family restore marker
+  [[ -n "$dir" && -d "$dir" ]] || return 0
+  if [[ -f "$dir/crontab" && ! -e "$dir/crontab.unavailable" ]]; then
+    if [[ -f "$dir/crontab.present" ]]; then
+      crontab "$dir/crontab" >/dev/null 2>&1 || log_error "complete rollback: could not restore the root crontab"
+    else
+      crontab -r >/dev/null 2>&1 || true
+    fi
+  elif [[ -f "$dir/crontab" ]]; then
+    crontab -r >/dev/null 2>&1 || true
+  fi
+  if [[ -f "$dir/modsec.paths" && -n "${MODSEC_CONF_DIR:-}" ]]; then
+    { IFS= read -r rules_dir; IFS= read -r crs_setup; } <"$dir/modsec.paths"
+    if [[ -n "$rules_dir" && "$rules_dir" != / && "$rules_dir" == "$MODSEC_CONF_DIR"/* ]]; then
+      rm -rf -- "$rules_dir" || log_error "complete rollback: cannot clear $rules_dir"
+      if [[ -d "$dir/modsec-rules" && ! -L "$dir/modsec-rules" ]]; then
+        cp -a -- "$dir/modsec-rules" "$rules_dir" \
+          || log_error "complete rollback: could not restore ModSecurity rules"
+      fi
+    fi
+    if [[ -n "$crs_setup" && "$crs_setup" == "$MODSEC_CONF_DIR"/* ]]; then
+      if [[ -f "$dir/modsec-setup" && ! -L "$dir/modsec-setup" ]]; then
+        cp -a --remove-destination -- "$dir/modsec-setup" "$crs_setup" \
+          || log_error "complete rollback: could not restore $crs_setup"
+      else
+        rm -f -- "$crs_setup" || log_error "complete rollback: could not remove $crs_setup"
+      fi
+    fi
+    for marker in .lyquix-crs-version .lyquix-crs-fingerprint .lyquix-crs-plugin-version .lyquix-crs-plugin-fingerprint; do
+      if [[ -f "$dir/modsec-$marker" && ! -L "$dir/modsec-$marker" ]]; then
+        cp -a --remove-destination -- "$dir/modsec-$marker" "$MODSEC_CONF_DIR/$marker" \
+          || log_error "complete rollback: could not restore $MODSEC_CONF_DIR/$marker"
+      else
+        rm -f -- "$MODSEC_CONF_DIR/$marker" || true
+      fi
+    done
+  fi
+  for family in 4 6; do
+    [[ -f "$dir/iptables.v$family.present" ]] || continue
+    if [[ "$family" == 4 ]]; then restore=iptables-restore; else restore=ip6tables-restore; fi
+    if command -v "$restore" >/dev/null 2>&1; then
+      "$restore" <"$dir/iptables.v$family" >/dev/null 2>&1 \
+        || log_error "complete rollback: could not restore live IPv$family firewall rules"
+    fi
+  done
+  return 0
+}
+
+# Restore every change from this update step and reload services implied by the reverted files.
+_update_complete_rollback() {
+  local mod svc
+  local -A services=()
+  local -a changed=("${ENGINE_CHANGED_FILES[@]+"${ENGINE_CHANGED_FILES[@]}"}")
+  _update_restore_runtime_state || true
+  if ! engine_rollback_session; then
+    log_error "complete rollback: file restoration was incomplete; backups retained in ${UPDATE_BACKUP_DIR:-unknown}"
+  fi
+  for mod in apache php mysql modsecurity security sites wpcli assets system cron; do
+    while IFS= read -r svc; do
+      [[ -n "$svc" ]] && services["$svc"]=1
+    done < <(_update_rollback_services "$mod" "${changed[@]+"${changed[@]}"}")
+  done
+  for svc in "${!services[@]}"; do
+    update_service_validate_reload "$svc" --best-effort >/dev/null 2>&1 || true
+  done
+  log_msg "Complete rollback: restored the files and runtime state changed by this update step"
+  return 0
+}
+
 # _update_stage_archive_templates
 # Materialize the target tag archive's resolved template overlay into a private
 # temporary directory so dry-run/check renders expected configs and bundles from
@@ -557,7 +684,7 @@ _update_stage_archive_templates() {
 
 _update_check_configured_modules() {
   local mod tmp=""
-  for mod in system apache php mysql modsecurity security cron sites; do
+  for mod in system apache php wpcli mysql modsecurity security cron sites; do
     log_msg "Update check: $mod"
     if ! "${mod}_check"; then
       log_error "Update check failed in module: $mod"
@@ -580,6 +707,21 @@ _update_check_configured_modules() {
   return 0
 }
 
+# Warn about PHP files using short open tags, which the managed PHP config disables.
+_update_warn_short_open_tags() {
+  local root=${SITES_WEB_ROOT:-/srv/www} file shown=0
+  local -a files=()
+  mapfile -t files < <(short_open_tag_scan "$root")
+  (( ${#files[@]} > 0 )) || return 0
+  log_error "WARNING: PHP files use <? short open tags while short_open_tag is Off; convert them to <?php:"
+  for file in "${files[@]}"; do
+    (( shown < 10 )) || { log_error "  ... and $(( ${#files[@]} - shown )) more"; break; }
+    log_error "  $file"
+    shown=$((shown + 1))
+  done
+  return 0
+}
+
 # Internal read-only check body: load setup globals/defaults, dry-run engine init, report packages/assets, module checks and bundle diffs using staged archive templates.
 _update_check_all_body() {
   _update_ensure_setup_globals || return 1
@@ -595,6 +737,7 @@ _update_check_all_body() {
   log_msg "Update check: assets"
   # Asset drift compares the installed tree (TEMPLATE_DIR) against the archive sources.
   assets_check || return 1
+  _update_warn_short_open_tags
   # Module/bundle checks render expected files from the target archive's resolved templates.
   local saved_template_dir=$TEMPLATE_DIR rc=0
   if [[ -n "${UPDATE_STAGED_TEMPLATE_DIR:-}" ]]; then
@@ -768,6 +911,7 @@ update_apply_all() {
   LOG_FILE=$UPDATE_LOG_FILE
   export LOG_FILE
   log_msg "Created setup directory $UPDATE_SETUP_DIR (0700) and log file $UPDATE_LOG_FILE (0600)"
+  _update_warn_short_open_tags
 
   # One root-only backup session per update; resume/retry paths may pass an explicit UPDATE_SESSION_ID.
   local session=""
@@ -796,31 +940,41 @@ update_apply_all() {
     return 1
   fi
   log_msg "Session backup: $UPDATE_BACKUP_DIR"
+  if ! _update_snapshot_runtime_state; then
+    log_error "cannot snapshot runtime state before updating; backups retained in $UPDATE_BACKUP_DIR"
+    update_release_lock || true
+    return 1
+  fi
 
   log_msg "Update apply: packages"
   if ! update_missing_packages; then
     update_release_lock || true
     return 1
   fi
-  # Assets are installed first so later modules execute the code from the target archive; each
-  # module then runs inside its own checkpoint so a failure rolls only that module back.
+  # Assets are installed first so later modules execute the code from the target archive. Each module
+  # has a checkpoint for immediate rollback; if any module or the final bundle pass fails, the complete
+  # rollback below restores every change made by this update step (earlier chain steps stay applied).
   if ! _update_apply_module assets; then
+    _update_complete_rollback || true
     update_release_lock || true
     return 1
   fi
   local mod
-  for mod in system apache php mysql modsecurity security cron sites; do
+  for mod in system apache php wpcli mysql modsecurity security cron sites; do
     if ! _update_apply_module "$mod"; then
+      _update_complete_rollback || true
       update_release_lock || true
       return 1
     fi
   done
 
   if ! sites_bundle_render "$UPDATE_SETUP_DIR"; then
+    _update_complete_rollback || true
     update_release_lock || true
     return 1
   fi
   if ! sites_bundle_compare "$UPDATE_SETUP_DIR"; then
+    _update_complete_rollback || true
     update_release_lock || true
     return 1
   fi

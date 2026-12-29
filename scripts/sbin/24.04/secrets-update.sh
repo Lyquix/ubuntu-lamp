@@ -411,6 +411,9 @@ generate_secret_files() {
 		SITE_ENV_DBHOST["$domain:$env"]=$dbhost
 	done
 	SITE_GROUP_WORDPRESS["$domain"]=1
+	# Keep the existing table prefix from every live environment's wp-config.php; never reset it to wp_.
+	SITE_GROUP_TABLE_PREFIX["$domain"]=$(sites_read_live_table_prefix "$domain") \
+		|| die "cannot determine the existing WordPress table prefix; no files were changed"
 	sites_set_encrypted_db_credentials "$domain" || die "cannot prepare database credentials"
 	sites_fetch_encrypted_salts "$domain" "$ENC_KEY" || die "cannot prepare WordPress salts"
 
@@ -453,7 +456,7 @@ generate_secret_files() {
 #   Uses dbnames_plain, dbusers_plain, dbpasss_plain, ENC_KEY, ENC_IV.
 #   Returns 0; dies on the first failure. Nothing on a live site has been changed at this point.
 validate_bundle() {
-	local env name f enc
+	local env name f enc generated_prefix
 	for name in "${SITE_FILES[@]}"; do
 		f="$SETUP_DIR/$name"
 		[[ -f "$f" && ! -L "$f" && -s "$f" ]] || die "missing or empty generated file: $f"
@@ -464,6 +467,10 @@ validate_bundle() {
 	for name in wp-secrets.php wp-config.php deploy-config.php deploy.php; do
 		php -l "$SETUP_DIR/$name" >/dev/null 2>&1 || die "PHP syntax check failed for the generated $name"
 	done
+	generated_prefix=$(wp_config_table_prefix "$SETUP_DIR/wp-config.php") \
+		|| die "cannot read the generated WordPress table prefix"
+	[[ "$generated_prefix" == "${SITE_GROUP_TABLE_PREFIX[$domain]:-}" ]] \
+		|| die "generated wp-config.php did not preserve the existing WordPress table prefix"
 	# Round-trip each credential: this proves the ciphertext in the file can be read with the key/IV
 	# that will be live in Apache, not merely that a template was rendered.
 	for env in "${environments[@]}"; do

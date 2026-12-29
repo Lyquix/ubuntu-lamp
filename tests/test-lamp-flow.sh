@@ -144,6 +144,7 @@ echo '# crs rule' >"$W/dl/src/coreruleset-4.31.0/rules/REQUEST-901-INITIALIZATIO
 for p in config before; do echo "# wp $p" >"$W/dl/src/wordpress-rule-exclusions-plugin-1.2.0/plugins/wordpress-rule-exclusions-$p.conf"; done
 tar -czf "$W/dl/coreruleset-4.31.0-minimal.tar.gz" -C "$W/dl/src" coreruleset-4.31.0
 tar -czf "$W/dl/v1.2.0.tar.gz" -C "$W/dl/src" wordpress-rule-exclusions-plugin-1.2.0
+printf '#!/usr/bin/env php\n<?php // WP-CLI fixture\n' >"$W/dl/wp-cli-3.0.1.phar"
 
 # --- Fake root seeded like a fresh Ubuntu 24.04 or 26.04 ---------------------------------------------------------
 # The installer still edits some distro files in place (sshd_config, pool.d/www.conf, ...), so the fake
@@ -275,7 +276,12 @@ answers() { # answers DEPLOY(Y|N|D; D presses Enter to accept the default yes)
     printf '%s\n' y rootpw1 rootpw1
   fi
   printf '%s\n' ex ex_u p1 p1 ex_stg ex_stg_u p2 p2 ex_dev ex_dev_u p3 p3
-  [[ "${WORDPRESS:-1}" == 1 ]] && printf 'y\n' || printf 'n\n'
+  if [[ "${WORDPRESS:-1}" == 1 ]]; then
+    printf 'y\n'
+    printf '%s\n' "${TEST_TABLE_PREFIX:-}"
+  else
+    printf 'n\n'
+  fi
   case "$deploy" in
     D) printf '\n'; printf '%s\n' 'git@github.com:acme/site.git' main staging development '' ;;
     Y) printf 'y\n'; printf '%s\n' 'git@github.com:acme/site.git' main staging development '' ;;
@@ -393,6 +399,7 @@ assert_combo() { # assert_combo LABEL WORDPRESS(1|0) MYSQL(local|external) TAILN
 }
 
 # Matrix 1/4: WordPress + local MySQL + tailnet + deploy script accepted by pressing Enter at its [Y/n] prompt.
+# Enter at the new table-prefix prompt accepts the generated random default.
 run_lamp D
 [[ $rc -eq 0 ]] || { printf '%s\n' "$out" | tail -n 30 >&2; fail "fresh install aborted (exit $rc)"; }
 assert_not_contains "$out" 'failed at'
@@ -412,6 +419,10 @@ assert_combo 'WordPress+local+tailnet' 1 local 1 1
 assert_contains "$(<"$R/etc/apache2/sites-available/example.com.conf")" 'ServerName www.example.com'
 assert_contains "$(<"$R/etc/apache2/sites-available/example.com.conf")" 'ServerAlias example.com'
 assert_contains "$(<"$R/etc/apache2/sites-available/example.com.conf")" 'SetEnv WPCONFIG_CANONICAL_HOST www.example.com'
+grep -qE "\\\$table_prefix = 'wp_[0-9a-f]{8}_';" "$R/srv/www/example.com/public_html/wp-config.php" \
+  || fail "fresh install did not generate a random table prefix"
+[[ -f "$R/usr/local/bin/wp" ]] || fail "fresh install did not install WP-CLI"
+assert_file_mode "$R/usr/local/bin/wp" 755
 assert_contains "$(<"$R/srv/www/example.com/public_html/.htaccess.production")" 'https://www.example.com/$1'
 # a2disconf only names confs that exist on 24.04; the old apache2-conf name would fail and abort under the ERR trap.
 assert_contains "$(<"$S/log")" 'a2disconf security'
@@ -516,6 +527,7 @@ assert_not_contains "$php_dropin" 'E_STRICT'
 assert_contains "$php_dropin" 'post_max_size = 50M'
 assert_contains "$php_dropin" 'upload_max_filesize = 50M'
 assert_contains "$php_dropin" 'max_input_vars = 10000'
+assert_contains "$php_dropin" 'memory_limit = 256M'
 assert_contains "$php_dropin" 'expose_php = Off'
 assert_contains "$php_dropin" 'short_open_tag = Off'
 assert_contains "$php_dropin" 'cgi.fix_pathinfo = 0'
@@ -573,8 +585,9 @@ fi
 rm -f "$S/root-has-password" "$S/objects" "$S/mysql.log" "$R/root/.my.cnf"    "$R/etc/systemd/system/mysql.service.d/override.conf" "$R/etc/mysql/mysql.conf.d/zz-lyquix.cnf"
 touch "$S/mysql.log"
 # Matrix 2/4: WordPress + external MySQL + no tailnet (public SSH firewall mode).
-MYSQL_MODE=external TAILNET=0 run_lamp N
+TEST_TABLE_PREFIX=custom_wp_ MYSQL_MODE=external TAILNET=0 run_lamp N
 [[ $rc -eq 0 ]] || { printf '%s\n' "$out" | tail -n 30 >&2; fail "external MySQL run aborted (exit $rc)"; }
+assert_contains "$(<"$R/srv/www/example.com/public_html/wp-config.php")" "\$table_prefix = 'custom_wp_';"
 assert_not_contains "$out" 'failed at'
 # Public mode: sshd still allows password login (the stub's stock policy), which is reported, not changed
 assert_contains "$out" 'public mode does not enforce key-only SSH and sshd currently allows: passwordauthentication yes'

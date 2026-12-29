@@ -26,6 +26,11 @@ tracked file.
 - Raster-only ImageMagick policies for ImageMagick 6 and 7: web image
   formats are allowed; PDF, PostScript, SVG, delegates, script modules
   and unsafe paths are denied with resource limits.
+- Pinned WP-CLI 3.0.1 installation with SHA-256 verification, `rsync` in
+  the package set, `mod_remoteip` with Cloudflare trusted proxy ranges and
+  an optional file for other proxies, random WordPress table prefixes
+  preserved across setup/update/migration/sync, and complete rollback of a
+  failed update step.
 - Version marker in every tracked file, a `VERSION` file, and this
   changelog.
 
@@ -42,6 +47,9 @@ tracked file.
   `innodb_redo_log_capacity`, `caching_sha2_password`, `LimitNOFILE=65535`,
   and removal of `E_STRICT` and `session.sid_*` overrides.
 - Kept the FPM `www.conf` edit and ModSecurity's managed include order.
+- PHP's `short_open_tag` is enforced `Off`; files using `<?` short open tags must
+  be converted to `<?php`. Update and migration preflights warn about affected
+  PHP files.
 
 ### Fixed
 

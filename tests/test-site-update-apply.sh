@@ -122,6 +122,28 @@ cat >"$stubs/fail2ban-client" <<'EOF'
 printf 'fail2ban-client %s\n' "$*" >>"$FAKE_CALLS"
 exit "${FAKE_FAIL2BAN_RC:-0}"
 EOF
+for tool in a2enmod a2dismod a2enconf a2disconf; do
+  cat >"$stubs/$tool" <<EOF
+#!/usr/bin/env bash
+printf '$tool %s\n' "\$*" >>"\$FAKE_CALLS"
+target=""
+case "$tool" in
+  a2enmod|a2dismod) target="\$APACHE_MODS_ENABLED" ;;
+  a2enconf|a2disconf) target="\$APACHE_CONF_ENABLED" ;;
+esac
+for name in "\$@"; do
+  [[ "\$name" == -* ]] && continue
+  mkdir -p "\$target"
+  case "$tool" in
+    a2enmod) : > "\$target/\$name.load" ;;
+    a2dismod) rm -f "\$target/\$name.load" "\$target/\$name.conf" ;;
+    a2enconf) : > "\$target/\$name.conf" ;;
+    a2disconf) rm -f "\$target/\$name.conf" ;;
+  esac
+done
+exit 0
+EOF
+done
 cat >"$stubs/chown" <<'EOF'
 #!/usr/bin/env bash
 printf 'chown %s\n' "$*" >>"$FAKE_CALLS"
@@ -177,6 +199,15 @@ case "$url" in
   *) printf 'fixture curl unsupported url: %s\n' "$url" >&2; exit 1 ;;
 esac
 EOF
+cat >"$stubs/crontab" <<EOF
+#!/usr/bin/env bash
+state="$work/crontab-state"
+case "\${1:-}" in
+  -l) [[ -f "\$state" ]] && cat "\$state" || exit 1 ;;
+  -r) rm -f "\$state" ;;
+  *) cp "\$1" "\$state" ;;
+esac
+EOF
 chmod +x "$stubs"/*
 
 make_runnable() { # make_runnable SRC DEST
@@ -229,7 +260,7 @@ system_apply() {
 }
 EOF
   local mod
-  for mod in php mysql modsecurity security cron; do
+  for mod in php wpcli mysql modsecurity security cron; do
     cat >"$setup/$mod.sh" <<EOF
 #!/usr/bin/env bash
 # Version: 6.0.0
@@ -419,7 +450,7 @@ seed_sites_case() { # seed_sites_case ROOT
       render_template "$tpl" "$out" "$mode" "$@"
     ' _ "$fixture_root" "$out" "$TEMPLATE_DIR/$tpl_file" "$mode" "$@" || return 1
   }
-  TEMPLATE_DIR="$tpl" render_fixture_file "$live/wp-config.php" public_html/wp-config.php.tpl 0600 || fail "wp-config fixture"
+  TEMPLATE_DIR="$tpl" render_fixture_file "$live/wp-config.php" public_html/wp-config.php.tpl 0600 TABLE_PREFIX=wp_alpha_ || fail "wp-config fixture"
   TEMPLATE_DIR="$tpl" render_fixture_file "$live/.htaccess" public_html/htaccess.base.tpl 0600 || fail "htaccess fixture"
   TEMPLATE_DIR="$tpl" render_fixture_file "$live/.htaccess.404" public_html/htaccess.404.tpl 0600 || fail "404 fixture"
   TEMPLATE_DIR="$tpl" render_fixture_file "$live/.htaccess.redirects" public_html/htaccess.redirects.tpl 0600 || fail "redirects fixture"
@@ -531,7 +562,7 @@ seed_case() { # seed_case ROOT VERSION
   chmod 600 "$root/etc/apache2/conf-available/lyquix.conf"
   printf '/var/log/apache2/*.log {\n\tdaily\n}\n' >"$root/etc/logrotate.d/apache2"
   local m
-  for m in headers rewrite ssl proxy_fcgi setenvif mpm_event http2 security2 reqtimeout; do
+  for m in headers rewrite ssl proxy_fcgi setenvif mpm_event http2 security2 reqtimeout remoteip; do
     : >"$root/etc/apache2/mods-enabled/$m.load"
   done
   : >"$root/etc/apache2/conf-enabled/lyquix.conf"
@@ -617,6 +648,7 @@ seed_case "$dry_case/root" 6.0.0
 # Asset drift (a stale installed template and an extra installed file) must be reported and left untouched.
 printf 'stale maintenance fixture\n' >>"$dry_case/root/usr/local/lib/lyquix/templates/etc/maintenance.html"
 printf 'DELETE_FIXTURE_MARKER\n' >"$dry_case/root/state/unrelated-before"
+printf '<? echo "short tag";\n' >"$dry_case/root/srv/www/alpha.example.com/public_html/legacy-short.php"
 : >"$dry_case/root/state/delta.log"
 snapshot_tree() { # snapshot_tree ROOT OUT_FILES OUT_DIRS
   find "$1" \( -path "$1/state" -o -path "$1/tmp" \) -prune -o -type f -printf '%P %s %m\n' | sort >"$2"
@@ -635,6 +667,8 @@ assert_contains "$dry_out" 'Apache check: outdated'
 assert_contains "$dry_out" 'Extra lines in'
 assert_contains "$dry_out" 'Sites bundle:'
 assert_contains "$dry_out" 'differs from'
+assert_contains "$dry_out" 'short_open_tag is Off'
+assert_contains "$dry_out" 'legacy-short.php'
 assert_contains "$dry_out" '<redacted>'
 assert_contains "$(<"$dry_case/root/state/order.log")" 'call check system tag=v6.1.0'
 assert_contains "$(<"$dry_case/root/state/order.log")" 'call check system tag=v6.2.0'
@@ -946,8 +980,8 @@ assert_contains "$(<"$apply_case/root/state/delta.log")" 'delta 6.1.0 args=--app
 assert_contains "$(<"$apply_case/root/state/delta.log")" 'delta 6.2.0 args=--apply engine=0'
 assert_eq $'6.1.0 applied\n6.2.0 applied' "$(<"$apply_case/root/state/delta.marker")" "delta order"
 # Module order per version (packages/assets/system/apache/php/mysql/modsecurity/security/cron/sites).
-first_apply_order=$(grep -E '^Update apply: (packages|assets|system|apache|php|mysql|modsecurity|security|cron|sites)$' <<<"$apply_out" | head -10 | sed 's/^Update apply: //' | tr '\n' ' ')
-assert_eq 'packages assets system apache php mysql modsecurity security cron sites ' "$first_apply_order" "module apply order"
+first_apply_order=$(grep -E '^Update apply: (packages|assets|system|apache|php|wpcli|mysql|modsecurity|security|cron|sites)$' <<<"$apply_out" | head -11 | sed 's/^Update apply: //' | tr '\n' ' ')
+assert_eq 'packages assets system apache php wpcli mysql modsecurity security cron sites ' "$first_apply_order" "module apply order"
 assert_contains "$(<"$apply_case/root/state/order.log")" 'call apply system tag=v6.1.0 lock=yes'
 assert_contains "$(<"$apply_case/root/state/order.log")" 'call apply system tag=v6.2.0 lock=yes'
 # Extra line prompt discarded the operator line.
@@ -973,6 +1007,7 @@ for d in "$apply_case/root/root"/lamp-setup-*; do
     [[ -f "$f" ]] || fail "bundle missing $f"
     assert_file_mode "$f" 600
   done
+  assert_contains "$(<"$d/alpha.example.com/wp-config.php")" "\$table_prefix = 'wp_alpha_';"
   setup_dir_checked=$((setup_dir_checked + 1))
 done
 (( setup_dir_checked >= 2 )) || fail "expected bundle/log setup dirs for both chain steps"
@@ -1065,6 +1100,93 @@ run_archive_cli "$features_fail/root" "$fixture_root" v6.1.0 v6.0.0 "$features_f
 assert_eq 'CONFIGURE_WORDPRESS=0' "$(<"$features_fail/root/etc/lyquix/features.env")" \
   "features.env repair was not restored on rollback"
 assert_eq '6.0.0' "$(sed -n 's/^SETUP_VERSION=//p' "$features_fail/root/etc/lyquix/setup.env")" "system failure advanced setup.env"
+
+# --- 5b. Complete rollback: a later module failure reverts every change from this update step ---------------
+full_rb="$work/full-rollback"
+mkdir -p "$full_rb"
+seed_case "$full_rb/root" 6.0.0
+full_rb_root="$full_rb/root"
+full_rb_archive="$work/build-full-rollback-6.1.0/ubuntu-lamp-6.1.0"
+rm -rf "$work/build-full-rollback-6.1.0"
+mkdir -p "$work/build-full-rollback-6.1.0"
+cp -R "$fixture_root" "$full_rb_archive"
+printf '\n// NEW_RELEASE_ASSET_MARKER\n' >>"$full_rb_archive/templates/24.04/etc/maintenance.html"
+printf 'CONFIGURE_WORDPRESS=0\n' >"$full_rb_root/etc/lyquix/features.env"
+chmod 600 "$full_rb_root/etc/lyquix/features.env"
+full_rb_tpl="$full_rb_root/usr/local/lib/lyquix/templates/etc/maintenance.html"
+full_rb_conf="$full_rb_root/etc/apache2/conf-available/lyquix.conf"
+full_rb_logrotate="$full_rb_root/etc/logrotate.d/apache2"
+tpl_before=$(sha256sum "$full_rb_tpl" | awk '{print $1}')
+conf_before=$(sha256sum "$full_rb_conf" | awk '{print $1}')
+lr_before=$(sha256sum "$full_rb_logrotate" | awk '{print $1}')
+printf 'y\ndiscard\n\n\n' >"$full_rb/stdin"
+rc=0
+run_archive_cli "$full_rb_root" "$full_rb_archive" v6.1.0 v6.0.0 "$full_rb/stdin" \
+  FAKE_FAIL_MODULE=security || rc=$?
+[[ $rc -ne 0 ]] || fail "complete rollback case must fail"
+full_rb_out=$(<"$full_rb_root/state/run.out")
+assert_contains "$full_rb_out" 'Complete rollback'
+assert_eq "$tpl_before" "$(sha256sum "$full_rb_tpl" | awk '{print $1}')" \
+  "new release template asset left installed after later module failure"
+assert_not_contains "$(<"$full_rb_tpl")" 'NEW_RELEASE_ASSET_MARKER'
+assert_eq "$conf_before" "$(sha256sum "$full_rb_conf" | awk '{print $1}')" \
+  "Apache configuration from earlier module left changed after later module failure"
+assert_eq "$lr_before" "$(sha256sum "$full_rb_logrotate" | awk '{print $1}')" \
+  "Apache logrotate from earlier module left changed after later module failure"
+assert_eq 'CONFIGURE_WORDPRESS=0' "$(<"$full_rb_root/etc/lyquix/features.env")" \
+  "features.env changed unexpectedly in complete rollback case"
+[[ ! -e "$full_rb_root/etc/lyquix/maintenance.html" ]] || fail "new maintenance page left behind after complete rollback"
+assert_eq '6.0.0' "$(sed -n 's/^SETUP_VERSION=//p' "$full_rb_root/etc/lyquix/setup.env")" \
+  "complete rollback advanced setup.env"
+
+# Runtime state outside the engine (root crontab, ModSecurity CRS tree, saved firewall files) is snapshotted and
+# restored by the complete rollback.
+runtime_case="$work/runtime-rollback"
+mkdir -p "$runtime_case/modsec/rules" "$runtime_case/iptables"
+printf 'OLD RULE\n' >"$runtime_case/modsec/rules/REQUEST-901.conf"
+printf 'OLD SETUP\n' >"$runtime_case/modsec/owasp-crs-setup.conf"
+printf '4.31.0\n' >"$runtime_case/modsec/.lyquix-crs-version"
+printf 'old-fingerprint\n' >"$runtime_case/modsec/.lyquix-crs-fingerprint"
+printf 'OLD FIREWALL\n' >"$runtime_case/iptables/rules.v4"
+(
+  export PATH="$stubs:$PATH" TMPDIR="$runtime_case"
+  export MODSEC_CONF_DIR="$runtime_case/modsec"
+  export FIREWALL_RULES_DIR="$runtime_case/iptables"
+  export UPDATE_BACKUP_DIR="$runtime_case/session"
+  . scripts/lib/24.04/shared/common.sh
+  . scripts/lib/24.04/shared/release.sh
+  . scripts/lib/24.04/shared/engine.sh
+  . "$update_run_rel"
+  update_service_validate_reload() { return 0; }
+  ENGINE_DRY_RUN=0
+  engine_init 0 "$runtime_case/backup" || exit 1
+  crontab_state="OLD CRON"
+  crontab() {
+    case "${1:-}" in
+      -l) printf '%s\n' "$crontab_state" ;;
+      -r) crontab_state="" ;;
+      *) crontab_state=$(<"$1") ;;
+    esac
+  }
+  _update_snapshot_runtime_state || exit 1
+  # Mutate every tracked runtime item after the snapshot.
+  printf 'NEW RULE\n' >"$MODSEC_CONF_DIR/rules/REQUEST-901.conf"
+  printf 'NEW ROGUE\n' >"$MODSEC_CONF_DIR/rules/ROGUE.conf"
+  printf 'NEW SETUP\n' >"$MODSEC_CONF_DIR/owasp-crs-setup.conf"
+  printf '9.9.9\n' >"$MODSEC_CONF_DIR/.lyquix-crs-version"
+  printf 'new-fingerprint\n' >"$MODSEC_CONF_DIR/.lyquix-crs-fingerprint"
+  printf 'NEW CRON\n' >"$runtime_case/new-cron"
+  crontab "$runtime_case/new-cron"
+  printf 'NEW FIREWALL\n' >"$FIREWALL_RULES_DIR/rules.v4"
+  _update_complete_rollback >/dev/null || exit 1
+  [[ "$crontab_state" == "OLD CRON" ]] || { echo "crontab not restored: $crontab_state" >&2; exit 1; }
+  assert_eq 'OLD RULE' "$(<"$MODSEC_CONF_DIR/rules/REQUEST-901.conf")" "old CRS rule not restored"
+  [[ ! -e "$MODSEC_CONF_DIR/rules/ROGUE.conf" ]] || { echo "new CRS rule left behind" >&2; exit 1; }
+  assert_eq 'OLD SETUP' "$(<"$MODSEC_CONF_DIR/owasp-crs-setup.conf")" "old CRS setup not restored"
+  assert_eq '4.31.0' "$(<"$MODSEC_CONF_DIR/.lyquix-crs-version")" "old CRS marker not restored"
+  assert_eq 'old-fingerprint' "$(<"$MODSEC_CONF_DIR/.lyquix-crs-fingerprint")" "old CRS fingerprint not restored"
+  assert_eq 'OLD FIREWALL' "$(<"$FIREWALL_RULES_DIR/rules.v4")" "old saved firewall rules not restored"
+) || fail "runtime state complete rollback failed"
 
 # --- 6. Locks: per-server lock prevents concurrent runs; active site-sync lock blocks --------------------------
 lock_case="$work/lock"

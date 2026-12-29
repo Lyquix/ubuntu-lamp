@@ -113,6 +113,8 @@ assert_not_contains "$script" '~E_STRICT'
 assert_contains "$script" 'set_php_ini "$out" post_max_size 50M'
 assert_contains "$script" 'set_php_ini "$out" upload_max_filesize 50M'
 assert_contains "$script" 'set_php_ini "$out" max_input_vars 10000'
+# PHP's own limit must not cap the 256M WordPress target set in wp-config.php.
+assert_contains "$script" 'set_php_ini "$out" memory_limit 256M'
 # log_errors_max_len has had no effect since PHP 8.0 (the limit is fixed at 1024 bytes), so the installer must
 # not pretend to manage it.
 assert_not_contains "$script" 'log_errors_max_len'

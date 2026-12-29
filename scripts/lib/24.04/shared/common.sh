@@ -194,6 +194,62 @@ ask_db_username() {
   ask_valid "$1" "$2" validate_db_username 'Use only letters, digits and underscore (max 32 characters)'
 }
 
+# validate_table_prefix PREFIX
+# Return 0 for a WordPress table prefix made of letters, digits and underscores (1-64 characters). The prefix
+# is embedded in wp-config.php and used in SQL table names, so punctuation, quotes and whitespace are rejected.
+validate_table_prefix() { [[ "$1" =~ ^[A-Za-z0-9_]{1,64}$ ]]; }
+
+# generate_table_prefix
+# Print a random WordPress table prefix in the form wp_<8 hex>_ for a new installation.
+generate_table_prefix() {
+  local random
+  random=$(rand_hex 4) || return 1
+  printf 'wp_%s_' "$random"
+}
+
+# ask_table_prefix PROMPT VAR [DEFAULT]
+# Prompt for a WordPress table prefix, offering DEFAULT (generated when omitted) on Enter and validating the
+# chosen value with validate_table_prefix. Stores the accepted prefix in VAR.
+ask_table_prefix() {
+  local prompt=$1 var=$2 default=${3:-} answer
+  [[ -n "$default" ]] || default=$(generate_table_prefix) || die "cannot generate a WordPress table prefix"
+  validate_table_prefix "$default" || die "invalid default WordPress table prefix: $default"
+  while :; do
+    read -rp "$prompt [$default]: " answer || return 1
+    answer=${answer:-$default}
+    validate_table_prefix "$answer" && break
+    printf 'Use only letters, digits and underscores (max 64 characters)\n' >&2
+  done
+  printf -v "$var" '%s' "$answer"
+}
+
+# wp_config_table_prefix FILE
+# Print the active $table_prefix value from a WordPress wp-config.php, parsed as data without executing PHP.
+# Returns 1 when the file is missing, contains no active valid prefix assignment, or has an invalid value.
+wp_config_table_prefix() {
+  local file=$1 prefix=""
+  [[ -f "$file" && ! -L "$file" && -r "$file" ]] || return 1
+  prefix=$(perl - "$file" <<'PERL'
+use strict;
+use warnings;
+my ($file) = @ARGV;
+open my $fh, '<', $file or exit 1;
+while (my $line = <$fh>) {
+  next if $line =~ /^\s*(?:#|\/\/|\*)/;
+  if ($line =~ /^\s*\$table_prefix\s*=\s*(['"])([A-Za-z0-9_]{1,64})\1\s*;/) {
+    print $2;
+    close $fh;
+    exit 0;
+  }
+}
+close $fh;
+exit 1;
+PERL
+) || return 1
+  validate_table_prefix "$prefix" || return 1
+  printf '%s' "$prefix"
+}
+
 # check_unique_domains
 # Require production, staging and development to be three different names and
 # reserve www.<production> (the default production alias) for production. Dies
@@ -793,6 +849,16 @@ find_production_log_dir() {
     fi
   done
   return 1
+}
+
+# short_open_tag_scan DIR
+# Print paths under DIR with PHP files that use the short open tag (<? not followed by php, = or xml), one per line.
+# Read-only and tolerant of missing directories/binary files; used by update and migration preflight warnings because
+# the managed PHP configuration enforces short_open_tag Off.
+short_open_tag_scan() {
+  local dir=$1
+  [[ -d "$dir" && ! -L "$dir" ]] || return 0
+  grep -rIlE --include='*.php' --include='*.phtml' --include='*.inc' '<\?([^p=x]|$)' -- "$dir" 2>/dev/null || true
 }
 
 # --- URL and site file helpers ---

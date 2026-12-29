@@ -393,6 +393,17 @@ migrate_report_cron_systemd() {
     ! -path "$systemd_dir/mysql.service.d/override.conf" 2>/dev/null | LC_ALL=C sort
 }
 
+# Report PHP files using short open tags, which the target's managed PHP configuration disables.
+migrate_report_php_short_tags() {
+  local root=${SITES_WEB_ROOT:-/srv/www} file count=0
+  while IFS= read -r file; do
+    [[ -n "$file" ]] || continue
+    printf '%s\n' "$file"
+    count=$((count + 1))
+  done < <(short_open_tag_scan "$root")
+  (( count > 0 )) || printf '(none)\n'
+}
+
 # Report unexpected files under /etc/lyquix and unmanaged local scripts.
 migrate_report_other_files() {
   local etc_dir=${MIGRATE_LYQUIX_ETC_DIR:-/etc/lyquix} entry dir
@@ -410,7 +421,7 @@ migrate_report_other_files() {
   for dir in "${MIGRATE_LOCAL_BIN_DIR:-/usr/local/bin}" "${MIGRATE_LOCAL_SBIN_DIR:-/usr/local/sbin}"; do
     _migrate_report_unlisted "$dir" site-update.sh site-setup.sh secrets-update.sh file-permissions.sh \
       daily-backup.sh certbot-renew.sh apache-bad-bot-blocker.sh site-sync.sh wp-cron.sh site-migrate.sh \
-      ssh-gateway.sh
+      ssh-gateway.sh wp
   done
 }
 
@@ -449,6 +460,7 @@ migrate_report_generate() { # OUTFILE [LOGFILE]
     _migrate_report_section 'ModSecurity, fail2ban, sshd and MySQL files' migrate_report_other_service_files
     _migrate_report_section 'Firewall rules' migrate_report_firewall
     _migrate_report_section 'Cron and systemd' migrate_report_cron_systemd
+    _migrate_report_section 'PHP short open tags (disabled on the new server)' migrate_report_php_short_tags
     _migrate_report_section 'Other files' migrate_report_other_files
     _migrate_report_section 'Extra lines in managed configuration' _migrate_report_dryrun_extras
   } | _migrate_report_redact_stream >"$tmp" && chmod 600 "$tmp" && mv -f "$tmp" "$out" || {

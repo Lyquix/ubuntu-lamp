@@ -79,6 +79,11 @@ assert_not_contains "$mysql_module" 'MYSQL_CONF:=/etc/mysql/conf.d/lyquix.cnf'
 assert_not_contains "$mysql_module" 'mysqld.cnf.orig'
 assert_contains "$mysql_module" 'MYSQL_TMPDIR:=/var/lib/mysql/tmp'
 assert_contains "$mysql_module" 'install -d -m 0700 -o "$tmp_user" -g "$tmp_group" "$MYSQL_TMPDIR"'
+# mysqld --validate-config reads tmpdir from the rendered drop-in, so the directory must exist before validation.
+tmpdir_line=$(grep -nF 'install -d -m 0700 -o "$tmp_user" -g "$tmp_group" "$MYSQL_TMPDIR"' "$PWD/scripts/lib/24.04/setup/mysql.sh" | head -n 1 | cut -d: -f1)
+validate_line=$(grep -nF 'engine_validate_command "mysqld --validate-config" mysqld --validate-config' "$PWD/scripts/lib/24.04/setup/mysql.sh" | head -n 1 | cut -d: -f1)
+[[ -n "$tmpdir_line" && -n "$validate_line" && "$tmpdir_line" -lt "$validate_line" ]] \
+  || fail "MYSQL_TMPDIR must be created before mysqld --validate-config"
 assert_not_contains "$script$mysql_module" 'mysql-tmp'
 assert_contains "$mysql_module" 'engine_manage_file "$MYSQL_CONF" "$tmp/zz-lyquix.cnf" 0640 "$conf_user" "$conf_group" template'
 assert_contains "$mysql_module" 'engine_validate_command "mysqld --validate-config" mysqld --validate-config'

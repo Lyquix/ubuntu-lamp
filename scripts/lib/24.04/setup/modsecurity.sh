@@ -65,6 +65,12 @@ fi
 : "${MODSEC_NONPROD_ENGINE:=On}"
 : "${ENGINE_DRY_RUN:=1}"
 
+# Pinned OWASP Core Rule Set and WordPress rule-exclusions plugin releases.
+CRS_VERSION=4.31.0
+CRS_SHA256=70e8c32ea5b57962a9081c74b738a498dcd299b1fc32099de6444b8ca5cdd8f5
+CRS_WP_VERSION=1.2.0
+CRS_WP_SHA256=8a1fc80dcf6030b13f856dcaa72dcac898b4375fe5a41689ed96d6e895929439
+
 # True when PATH is a regular non-symlink file with MODE and MODSEC_OWNER:MODSEC_GROUP.
 _modsecurity_attributes_match() { # PATH MODE
   local path=$1 mode=$2
@@ -238,6 +244,25 @@ _modsecurity_crs_fingerprint() {
   } | sha256sum | awk '{print $1}'
 }
 
+# Print a deterministic SHA-256 fingerprint of installed WordPress exclusion plugin files, or 'absent'.
+_modsecurity_plugin_fingerprint() {
+  local config="$MODSEC_PLUGINS_DIR/wordpress-rule-exclusions-config.conf"
+  local before="$MODSEC_PLUGINS_DIR/wordpress-rule-exclusions-before.conf"
+  if [[ ! -f "$config" || ! -f "$before" || -L "$config" || -L "$before" ]]; then
+    printf 'absent'
+    return 0
+  fi
+  { sha256sum -- "$config" "$before" || exit 1; } | sha256sum | awk '{print $1}'
+}
+
+# Read a stored fingerprint marker, or print nothing when it is missing/unsafe.
+_modsecurity_read_fingerprint() { # FILE
+  local file=$1 value=""
+  [[ -f "$file" && ! -L "$file" ]] || return 0
+  value=$(tr -d '[:space:]' <"$file" 2>/dev/null) || value=""
+  printf '%s' "$value"
+}
+
 # Print expected /etc/modsecurity/lyquix.conf content (global engine On, body and audit limits).
 _modsecurity_expected_lyquix() {
   cat <<EOF
@@ -350,12 +375,69 @@ modsecurity_apply_nonprod_engine() {
   return 0
 }
 
+# Print the installed CRS version from the local marker or the rule/setup headers, or return 1.
+_modsecurity_installed_crs_version() {
+  local marker="$MODSEC_CONF_DIR/.lyquix-crs-version" file version
+  if [[ -f "$marker" && ! -L "$marker" ]]; then
+    version=$(tr -d '[:space:]' <"$marker" 2>/dev/null) || return 1
+    [[ -n "$version" ]] || return 1
+    printf '%s' "$version"
+    return 0
+  fi
+  for file in "$MODSEC_RULES_DIR/REQUEST-901-INITIALIZATION.conf" "$MODSEC_CRS_SETUP"; do
+    [[ -f "$file" && ! -L "$file" ]] || continue
+    version=$(sed -nE "s/.*ver='OWASP_CRS\\/([0-9.]+)'.*/\\1/p" "$file" | head -n 1)
+    [[ -n "$version" ]] || continue
+    printf '%s' "$version"
+    return 0
+  done
+  return 1
+}
+
+# Print the installed CRS WordPress plugin version from its marker, or return 1.
+_modsecurity_installed_plugin_version() {
+  local marker="$MODSEC_CONF_DIR/.lyquix-crs-plugin-version" version
+  [[ -f "$marker" && ! -L "$marker" ]] || return 1
+  version=$(tr -d '[:space:]' <"$marker" 2>/dev/null) || return 1
+  [[ -n "$version" ]] || return 1
+  printf '%s' "$version"
+}
+
+# Write a small root-owned version marker atomically.
+_modsecurity_write_version_marker() { # FILE VERSION
+  local file=$1 version=$2 tmp
+  tmp=$(umask 022; mktemp "$MODSEC_CONF_DIR/.$(basename "$file").XXXXXX") || return 1
+  if ! { printf '%s\n' "$version" >"$tmp" && chmod 644 "$tmp" && chown "$MODSEC_OWNER:$MODSEC_GROUP" "$tmp" && mv -f "$tmp" "$file"; }; then
+    rm -f "$tmp"
+    return 1
+  fi
+  return 0
+}
+
+# Remove older timestamped rules backups, keeping none before the current backup is created.
+_modsecurity_prune_crs_backups() {
+  local path
+  for path in "$MODSEC_CONF_DIR"/rules.bak.*; do
+    [[ -e "$path" || -L "$path" ]] || continue
+    rm -rf -- "$path" || { log_error "modsecurity: cannot remove old CRS backup $path"; return 1; }
+  done
+  return 0
+}
+
 # _modsecurity_install_crs
 # Download, verify and atomically replace the pinned CRS rules and setup file.
 _modsecurity_install_crs() {
   local CRS_TMP crs_src crs_stage crs_backup rules_had=0 setup_had=0
-  CRS_VERSION=4.31.0
-  CRS_SHA256=70e8c32ea5b57962a9081c74b738a498dcd299b1fc32099de6444b8ca5cdd8f5
+  local installed_fp stored_fp
+  installed_fp=$(_modsecurity_crs_fingerprint || printf 'absent')
+  stored_fp=$(_modsecurity_read_fingerprint "$MODSEC_CONF_DIR/.lyquix-crs-fingerprint")
+  if [[ "$(_modsecurity_installed_crs_version || true)" == "$CRS_VERSION" \
+    && -n "$stored_fp" && "$installed_fp" == "$stored_fp" && "$installed_fp" != absent \
+    && -d "$MODSEC_RULES_DIR" && -s "$MODSEC_CRS_SETUP" ]] \
+    && find "$MODSEC_RULES_DIR" -maxdepth 1 -type f -name '*.conf' -print -quit 2>/dev/null | grep -q .; then
+    log_msg "OWASP CRS $CRS_VERSION is already installed; skipping download"
+    return 0
+  fi
   echo "Downloading OWASP rules for ModSecurity..."
   if ! CRS_TMP=$(mktemp -d "${TMPDIR:-/tmp}/lyquix.XXXXXX"); then
     log_error "cannot create CRS temp dir"
@@ -394,6 +476,11 @@ _modsecurity_install_crs() {
     return 1
   fi
   chmod 755 "$crs_stage"
+  # Prune older timestamped backups before creating the one backup for this replacement.
+  if ! _modsecurity_prune_crs_backups; then
+    rm -rf "$CRS_TMP" "$crs_stage" "$crs_stage.setup"
+    return 1
+  fi
   # Existing rules/setup are moved to a timestamped backup and restored on any late failure.
   crs_backup="$MODSEC_CONF_DIR/rules.bak.$(date +%Y%m%d%H%M%S)"
   while [[ -e "$crs_backup" || -e "$crs_backup.setup" ]]; do
@@ -422,6 +509,13 @@ _modsecurity_install_crs() {
     log_error "cannot install CRS rules; previous rules restored"
     return 1
   fi
+  if ! _modsecurity_write_version_marker "$MODSEC_CONF_DIR/.lyquix-crs-version" "$CRS_VERSION" \
+    || ! _modsecurity_write_version_marker "$MODSEC_CONF_DIR/.lyquix-crs-fingerprint" \
+      "$(_modsecurity_crs_fingerprint || printf 'absent')"; then
+    rm -rf "$CRS_TMP"
+    log_error "cannot record the installed CRS version"
+    return 1
+  fi
   rm -rf "$CRS_TMP"
   return 0
 }
@@ -439,8 +533,16 @@ _modsecurity_crs_restore() { # TMP STAGE BACKUP RULES_HAD SETUP_HAD
 # Download, verify and install the pinned CRS WordPress rule exclusions plugin.
 _modsecurity_install_plugin() {
   local CRS_WP_TMP plugin_src part candidate
-  CRS_WP_VERSION=1.2.0
-  CRS_WP_SHA256=8a1fc80dcf6030b13f856dcaa72dcac898b4375fe5a41689ed96d6e895929439
+  local plugin_fp stored_plugin_fp
+  plugin_fp=$(_modsecurity_plugin_fingerprint || printf 'absent')
+  stored_plugin_fp=$(_modsecurity_read_fingerprint "$MODSEC_CONF_DIR/.lyquix-crs-plugin-fingerprint")
+  if [[ "$(_modsecurity_installed_plugin_version || true)" == "$CRS_WP_VERSION" \
+    && -n "$stored_plugin_fp" && "$plugin_fp" == "$stored_plugin_fp" && "$plugin_fp" != absent \
+    && -s "$MODSEC_PLUGINS_DIR/wordpress-rule-exclusions-config.conf" \
+    && -s "$MODSEC_PLUGINS_DIR/wordpress-rule-exclusions-before.conf" ]]; then
+    log_msg "CRS WordPress plugin $CRS_WP_VERSION is already installed; skipping download"
+    return 0
+  fi
   echo "Installing the CRS WordPress rule exclusions plugin..."
   if ! CRS_WP_TMP=$(mktemp -d "${TMPDIR:-/tmp}/lyquix.XXXXXX"); then
     log_error "cannot create CRS plugin temp dir"
@@ -486,6 +588,13 @@ _modsecurity_install_plugin() {
       return 1
     }
   done
+  if ! _modsecurity_write_version_marker "$MODSEC_CONF_DIR/.lyquix-crs-plugin-version" "$CRS_WP_VERSION" \
+    || ! _modsecurity_write_version_marker "$MODSEC_CONF_DIR/.lyquix-crs-plugin-fingerprint" \
+      "$(_modsecurity_plugin_fingerprint || printf 'absent')"; then
+    rm -rf "$CRS_WP_TMP"
+    log_error "cannot record the installed CRS WordPress plugin version"
+    return 1
+  fi
   rm -rf "$CRS_WP_TMP"
   return 0
 }

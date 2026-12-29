@@ -248,6 +248,7 @@ EC2 Serial Console, logging in as root with the root password set during setup. 
 | `/usr/local/lib/lyquix` | Installed library tree (`shared/*.sh`, `setup/*.sh` including `setup/main.sh`, `setup/tailnet.sh` and `setup/firewall.sh`, `sync/*.sh`, `update/*.sh`, `migrate/*.sh`, and `wp/*.php`), templates under `templates/`; WordPress only: `wp/wp-cron-detect.php`, `wp/wp-cli-bootstrap.php` |
 | `/usr/local/sbin` | `site-update.sh`, `site-setup.sh`, `secrets-update.sh` (WordPress only), `file-permissions.sh`, `daily-backup.sh`, `certbot-renew.sh`, `apache-bad-bot-blocker.sh`, `site-sync.sh`, `site-migrate.sh`; WordPress only: `wp-cron.sh`; internal `ssh-gateway.sh` invoked through sudo by `migrate/ssh-wrapper.sh` |
 | `/var/www/.wp-cli/config.yml` | WordPress only: WP-CLI bootstrap config |
+| `/usr/local/bin/wp` | Pinned WP-CLI executable (`root:root` `0755`) |
 | root crontab | Managed block rendered from `templates/24.04/cron/root-crontab.tpl` (installed as `/usr/local/lib/lyquix/templates/cron/root-crontab.tpl`; backup, WP-Cron, maintenance, bad-bot, certificate renewal) |
 | `/etc/lyquix` | `setup.env` (install profile and version marker, `0600`), `features.env` (the non-secret WordPress choice, `0600`), `tailnet.env`, `site-auth/<domain>.env` (WP-Cron credentials for staging/development only, `0600`), `maintenance.html` (generic 503 page); the Basic-auth `.htpasswd` stays in each site root |
 | `/etc/apache2/conf-available/maintenance.conf` | Static maintenance config, disabled as `maintenance.conf.disabled` until a production launch renames it into place; included by production site/vanity vhosts |
@@ -333,6 +334,8 @@ consumed by the monitoring plugin, but the commands still source `shared/common.
     * vim
     * openssl
     * git
+    * rsync
+    * WP-CLI 3.0.1 (pinned release and SHA-256, installed as `/usr/local/bin/wp`)
     * htop
     * nload
     * nethogs
@@ -355,8 +358,8 @@ consumed by the monitoring plugin, but the commands still source `shared/common.
     * php-imagick
     * php-apcu
     * composer
-    * php<version>-fpm, -common, -gd, -mysql, -mysqli, -cli, -zip, -curl, -mbstring, -bcmath, -xml, -soap, -intl,
-      -memcached, -redis
+    * php<version>-fpm, -common, -gd, -mysql (provides mysqli), -cli, -zip, -curl, -mbstring, -bcmath, -xml, -soap,
+      -intl, -memcached, -redis
     * OPcache is `php8.3-opcache` on 24.04 and bundled into PHP 8.5 on 26.04
   * MySQL 8.0 on 24.04 or MySQL 8.4 on 26.04; server and client (local mode) or client only (external mode)
   * Certbot (snap), installed after Apache and PHP
@@ -375,7 +378,13 @@ consumed by the monitoring plugin, but the commands still source `shared/common.
     `X25519MLKEM768` with classical fallbacks. `wp-config.php` sets `DISALLOW_FILE_EDIT`, `FORCE_SSL_ADMIN`,
     `DISABLE_WP_CRON` (WordPress installs), and shows debug output only in development (it is logged to a file
     elsewhere)
-  * PHP: `max_input_vars = 10000`, `expose_php Off`, strict session cookies
+  * PHP: `max_input_vars = 10000`, `memory_limit = 256M`, `short_open_tag Off`, `expose_php Off`, strict session
+    cookies
+  * Apache `mod_remoteip` is enabled on every server and trusts Cloudflare's published IPv4/IPv6 ranges; headers from
+    untrusted peers are ignored, and other reverse proxies can be added in
+    `/etc/apache2/custom.d/remoteip-trusted-proxies.conf`
+  * WordPress database tables use a generated random prefix by default (`wp_` or a custom prefix can be entered); the
+    chosen prefix is preserved by updates, secret updates, migration and sync/launch
   * ImageMagick 6 (24.04) or 7 (26.04): only the WordPress raster formats are allowed (GIF, JPEG, PNG, WebP, AVIF,
     HEIC/HEIF, ICO, BMP, TIFF); PDF, PostScript, SVG and every delegate, filter and indirect-path coder are denied,
     with resource limits; ImageMagick 7 additionally denies its scripting, URL and video modules
@@ -402,6 +411,9 @@ that name; the site directory, database names, and generated files stay on the b
     `Access-Control-Allow-Origin` limited to the request host, the Apache bad-bot blocker include (`IncludeOptional`,
     so a missing file does not stop Apache), and `Last-Modified`/`ETag` removed
   * Secrets (`WPCONFIG_ENCKEY`/`WPCONFIG_ENCIV`) are in `/etc/apache2/conf-available/lyquix.conf`, not in `apache2.conf`
+  * `mod_remoteip` restores the visitor address from `X-Forwarded-For` only when the peer is a trusted proxy.
+    Cloudflare's ranges are built in; add other reverse-proxy CIDRs as `RemoteIPTrustedProxy` lines in
+    `/etc/apache2/custom.d/remoteip-trusted-proxies.conf`
 
 ### Caching is owned by the WordPress plugin
 
@@ -421,7 +433,8 @@ are installed as object-cache back ends the plugin can use.
 
 `max_input_vars` is raised to `10000` (the PHP default of 1000 silently truncates large WordPress menu, Customizer and
 WooCommerce forms). The managed values live in `/etc/php/<version>/fpm/conf.d/99-lyquix.ini`; the distribution
-`php.ini` is left untouched. Also set: `expose_php Off`, `cgi.fix_pathinfo 0`, strict session cookies. PHP's own
+`php.ini` is left untouched. Also set: `memory_limit 256M`, `short_open_tag Off`, `expose_php Off`,
+`cgi.fix_pathinfo 0`, strict session cookies. PHP's own
 session ID generator is used; the deprecated `session.sid_length` and `session.sid_bits_per_character` settings are
 not set. OPcache is enabled for PHP-FPM and left at PHP's default off state for the CLI, with timestamp validation
 every 2 seconds, so deployed changes are picked up within about 2 seconds without a PHP-FPM restart.
@@ -430,6 +443,8 @@ every 2 seconds, so deployed changes are picked up within about 2 seconds withou
 output_buffering = Off
 max_execution_time = 60
 max_input_vars = 10000
+memory_limit = 256M
+short_open_tag = Off
 error_reporting = E_ALL & ~E_NOTICE & ~E_DEPRECATED
 post_max_size = 50M
 upload_max_filesize = 50M

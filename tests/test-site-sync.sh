@@ -144,7 +144,7 @@ EOF
 make_site() { # make_site ENV DOMAIN TAG
   local env=$1 domain=$2 tag=$3 site="$work/www/$2"
   mkdir -p "$site/public_html/wp-content/uploads/2026" "$site/logs" "$site/git"
-  printf '<?php // %s wp-config\n' "$tag" >"$site/public_html/wp-config.php"
+  printf "<?php\n// %s wp-config\n\$table_prefix = 'custom_wp_';\n" "$tag" >"$site/public_html/wp-config.php"
   cat >"$site/public_html/wp-secrets.php" <<'PHP'
 <?php
 $env = getenv('WPCONFIG_ENVNAME') ?: 'production';
@@ -223,6 +223,21 @@ rm -f "$work/www/stg.example.com/public_html/wp-secrets.php"
 run_site_sync sync production staging <<<'y'
 [[ $RUN_RC -ne 0 ]] || fail "missing wp-secrets.php must fail"
 assert_contains "$RUN_OUT" 'wp-secrets.php'
+assert_config_untouched stg.example.com
+
+reset_world
+sed -i "s/custom_wp_/different_wp_/" "$work/www/stg.example.com/public_html/wp-config.php"
+run_site_sync sync production staging <<<'y'
+[[ $RUN_RC -ne 0 ]] || fail "mismatched WordPress table prefixes must fail"
+assert_contains "$RUN_OUT" 'table prefixes differ'
+assert_config_untouched stg.example.com
+[[ ! -e "$work/state/session.env" && ! -e "$work/maintenance.conf" ]] || fail "prefix mismatch left state"
+
+reset_world
+printf "<?php\n// no prefix\n" >"$work/www/stg.example.com/public_html/wp-config.php"
+run_site_sync sync production staging <<<'y'
+[[ $RUN_RC -ne 0 ]] || fail "unreadable WordPress table prefix must fail"
+assert_contains "$RUN_OUT" 'cannot read a valid WordPress table prefix'
 assert_config_untouched stg.example.com
 
 reset_world
@@ -313,6 +328,7 @@ assert_contains "$out" "source database 'example_dev'"
 assert_contains "$out" "source public_html"
 assert_contains "$out" 'the copy NEVER deletes files'
 assert_contains "$out" "branch 'main'"
+assert_contains "$(<"$work/www/example.com/public_html/wp-config.php")" 'custom_wp_'
 assert_contains "$out" 'Final public_html changes (current target -> final target):'
 assert_contains "$out" 'Added:'
 assert_contains "$out" 'Modified:'

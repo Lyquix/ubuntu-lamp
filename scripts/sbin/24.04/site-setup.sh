@@ -278,6 +278,12 @@ generate_site_files() {
 	SITE_GROUP_WORDPRESS["$domain"]=$CONFIGURE_WORDPRESS
 
 	if (( CONFIGURE_WORDPRESS )); then
+		# Default to a random table prefix; wp_ and custom prefixes are accepted when entered.
+		printf '%b' "$DIVIDER"
+		echo "WORDPRESS TABLE PREFIX"
+		table_prefix=""
+		ask_table_prefix "WordPress table prefix: " table_prefix || die "cannot read the WordPress table prefix"
+		SITE_GROUP_TABLE_PREFIX["$domain"]=$table_prefix
 		sites_prepare_db_credentials "$domain" "$ENC_KEY" || die "cannot encrypt database credentials"
 		log_msg "Encrypted database credentials (not logged)"
 		printf '%b' "$DIVIDER"

@@ -63,6 +63,7 @@ ENC_KEY=$key ENC_IV=$iv
 declare -A SITE_GROUP_ENVIRONMENTS=([example.com]="production staging development")
 declare -A SITE_GROUP_CANONICAL=([example.com]=www.example.com)
 declare -A SITE_GROUP_WORDPRESS=([example.com]=1)
+declare -A SITE_GROUP_TABLE_PREFIX=([example.com]=custom_wp_)
 declare -A SITE_ENV_DOMAIN=([example.com:production]=example.com [example.com:staging]=stg.example.com [example.com:development]=dev.example.com)
 declare -A SITE_ENV_DBNAME=([example.com:production]=prod [example.com:staging]=stg [example.com:development]=dev)
 declare -A SITE_ENV_DBUSER=([example.com:production]=uprod [example.com:staging]=ustg [example.com:development]=udev)
@@ -88,6 +89,7 @@ assert_eq "encsalt" "${MIGRATE_PAYLOAD[SITE_GROUP_SALT:example.com:AUTH_KEY]}"
 assert_eq "example.com" "${MIGRATE_PAYLOAD[SITE_GROUPS]}"
 assert_eq "1" "${MIGRATE_PAYLOAD[SITE_GROUP_COUNT]}"
 assert_eq "production staging development" "${MIGRATE_PAYLOAD[SITE_GROUP_ENVIRONMENTS:example.com]}"
+assert_eq "custom_wp_" "${MIGRATE_PAYLOAD[SITE_GROUP_TABLE_PREFIX:example.com]}"
 assert_eq "example.com-le-ssl.conf" "${MIGRATE_PAYLOAD[SSL_VHOSTS]}"
 assert_eq "0" "${MIGRATE_PAYLOAD[ROTATE]}"
 assert_eq "24.04" "${MIGRATE_PAYLOAD[UBUNTU_RELEASE]}"
@@ -124,6 +126,7 @@ long=$(printf 'a%.0s' {1..56}).com
 (
   SITE_GROUPS=("$long")
   SITE_GROUP_ENVIRONMENTS[$long]="development"
+  SITE_GROUP_TABLE_PREFIX[$long]=longprefix_
   SITE_ENV_DEPLOY_BRANCH[$long:development]=development
   SITE_GROUP_SALT[$long:SECURE_AUTH_SALT]=longsalt
   migrate_payload_export "$work/long" 0
@@ -155,7 +158,7 @@ for env in production staging development; do
   mkdir -p "$host/www/$d/public_html"
   render_template templates/24.04/public_html/wp-secrets.php.tpl "$host/www/$d/public_html/wp-secrets.php" 0600 "${wp[@]}"
   render_template templates/24.04/public_html/deploy-config.php.tpl "$host/www/$d/public_html/deploy-config.php" 0600 "${deploy[@]}"
-  printf '<?php\n' >"$host/www/$d/public_html/wp-config.php"
+  printf "<?php\n\$table_prefix = 'custom_wp_';\n" >"$host/www/$d/public_html/wp-config.php"
   printf '<VirtualHost *:80>\nServerName %s\nDocumentRoot %s/\nSetEnv WPCONFIG_ENVNAME %s\n</VirtualHost>\n' \
     "$d" "$host/www/$d/public_html" "$env" >"$host/sites-available/$d.conf"
   ln -s "$host/sites-available/$d.conf" "$host/sites-enabled/$d.conf"
@@ -228,6 +231,7 @@ assert_eq "admin-secret" "$(p MYSQL_CNF_PASSWORD)"
 assert_eq "root" "$(p MYSQL_CNF_USER)"
 assert_eq "example.com" "$(p SITE_GROUPS)"
 assert_eq "1" "$(p SITE_GROUP_WORDPRESS:example.com)"
+assert_eq "custom_wp_" "$(p SITE_GROUP_TABLE_PREFIX:example.com)"
 for env in production staging development; do
   assert_eq "name_$env" "$(p SITE_ENV_DBNAME:example.com:$env)"
   assert_eq "user_$env" "$(p SITE_ENV_DBUSER:example.com:$env)"
@@ -281,6 +285,8 @@ $host/web-home/.ssh/known_hosts" "$(p SOURCE_PATHS)"
     assert_contains "$out" "$message"
     assert_not_contains "$out" payload-secret
   }
+  rejects 'invalid SITE_GROUP_TABLE_PREFIX:example.com' SITE_GROUP_TABLE_PREFIX:example.com 'wp-bad'
+  rejects 'missing SITE_GROUP_TABLE_PREFIX:example.com' SITE_GROUP_TABLE_PREFIX:example.com ''
   rejects 'single lowercase label' HOSTNAME web1.example.com
   rejects 'unknown TIMEZONE' TIMEZONE No/Such_Zone
   rejects 'site example.com has no staging environment' SITE_GROUP_ENVIRONMENTS:example.com 'production development'

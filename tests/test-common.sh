@@ -26,6 +26,12 @@ assert_exit_code 0 validate_domain "example.com"
 assert_exit_code 1 validate_domain "../etc/passwd"
 assert_exit_code 0 validate_db_identifier "example_stg"
 assert_exit_code 1 validate_db_identifier "example-stg"
+# WordPress table prefixes allow letters, digits and underscores; quotes/whitespace cannot enter wp-config.php.
+assert_exit_code 0 validate_table_prefix "wp_"
+assert_exit_code 0 validate_table_prefix "custom_wp_42"
+assert_exit_code 1 validate_table_prefix "wp-bad"
+assert_exit_code 1 validate_table_prefix "wp_bad';"
+assert_exit_code 1 validate_table_prefix ""
 assert_exit_code 0 validate_tailnet_hostname "client01"
 assert_exit_code 1 validate_tailnet_hostname "client 01"
 # CIDR validation is family-aware. A syntactically valid network of the wrong family must be rejected
@@ -173,6 +179,15 @@ if command -v php >/dev/null; then
   assert_eq "$tricky" "$(php -r "echo $(php_literal "$tricky");")" "php_literal round-trips through php"
 fi
 
+# Short-open-tag scan warns only for <? tags, not <?php, <?= or <?xml.
+short_dir=$(mktemp -d)
+printf '<? echo 1;\n' >"$short_dir/legacy.php"
+printf '<?php echo 1;\n' >"$short_dir/normal.php"
+printf '<?= $x ?>\n' >"$short_dir/echo.php"
+printf '<?xml version="1.0"?>\n' >"$short_dir/xml.php"
+assert_eq "$short_dir/legacy.php" "$(short_open_tag_scan "$short_dir")"
+rm -rf "$short_dir"
+
 # Shared prompt wrappers. The validator receives the candidate as its only argument; ask_valid must not
 # shadow the caller's variable (the first version did, which made a valid hostname loop forever at EOF).
 host=""
@@ -187,6 +202,23 @@ assert_eq my_db "$dbname" "ask_db_identifier accepts a valid name"
 dbuser=""
 ask_db_username "User: " dbuser <<<'my_user'
 assert_eq my_user "$dbuser" "ask_db_username accepts a valid name"
+
+# New installs default to a random prefix; Enter accepts it, and wp_ or a custom prefix can still be chosen.
+generated_prefix=$(generate_table_prefix)
+[[ "$generated_prefix" =~ ^wp_[0-9a-f]{8}_$ ]] || fail "generated table prefix shape: $generated_prefix"
+prefix=""
+ask_table_prefix "Prefix: " prefix <<<'' >/dev/null
+[[ "$prefix" =~ ^wp_[0-9a-f]{8}_$ ]] || fail "ask_table_prefix did not accept generated default: $prefix"
+ask_table_prefix "Prefix: " prefix <<<'wp_' >/dev/null
+assert_eq wp_ "$prefix" "ask_table_prefix accepts wp_"
+ask_table_prefix "Prefix: " prefix <<<$'bad-prefix\ncustom_wp_' >/dev/null 2>&1
+assert_eq custom_wp_ "$prefix" "ask_table_prefix rejects invalid then accepts custom"
+tmp_wpconfig=$(mktemp)
+printf "<?php\n// \$table_prefix = 'commented_';';\n\$table_prefix = 'custom_wp_';\n" >"$tmp_wpconfig"
+assert_eq custom_wp_ "$(wp_config_table_prefix "$tmp_wpconfig")" "wp_config_table_prefix reads active assignment"
+printf "<?php\n// \$table_prefix = 'commented_';\n" >"$tmp_wpconfig"
+assert_exit_code 1 wp_config_table_prefix "$tmp_wpconfig"
+rm -f "$tmp_wpconfig"
 ( declare -A domains=([production]=example.com [staging]=stg.example.com [development]=dev.example.com); check_unique_domains )
 if ( declare -A domains=([production]=example.com [staging]=example.com [development]=dev.example.com); check_unique_domains ) 2>/dev/null; then
   fail "check_unique_domains must reject a duplicate environment"

@@ -39,13 +39,14 @@ servers use `localhost` accounts; external servers use the recorded host/port an
 A new root-only `/root/lamp-setup-*` directory (`0700`) is created with `secrets-update.log`,
 `credentials.txt`, `previous/` backups, and the complete bundle:
 
-- `wp-config.php`, `wp-secrets.php`, `.htaccess*` files;
+- `wp-config.php` (preserving the existing `$table_prefix` from the live site), `wp-secrets.php`,
+  `.htaccess*` files;
 - `deploy-config.php`, `deploy.php`, and `.htpasswd`;
 - paired `/etc/lyquix/site-auth/<staging|development domain>.env` files.
 
 The bundle is validated before MySQL is touched: every generated file must be a regular `0600`
-non-empty file, the PHP files are linted with `php -l`, and encrypted database values are
-decrypted back to the entered plaintext. WordPress salts are fetched fresh on every run, so
+non-empty file, the PHP files are linted with `php -l`, the generated `$table_prefix` must match
+the existing live site, and encrypted database values are decrypted back to the entered plaintext. WordPress salts are fetched fresh on every run, so
 existing WordPress logins are invalidated; deploy tokens and Basic-auth credentials are regenerated
 too. Secrets never appear on command lines or in the log.
 

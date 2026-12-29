@@ -70,6 +70,9 @@ for step in read_old_credentials generate_secret_files validate_bundle rotate_an
 (( $(pos generate_secret_files) < $(pos validate_bundle) )) || fail "bundle must be validated after generation"
 (( $(pos validate_bundle) < $(pos rotate_and_install) )) || fail "MySQL must be touched only after validation"
 
+# Existing custom table prefixes are read from the live wp-config.php files and preserved.
+assert_contains "$script" 'sites_read_live_table_prefix "$domain"'
+assert_contains "$script" 'generated wp-config.php did not preserve the existing WordPress table prefix'
 # Generated files come from the shared sites templates/renderer, so the installer and this rerun script cannot drift apart.
 for name in wp-secrets.php wp-config.php deploy-config.php htaccess.base htaccess.404 htaccess.redirects htaccess.development htaccess.staging htaccess.production; do
   assert_contains "$sites_module" "$name.tpl"
@@ -242,7 +245,13 @@ make_world() {
     mkdir -p "$SITE_ROOT/$domain_env/public_html"
     for f in "${SITE_FILES[@]}"; do
       [[ "$f" == .htpasswd ]] && dest="$SITE_ROOT/$domain_env/.htpasswd" || dest="$SITE_ROOT/$domain_env/public_html/$f"
-      if [[ "$f" == wp-secrets.php ]]; then cp "$W/old-wp-secrets.php" "$dest"; else printf 'OLD %s %s\n' "$domain_env" "$f" >"$dest"; fi
+      if [[ "$f" == wp-secrets.php ]]; then
+        cp "$W/old-wp-secrets.php" "$dest"
+      elif [[ "$f" == wp-config.php ]]; then
+        printf "<?php\n// OLD %s wp-config.php\n\$table_prefix = 'custom_wp_';\n" "$domain_env" >"$dest"
+      else
+        printf 'OLD %s %s\n' "$domain_env" "$f" >"$dest"
+      fi
       chmod 440 "$dest"
     done
   done
@@ -314,8 +323,9 @@ for d in example.com stg.example.com dev.example.org; do
     cmp -s "$SETUP_DIR/$f" "$SITE_ROOT/$d/public_html/$f" || fail "content differs: $d/$f"
   done
   assert_file_mode "$SITE_ROOT/$d/.htpasswd" 640
-  assert_eq "OLD $d wp-config.php" "$(<"$SETUP_DIR/previous/$d/wp-config.php")" "previous file saved for $d"
+  assert_contains "$(<"$SETUP_DIR/previous/$d/wp-config.php")" "OLD $d wp-config.php"
 done
+assert_contains "$(<"$SETUP_DIR/wp-config.php")" "\$table_prefix = 'custom_wp_';"
 assert_file_mode "$SETUP_DIR/previous/example.com" 700
 no_leftovers
 secrets=$(<"$SETUP_DIR/wp-secrets.php")

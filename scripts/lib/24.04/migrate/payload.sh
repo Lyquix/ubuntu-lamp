@@ -234,7 +234,7 @@ _migrate_payload_collect_group() { # GROUP
 # Discover all site groups and populate the SITE_* payload arrays.
 _migrate_payload_collect_sites() {
   local group vhost target records=""
-  SITE_GROUP_WORDPRESS=() SITE_GROUP_SALT=()
+  SITE_GROUP_WORDPRESS=() SITE_GROUP_TABLE_PREFIX=() SITE_GROUP_SALT=()
   SITE_ENV_DBNAME=() SITE_ENV_DBUSER=() SITE_ENV_DBPASS=() SITE_ENV_DBHOST=()
   SITE_GROUP_DEPLOY_ENABLED=() SITE_GROUP_DEPLOY_REPO=() SITE_GROUP_DEPLOY_DISABLED=()
   SITE_ENV_DEPLOY_BRANCH=() SITE_ENV_DEPLOY_TOKEN=()
@@ -439,6 +439,11 @@ _migrate_payload_write() { # FILE ROTATE SOURCE_PATHS
     migrate_payload_add "$file" "SITE_GROUP_ENVIRONMENTS:$group" "${SITE_GROUP_ENVIRONMENTS[$group]:-}" || return 1
     migrate_payload_add "$file" "SITE_GROUP_CANONICAL:$group" "${SITE_GROUP_CANONICAL[$group]:-}" || return 1
     migrate_payload_add "$file" "SITE_GROUP_WORDPRESS:$group" "${SITE_GROUP_WORDPRESS[$group]:-0}" || return 1
+    if [[ "${SITE_GROUP_WORDPRESS[$group]:-0}" == 1 ]]; then
+      [[ -n "${SITE_GROUP_TABLE_PREFIX[$group]:-}" ]] \
+        || { log_error "migration: missing WordPress table prefix for $group"; return 1; }
+      migrate_payload_add "$file" "SITE_GROUP_TABLE_PREFIX:$group" "${SITE_GROUP_TABLE_PREFIX[$group]}" || return 1
+    fi
     migrate_payload_add "$file" "SITE_GROUP_DEPLOY_ENABLED:$group" "${SITE_GROUP_DEPLOY_ENABLED[$group]:-0}" || return 1
     migrate_payload_add "$file" "SITE_GROUP_DEPLOY_DISABLED:$group" "${SITE_GROUP_DEPLOY_DISABLED[$group]:-false}" || return 1
     for name in SITE_GROUP_DEPLOY_REPO SITE_GROUP_HTUSER; do
@@ -537,6 +542,10 @@ _migrate_payload_load_site() { # GROUP
   SITE_GROUP_CANONICAL["$group"]=$REPLY
   _migrate_payload_field "SITE_GROUP_WORDPRESS:$group" "$flag" || return 1
   SITE_GROUP_WORDPRESS["$group"]=$REPLY
+  name="optional"
+  [[ "${SITE_GROUP_WORDPRESS[$group]}" == 0 ]] || name=""
+  _migrate_payload_field "SITE_GROUP_TABLE_PREFIX:$group" '^[A-Za-z0-9_]{1,64}$' "$name" || return 1
+  [[ -z "$REPLY" ]] || SITE_GROUP_TABLE_PREFIX["$group"]=$REPLY
   _migrate_payload_field "SITE_GROUP_DEPLOY_ENABLED:$group" "$flag" || return 1
   SITE_GROUP_DEPLOY_ENABLED["$group"]=$REPLY
   _migrate_payload_field "SITE_GROUP_DEPLOY_DISABLED:$group" '^(true|false)$' optional || return 1
@@ -641,7 +650,7 @@ _migrate_payload_load_access() {
 migrate_payload_load_arrays() {
   local group flag='^[01]$' text='^[^[:cntrl:]]+$'
   SITE_GROUPS=()
-  SITE_GROUP_ENVIRONMENTS=() SITE_GROUP_CANONICAL=() SITE_GROUP_WORDPRESS=() SITE_GROUP_SALT=()
+  SITE_GROUP_ENVIRONMENTS=() SITE_GROUP_CANONICAL=() SITE_GROUP_WORDPRESS=() SITE_GROUP_TABLE_PREFIX=() SITE_GROUP_SALT=()
   SITE_GROUP_DEPLOY_ENABLED=() SITE_GROUP_DEPLOY_REPO=() SITE_GROUP_DEPLOY_DISABLED=()
   SITE_GROUP_HTUSER=() SITE_GROUP_HTPASS=()
   SITE_ENV_DOMAIN=() SITE_ENV_DOCROOT=()

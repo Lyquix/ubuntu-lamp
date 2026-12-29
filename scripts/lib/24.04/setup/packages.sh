@@ -66,10 +66,10 @@ ENGINE_DRY_RUN=${ENGINE_DRY_RUN:-1}
 
 # Package groups mirroring the installer package lists. Keep these quoted array
 # literals in sync with the installer stages (utilities, Apache, PHP, MySQL).
-PACKAGES_UTILITIES=("curl" "vim" "openssl" "git" "htop" "nload" "nethogs" "zip" "unzip" "mysqltuner" "psmisc" "memcached" "redis-server" "redis-tools" "fail2ban" "software-properties-common" "goaccess")
+PACKAGES_UTILITIES=("curl" "vim" "openssl" "git" "rsync" "htop" "nload" "nethogs" "zip" "unzip" "mysqltuner" "psmisc" "memcached" "redis-server" "redis-tools" "fail2ban" "software-properties-common" "goaccess")
 PACKAGES_UNATTENDED_UPGRADES=("unattended-upgrades")
 PACKAGES_APACHE=("apache2" "apachetop" "libapache2-mod-security2")
-PACKAGES_PHP=("imagemagick" "php${PHP_VERSION}-common" "php${PHP_VERSION}-gd" "php${PHP_VERSION}-mysql" "php${PHP_VERSION}-mysqli" "php${PHP_VERSION}-cli" "php${PHP_VERSION}-fpm" "php${PHP_VERSION}-zip" "php-imagick" "php${PHP_VERSION}-curl" "php${PHP_VERSION}-mbstring" "php${PHP_VERSION}-bcmath" "php${PHP_VERSION}-xml" "php${PHP_VERSION}-soap" "php${PHP_VERSION}-intl" "php-apcu" "php${PHP_VERSION}-memcached" "php${PHP_VERSION}-redis" "composer")
+PACKAGES_PHP=("imagemagick" "php${PHP_VERSION}-common" "php${PHP_VERSION}-gd" "php${PHP_VERSION}-mysql" "php${PHP_VERSION}-cli" "php${PHP_VERSION}-fpm" "php${PHP_VERSION}-zip" "php-imagick" "php${PHP_VERSION}-curl" "php${PHP_VERSION}-mbstring" "php${PHP_VERSION}-bcmath" "php${PHP_VERSION}-xml" "php${PHP_VERSION}-soap" "php${PHP_VERSION}-intl" "php-apcu" "php${PHP_VERSION}-memcached" "php${PHP_VERSION}-redis" "composer")
 PACKAGES_MYSQL_CLIENT=("mysql-client")
 PACKAGES_MYSQL_SERVER=("mysql-server")
 PACKAGES_TAILSCALE=("tailscale")

@@ -20,6 +20,9 @@ sudo site-setup.sh
 - Main domain, canonical production hostname (existing choice detected when present, otherwise
   choose bare domain or `www.<domain>`), and staging/development domains (suggested
   `stg.<domain>` and `dev.<domain>`).
+- WordPress table prefix (WordPress mode only): a random `wp_<8 hex>_` prefix is offered as the
+  default; press Enter to accept it, or enter `wp_` or a custom prefix (letters, digits and
+  underscores).
 - Database name, user and password for each of production, staging and development. Names and
   passwords are validated; passwords are read without echo and repeated.
 - Git repository URL and the branch used by each environment.
@@ -35,9 +38,9 @@ servers use `localhost` accounts; external servers use the recorded host/port an
 
 - `/etc/lyquix/features.env` controls whether WordPress files are generated. A missing file means
   WordPress is enabled.
-- With WordPress: `wp-config.php`, `wp-secrets.php`, WordPress `.htaccess*` files, fresh WordPress
-  salts and a Basic-auth `.htpasswd` are generated; `/etc/lyquix/site-auth/<domain>.env` is written
-  for staging and development.
+- With WordPress: `wp-config.php` (with the chosen table prefix), `wp-secrets.php`, WordPress
+  `.htaccess*` files, fresh WordPress salts and a Basic-auth `.htpasswd` are generated;
+  `/etc/lyquix/site-auth/<domain>.env` is written for staging and development.
 - Without WordPress: no salts, `wp-config.php` or `wp-secrets.php` are generated; the sites get
   the generic `.htaccess`, and the run refuses before changing anything if a target site already
   has `public_html/wp-config.php`.

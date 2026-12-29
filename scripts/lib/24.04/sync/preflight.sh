@@ -392,6 +392,21 @@ sync_preflight() {
     fi
     DB_NAME[$env]=$db
   done
+  # A custom WordPress table prefix must match on both environments: the copy overwrites the target
+  # wp-config.php and the imported tables keep the source prefix, so a mismatch would break the target.
+  local source_prefix="" target_prefix="" prefix
+  for env in "$SOURCE_ENV" "$TARGET_ENV"; do
+    file="${SITE_DIR[$env]}/public_html/wp-config.php"
+    [[ -e "$file" || -L "$file" ]] || continue
+    [[ -f "$file" && ! -L "$file" ]] || die "unsafe WordPress config for $env: $file"
+    if ! prefix=$(wp_config_table_prefix "$file"); then
+      die "cannot read a valid WordPress table prefix for $env from $file"
+    fi
+    if [[ "$env" == "$SOURCE_ENV" ]]; then source_prefix=$prefix; else target_prefix=$prefix; fi
+  done
+  if [[ -n "$source_prefix" && -n "$target_prefix" && "$source_prefix" != "$target_prefix" ]]; then
+    die "WordPress table prefixes differ between $SOURCE_ENV ($source_prefix) and $TARGET_ENV ($target_prefix); align wp-config.php before syncing"
+  fi
   if [[ -f "$target_public/wp-config.php" ]]; then
     command -v wp >/dev/null 2>&1 || die "WP-CLI (wp) is required to rewrite WordPress URLs but was not found"
     WP_BIN=$(command -v wp)

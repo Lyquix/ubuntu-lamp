@@ -444,7 +444,7 @@ assert_eq '' "$clean_out" "clean modsecurity_check reported drift"
 run_modsec_apply modsecurity_apply >/dev/null || fail "idempotent modsecurity_apply failed"
 assert_not_contains "$(<"$mod_log")" 'apachectl configtest'
 assert_not_contains "$(<"$mod_log")" 'systemctl reload apache2'
-assert_contains "$(<"$mod_dl")" 'coreruleset-4.31.0-minimal.tar.gz'
+assert_eq '' "$(<"$mod_dl")" "unchanged ModSecurity update downloaded CRS/plugin again"
 
 # Idempotent rerun keeps the original .orig backup.
 run_modsec_apply >/dev/null || fail "second modsecurity_apply_fresh failed"

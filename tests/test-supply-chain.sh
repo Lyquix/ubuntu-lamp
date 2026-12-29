@@ -49,6 +49,15 @@ assert_not_contains "$modsecurity_sh" 'wget '
 assert_not_contains "$modsecurity_sh" '/tmp/coreruleset'
 assert_not_contains "$modsecurity_sh" 'rm -rf /etc/modsecurity/rules"'
 
+# WP-CLI is pinned to one release and verified against the upstream-published SHA-256.
+wpcli_sh=$(<scripts/lib/24.04/setup/wpcli.sh)
+assert_contains "$wpcli_sh" 'WPCLI_VERSION:=3.0.1'
+assert_contains "$wpcli_sh" 'WPCLI_SHA256:=9fa301a5a49818abc77f5a0c70656978487cefc53150c1abc3ac2562d733a161'
+assert_contains "$wpcli_sh" 'https://github.com/wp-cli/wp-cli/releases/download/v${WPCLI_VERSION}/wp-cli-${WPCLI_VERSION}.phar'
+assert_contains "$wpcli_sh" 'download_verified "$WPCLI_URL" "$tmp/wp" "$WPCLI_SHA256"'
+assert_not_contains "$wpcli_sh" 'raw.githubusercontent.com/wp-cli'
+assert_not_contains "$wpcli_sh" 'wp-cli/builds'
+
 # Only the trusted php-git-deploy script may be fetched from master for
 # execution; the launcher's ubuntu-lamp archive comes from a validated vX.Y.Z
 # tag, and the bad-bot blocker intentionally consumes upstream data-only lists
@@ -144,6 +153,29 @@ backup=$(ls -d "$work"/etc/rules.bak.* | grep -v '\.setup$')
 assert_eq 'local rule' "$(<"$backup/LOCAL.conf")" "old rules backed up"
 assert_eq 'local setup' "$(<"$backup.setup")" "old setup backed up"
 assert_eq 0 "$(ls -d "$work"/etc/.rules-new.* 2>/dev/null | wc -l)" "staging leftovers"
+
+# Same installed CRS/plugin versions are a no-op: no network download and no new timestamped backup.
+assert_eq '4.31.0' "$(<"$work/etc/.lyquix-crs-version")" "CRS version marker"
+assert_eq '1.2.0' "$(<"$work/etc/.lyquix-crs-plugin-version")" "CRS plugin version marker"
+backup_count_before=$(find "$work/etc" -maxdepth 1 -name 'rules.bak.*' | wc -l)
+: >"$work/dl.log"
+run_crs ok || fail "cached CRS rerun failed"
+assert_eq '' "$(<"$work/dl.log")" "same-version CRS/plugin rerun downloaded again"
+assert_eq "$backup_count_before" "$(find "$work/etc" -maxdepth 1 -name 'rules.bak.*' | wc -l)" "cached rerun created a new backup"
+
+# Updating to a different version replaces the old set and prunes older timestamped backups.
+printf 'old backup\n' >"$work/etc/old-marker"
+mkdir -p "$work/etc/rules.bak.20000101000000"
+printf 'old rule\n' >"$work/etc/rules.bak.20000101000000/LOCAL.conf"
+printf 'old setup\n' >"$work/etc/rules.bak.20000101000000.setup"
+printf '4.30.0\n' >"$work/etc/.lyquix-crs-version"
+: >"$work/dl.log"
+run_crs ok || fail "CRS version update failed"
+grep -q 'coreruleset-4.31.0-minimal.tar.gz' "$work/dl.log" || fail "changed CRS version was not downloaded"
+[[ ! -e "$work/etc/rules.bak.20000101000000" ]] || fail "old rules backup was not pruned"
+[[ ! -e "$work/etc/rules.bak.20000101000000.setup" ]] || fail "old setup backup was not pruned"
+assert_eq 1 "$(find "$work/etc" -maxdepth 1 -name 'rules.bak.*' ! -name '*.setup' | wc -l)" "only the newest backup should remain"
+assert_eq '4.31.0' "$(<"$work/etc/.lyquix-crs-version")" "updated CRS version marker"
 
 seed
 # Download failure must abort before touching the active rules or setup; the

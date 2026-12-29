@@ -121,6 +121,30 @@ _expiry_date() {
     date -d "$enddate" "+%Y-%m-%d" 2>/dev/null || echo "unknown"
 }
 
+# --- Discover active certificates from Apache vhosts ------------------------
+# Restrict discovery to certificates actually referenced by enabled vhosts.
+# A lineage that exists only under /etc/letsencrypt (for example a removed
+# site) is not renewed: it cannot serve traffic and renewing it wastes ACME
+# attempts. Only SSLCertificateFile is inspected, and only paths under
+# /etc/letsencrypt/live are recognized; certificates configured through
+# variables or files outside sites-enabled are not discovered.
+#
+# Discovery runs before finding the production log path: on a fresh server
+# cron can start this script before any certificate exists, and that must be a
+# quiet successful no-op rather than a missing-log error.
+
+SITES_ENABLED_DIR="${SITES_ENABLED_DIR:-/etc/apache2/sites-enabled}"
+mapfile -t cert_names < <(
+    grep -hE '^[[:space:]]*SSLCertificateFile[[:space:]]' "$SITES_ENABLED_DIR"/*.conf 2>/dev/null \
+        | grep -o '/etc/letsencrypt/live/[^/]*' \
+        | sed 's|/etc/letsencrypt/live/||' \
+        | sort -u
+)
+
+# No managed certificate on this server: nothing to renew and no log block to
+# write. This is a successful no-op, not an error.
+[[ ${#cert_names[@]} -eq 0 ]] && exit 0
+
 # --- Auto-detect log path from the production Apache vhost ------------------
 # Finds the vhost containing 'SetEnv WPCONFIG_ENVNAME production' and places
 # certbot-renew.log in the same directory as its CustomLog file.
@@ -131,7 +155,6 @@ _expiry_date() {
 # if it has no CustomLog, LOG_FILE stays empty and the run fails below before any
 # certificate is touched.
 
-SITES_ENABLED_DIR="${SITES_ENABLED_DIR:-/etc/apache2/sites-enabled}"
 LOG_FILE=""
 if log_dir=$(find_production_log_dir "$SITES_ENABLED_DIR"); then
     LOG_FILE="$log_dir/certbot-renew.log"
@@ -140,33 +163,14 @@ fi
 # Fail closed: without a log destination there is no way to report a renewal
 # failure, so do not start certbot. stderr is the only output of this script.
 if [[ -z "$LOG_FILE" ]]; then
-    echo "ERROR: Cannot determine log path. No vhost with 'SetEnv WPCONFIG_ENVNAME production' found in /etc/apache2/sites-enabled/." >&2
+    echo "ERROR: Cannot determine log path. No vhost with 'SetEnv WPCONFIG_ENVNAME production' found in $SITES_ENABLED_DIR." >&2
     exit 1
 fi
-
-# --- Discover active certificates from Apache vhosts ------------------------
-# Restrict discovery to certificates actually referenced by enabled vhosts.
-# A lineage that exists only under /etc/letsencrypt (for example a removed
-# site) is not renewed: it cannot serve traffic and renewing it wastes ACME
-# attempts. Only SSLCertificateFile is inspected, and only paths under
-# /etc/letsencrypt/live are recognized; certificates configured through
-# variables or files outside sites-enabled are not discovered.
 
 mkdir -p "$(dirname "$LOG_FILE")"
 # The vhost log directory normally already exists. If it cannot be created, the
 # append redirection at the end of this script fails before the group runs, so
 # no certificate action is attempted without a log destination.
-
-mapfile -t cert_names < <(
-    grep -hE '^[[:space:]]*SSLCertificateFile[[:space:]]' /etc/apache2/sites-enabled/*.conf 2>/dev/null \
-        | grep -o '/etc/letsencrypt/live/[^/]*' \
-        | sed 's|/etc/letsencrypt/live/||' \
-        | sort -u
-)
-
-# No managed certificate on this server: nothing to renew and no log block to
-# write. This is a successful no-op, not an error.
-[[ ${#cert_names[@]} -eq 0 ]] && exit 0
 
 # --- Main run ----------------------------------------------------------------
 # One timestamp and status for the whole block. overall_status starts ok and is

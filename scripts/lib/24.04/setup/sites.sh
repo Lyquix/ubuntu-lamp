@@ -27,6 +27,7 @@
 # discovers and preserves live ciphertexts, salts, tokens, Basic-auth values and
 # deploy-config DISABLED state):
 #   SITE_GROUP_WORDPRESS[group]          0|1
+#   SITE_GROUP_TABLE_PREFIX[group]       WordPress table prefix (preserved in update mode)
 #   SITE_ENV_DBNAME/DBUSER/DBPASS/DBHOST[group:env]
 #   SITE_GROUP_SALT[group:AUTH_KEY]...   encrypted WordPress salts
 #   SITE_GROUP_DEPLOY_ENABLED[group]     0|1
@@ -90,6 +91,7 @@ SITES_SSL_VHOSTS=()
 SITES_SSL_UNPAIRED=()
 declare -g -A SITES_SSL_BASE_VHOST=() SITES_SSL_GROUP_ENV=() SITES_SSL_TARGET=()
 
+declare -g -A SITE_GROUP_TABLE_PREFIX=()
 declare -g -A SITE_ENV_DBNAME=() SITE_ENV_DBUSER=() SITE_ENV_DBPASS=() SITE_ENV_DBHOST=()
 declare -g -A SITE_GROUP_SALT=()
 declare -g -A SITE_GROUP_DEPLOY_ENABLED=() SITE_GROUP_DEPLOY_REPO=() SITE_GROUP_DEPLOY_DISABLED=()
@@ -781,7 +783,7 @@ sites_certbot_ssl_vhosts() {
     if [[ -n "$best_path" && "$tied" == 0 ]]; then
       SITES_SSL_VHOSTS+=("$ssl_enabled")
       SITES_SSL_BASE_VHOST["$ssl_enabled"]=${base_target[$best_path]:-$best_path}
-      SITES_SSL_GROUP_ENV["$ssl_enabled"]=${base_group_env[$best_path]:-$base_key[$best_path]}
+      SITES_SSL_GROUP_ENV["$ssl_enabled"]=${base_group_env[$best_path]:-${base_key[$best_path]}}
       SITES_SSL_TARGET["$ssl_enabled"]=${_SITES_SCAN_TARGET[$i]}
     else
       SITES_SSL_UNPAIRED+=("$ssl_enabled")
@@ -834,6 +836,7 @@ _sites_expected_vhost() { # OUTFILE GROUP ENV SSL(0|1)
       printf '\tErrorLog %s/logs/error.log\n' "$site_dir"
       printf '\tCustomLog %s/logs/access.log combined\n' "$site_dir"
       printf '\tSetEnv WPCONFIG_ENVNAME production\n'
+      printf '\tSetEnvIf Request_URI "^" WPCONFIG_ENVNAME=production\n'
       printf '\tIncludeOptional /etc/apache2/conf-available/maintenance.conf\n'
       printf '\tSetEnv WPCONFIG_CANONICAL_HOST %s\n' "$canonical"
     else
@@ -1083,6 +1086,38 @@ _sites_live_file() { # GROUP BASENAME -> prints first live regular file path for
   return 1
 }
 
+# sites_read_live_table_prefix GROUP
+# Read the table prefix from every existing environment's wp-config.php for GROUP. All existing files must
+# contain a valid active prefix and agree with each other; returns 1 with an error when missing or conflicting
+# so callers never silently reset a custom prefix to wp_.
+sites_read_live_table_prefix() {
+  local group=$1 env file site_dir prefix seen=""
+  for env in production staging development; do
+    _sites_group_has_env "$group" "$env" || continue
+    site_dir=$(_sites_site_dir_for "$group" "$env")
+    if [[ ! -d "$site_dir/public_html" && -n "${SITE_ROOT:-}" ]]; then
+      site_dir="$SITE_ROOT/${SITE_ENV_DOMAIN[$group:$env]}"
+    fi
+    file="$site_dir/public_html/wp-config.php"
+    [[ -e "$file" || -L "$file" ]] || continue
+    if [[ ! -f "$file" || -L "$file" ]]; then
+      log_error "sites: unsafe wp-config.php $file"
+      return 1
+    fi
+    if ! prefix=$(wp_config_table_prefix "$file"); then
+      log_error "sites: cannot read a valid table_prefix from $file"
+      return 1
+    fi
+    if [[ -n "$seen" && "$prefix" != "$seen" ]]; then
+      log_error "sites: conflicting WordPress table prefixes for $group (${seen} vs ${prefix})"
+      return 1
+    fi
+    seen=$prefix
+  done
+  [[ -n "$seen" ]] || { log_error "sites: missing wp-config.php for $group; cannot determine table prefix"; return 1; }
+  printf '%s' "$seen"
+}
+
 # Print the first live regular non-symlink file at site root for GROUP (optional ENV filter).
 _sites_live_site_file() { # GROUP BASENAME [ENV]
   local group=$1 name=$2 only_env=${3:-} env dir
@@ -1126,6 +1161,10 @@ _sites_bundle_load_group_values() { # GROUP
   fi
 
   if [[ "${SITE_GROUP_WORDPRESS[$group]}" == 1 ]]; then
+    if ! value=$(sites_read_live_table_prefix "$group"); then
+      return 1
+    fi
+    SITE_GROUP_TABLE_PREFIX["$group"]=$value
     if file=$(_sites_live_file "$group" wp-secrets.php 2>/dev/null); then
       while IFS=$'\t' read -r k a b c; do
         if [[ "$k" == ENV ]]; then
@@ -1337,7 +1376,7 @@ sites_prepare_deploy_config() {
 
 _sites_bundle_render_to() { # BUNDLE GROUP MODE(fresh|update)
   local bundle=$1 group=$2 mode=$3
-  local key env domain salt_name
+  local key env domain salt_name table_prefix
   local -a salt_args=()
   if [[ ! "$group" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
     log_error "sites_bundle_render: unsafe site id '$group'"
@@ -1393,6 +1432,19 @@ _sites_bundle_render_to() { # BUNDLE GROUP MODE(fresh|update)
       log_error "sites_bundle_render: missing wp-secrets.php template"
       return 1
     fi
+    table_prefix=${SITE_GROUP_TABLE_PREFIX[$group]:-}
+    if [[ -z "$table_prefix" ]]; then
+      if [[ "$mode" == update ]]; then
+        table_prefix=$(sites_read_live_table_prefix "$group") || return 1
+      else
+        table_prefix=$(generate_table_prefix) || return 1
+      fi
+      SITE_GROUP_TABLE_PREFIX["$group"]=$table_prefix
+    fi
+    if ! validate_table_prefix "$table_prefix"; then
+      log_error "sites_bundle_render: invalid WordPress table prefix for $group"
+      return 1
+    fi
     render_template "$TEMPLATE_DIR/public_html/wp-secrets.php.tpl" "$bundle/wp-secrets.php" 0600 \
       PRODUCTION_DOMAIN="$prod" STAGING_DOMAIN="$stg" DEVELOPMENT_DOMAIN="$dev" \
       PRODUCTION_DBNAME="$(_sites_php_escape "${SITE_ENV_DBNAME[$group:production]}")" \
@@ -1408,7 +1460,8 @@ _sites_bundle_render_to() { # BUNDLE GROUP MODE(fresh|update)
       STAGING_DBHOST="$(_sites_php_escape "${SITE_ENV_DBHOST[$group:staging]}")" \
       DEVELOPMENT_DBHOST="$(_sites_php_escape "${SITE_ENV_DBHOST[$group:development]}")" \
       "${salt_args[@]}" || return 1
-    render_template "$TEMPLATE_DIR/public_html/wp-config.php.tpl" "$bundle/wp-config.php" 0600 || return 1
+    render_template "$TEMPLATE_DIR/public_html/wp-config.php.tpl" "$bundle/wp-config.php" 0600 \
+      TABLE_PREFIX="$table_prefix" || return 1
   fi
 
   local base_tpl=htaccess.base.tpl

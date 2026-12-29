@@ -79,7 +79,8 @@ fixture() { # ROTATE
     [TAILNET_ROOT_PASSWORD_HASH]='$6$salt$roothash' [ROOT_AUTHORIZED_KEYS]=$pubkey
     [SITE_GROUPS]="$g"$'\nstatic.org' [SITE_GROUP_COUNT]=2
     [SITE_GROUP_ENVIRONMENTS:$g]="production staging development"
-    [SITE_GROUP_CANONICAL:$g]=www.$g [SITE_GROUP_WORDPRESS:$g]=1 [SITE_GROUP_DEPLOY_ENABLED:$g]=1
+    [SITE_GROUP_CANONICAL:$g]=www.$g [SITE_GROUP_WORDPRESS:$g]=1 [SITE_GROUP_TABLE_PREFIX:$g]=custom_wp_
+    [SITE_GROUP_DEPLOY_ENABLED:$g]=1
     [SITE_GROUP_DEPLOY_REPO:$g]=git@github.com:acme/site.git [SITE_GROUP_HTUSER:$g]=example
     [SITE_GROUP_ENVIRONMENTS:static.org]="production staging development" [SITE_GROUP_WORDPRESS:static.org]=0
     [SITE_GROUP_DEPLOY_ENABLED:static.org]=0 [SITE_GROUP_HTUSER:static.org]=static
@@ -198,7 +199,8 @@ assert_eq 2 "$(wc -l <"$SALT_LOG")" "one salt download per preparation"
 # Two WordPress groups share one download; environments sharing an account share its password.
 : >"$SALT_LOG"
 fixture 1
-MIGRATE_PAYLOAD[SITE_GROUP_WORDPRESS:static.org]=1 MIGRATE_PAYLOAD[SITE_GROUP_ENVIRONMENTS:static.org]=production
+MIGRATE_PAYLOAD[SITE_GROUP_WORDPRESS:static.org]=1 MIGRATE_PAYLOAD[SITE_GROUP_TABLE_PREFIX:static.org]=static_wp_
+MIGRATE_PAYLOAD[SITE_GROUP_ENVIRONMENTS:static.org]=production
 MIGRATE_PAYLOAD[SITE_ENV_DBNAME:static.org:production]=db_static
 MIGRATE_PAYLOAD[SITE_ENV_DBUSER:static.org:production]=user_production
 migrate_payload_load_arrays
@@ -255,7 +257,7 @@ provision() { ( # NAME
   . scripts/lib/24.04/setup/packages.sh
   note() { printf '%s\n' "$*" >>"$calls"; }
   for fn in packages_update_system system_apply_fresh system_apply_unattended_upgrades apache_apply_fresh \
-    php_apply_fresh mysql_apply_fresh modsecurity_apply_fresh security_apply_image_policy sizing_compute \
+    php_apply_fresh wpcli_apply_fresh mysql_apply_fresh modsecurity_apply_fresh security_apply_image_policy sizing_compute \
     cron_apply_certbot_logrotate cron_apply_logrotate migrate_maintenance_enable a2dissite a2ensite apache2ctl \
     systemctl; do
     eval "$fn() { note $fn \"\$@\"; }"
@@ -299,7 +301,7 @@ assert_contains "$calls" 'snap install --classic certbot'
 previous=0
 for step in assets_apply packages_update_system 'packages curl' 'snap install' 'packages mysql' sizing_compute \
   system_apply_fresh system_apply_unattended_upgrades 'features 1' migrate_maintenance_enable apache_apply_fresh \
-  php_apply_fresh mysql_apply_fresh mysql_root_init 'db production' security_apply_image_policy \
+  php_apply_fresh wpcli_apply_fresh mysql_apply_fresh mysql_root_init 'db production' security_apply_image_policy \
   modsecurity_apply_fresh security_apply_fresh cron_apply_certbot_logrotate cron_apply_logrotate a2ensite; do
   at=$(line_of "$work/local/calls" "^$step")
   [[ -n "$at" ]] && (( at > previous )) || fail "step missing or out of order: $step"

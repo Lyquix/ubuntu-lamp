@@ -48,7 +48,7 @@ secrets_args=(
 for s in "${salt_names[@]}"; do secrets_args+=("$s=$(encrypt_value "salt-$s" "$key")"); done
 
 render_template templates/24.04/public_html/wp-secrets.php.tpl "$tmp/wp-secrets.php" 600 "${secrets_args[@]}"
-render_template templates/24.04/public_html/wp-config.php.tpl "$tmp/wp-config.php" 644
+render_template templates/24.04/public_html/wp-config.php.tpl "$tmp/wp-config.php" 644 TABLE_PREFIX=wp_custom_
 # Branch and repository values with quotes/backslashes must survive as PHP literals
 # These are embedded as PHP source (not as runtime secret lookups), so they go through php_literal. The values
 # deliberately mix quote styles: an apostrophe and a backslash in a shell variable is exactly the input that
@@ -77,7 +77,7 @@ assert_file_mode "$tmp/wp-secrets.php" 600
 # These duplicate the wordpress suite's checks at the template level, so a change to the template is caught
 # even if the simpler suite is not run. Values are asserted with their exact PHP syntax on purpose.
 config=$(<"$tmp/wp-config.php")
-for needle in "define('DISABLE_WP_CRON', true);" "define('FORCE_SSL_ADMIN', true);" \
+for needle in "\$table_prefix = 'wp_custom_';" "define('DISABLE_WP_CRON', true);" "define('FORCE_SSL_ADMIN', true);" \
   "define('WP_AUTO_UPDATE_CORE', 'minor');" "define('DISALLOW_FILE_EDIT', true);" \
   "define('WP_DEBUG', true);" "define('WP_DEBUG_DISPLAY', \$_WP_SECRETS['WP_DEBUG_DISPLAY']);" \
   "define('WP_DEBUG_LOG', !\$_WP_SECRETS['WP_DEBUG_DISPLAY']);"; do

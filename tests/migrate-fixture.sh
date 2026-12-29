@@ -13,6 +13,7 @@ migrate_fixture_source() { # WORK
   SITE_GROUPS=(example.com)
   SITE_GROUP_ENVIRONMENTS=([example.com]="production staging development")
   SITE_GROUP_CANONICAL=([example.com]=www.example.com) SITE_GROUP_WORDPRESS=([example.com]=1)
+  SITE_GROUP_TABLE_PREFIX=([example.com]=example_custom_)
   SITE_GROUP_DEPLOY_ENABLED=([example.com]=0) SITE_GROUP_DEPLOY_DISABLED=() SITE_GROUP_DEPLOY_REPO=()
   SITE_ENV_DEPLOY_BRANCH=() SITE_ENV_DEPLOY_TOKEN=()
   SITE_GROUP_HTUSER=([example.com]=example) SITE_GROUP_HTPASS=([example.com]=payload-secret)

@@ -23,7 +23,7 @@ cd "$(dirname "$0")/.."
 # confusing mid-test failure instead of one clear skip.
 APACHE_BIN=${APACHE_BIN:-/usr/sbin/apache2}
 APACHE_MODS=${APACHE_MODS:-/usr/lib/apache2/modules}
-mods=(mpm_event authz_core authz_host access_compat setenvif env headers reqtimeout mime dir rewrite ssl socache_shmcb)
+mods=(mpm_event authz_core authz_host access_compat setenvif env headers reqtimeout mime dir rewrite ssl socache_shmcb remoteip alias)
 ok=1
 for m in "${mods[@]}"; do [[ -f "$APACHE_MODS/mod_$m.so" ]] || ok=0; done
 for tool in curl openssl perl python3; do command -v "$tool" >/dev/null || ok=0; done
@@ -107,6 +107,10 @@ Include "$confdir/lyquix.conf"
 	SSLEngine on
 	SSLCertificateFile "$srv/cert.pem"
 	SSLCertificateKeyFile "$srv/key.pem"
+	RewriteEngine On
+	RewriteCond %{REMOTE_ADDR} ^203\\.0\\.113\\.10$
+	RewriteRule ^/remoteip$ /remoteip-trusted [R=302,L]
+	RewriteRule ^/remoteip$ /remoteip-untrusted [R=302,L]
 </VirtualHost>
 CONF
 } >"$srv/httpd.conf"
@@ -188,5 +192,77 @@ assert_not_contains "${headers,,}" 'x-xss-protection'
 long=$(python3 -c 'print("a"*9000)')
 assert_eq 414 "$(curl -sk -o /dev/null -w '%{http_code}' --max-time 10 "https://127.0.0.1:$port/$long")" "LimitRequestLine"
 assert_eq 400 "$(curl -sk -o /dev/null -w '%{http_code}' --max-time 10 -H "X-Big: $long" "https://127.0.0.1:$port/static.txt")" "LimitRequestFieldSize"
+
+# mod_remoteip is enabled in every case but only honors a forwarded header from a trusted proxy. The test
+# client is 127.0.0.1, which is not in the Cloudflare ranges, so a spoofed X-Forwarded-For must be ignored.
+location=$(curl -sk -o /dev/null -w '%{redirect_url}' --max-time 10 -H 'X-Forwarded-For: 203.0.113.10' \
+  "https://127.0.0.1:$port/remoteip")
+assert_eq "https://127.0.0.1:$port/remoteip-untrusted" "$location" "untrusted proxy header changed REMOTE_ADDR"
+
+# With the loopback test client explicitly trusted, the same header is accepted, proving the header is parsed
+# and the module is active rather than merely loaded.
+"$APACHE_BIN" -f "$srv/httpd.conf" -k stop >/dev/null 2>&1 || true
+for _ in $(seq 1 50); do [[ -f "$srv/run/apache.pid" ]] || break; sleep 0.1; done
+trusted_conf="$srv/httpd-trusted.conf"
+{ cat "$srv/httpd.conf"; printf '\nRemoteIPTrustedProxy 127.0.0.1\n'; } >"$trusted_conf"
+if ! OPENSSL_CONF="$srv/empty-openssl.cnf" "$APACHE_BIN" -f "$trusted_conf" -k start >"$srv/start-trusted.log" 2>&1; then
+  cat "$srv/start-trusted.log" >&2; fail "apache2 failed to start with a trusted test proxy"
+fi
+for _ in $(seq 1 50); do curl -sk -o /dev/null "https://127.0.0.1:$port/" && break; sleep 0.1; done
+location=$(curl -sk -o /dev/null -w '%{redirect_url}' --max-time 10 -H 'X-Forwarded-For: 203.0.113.10' \
+  "https://127.0.0.1:$port/remoteip")
+assert_eq "https://127.0.0.1:$port/remoteip-trusted" "$location" "trusted proxy header was not restored"
+"$APACHE_BIN" -f "$trusted_conf" -k stop >/dev/null 2>&1 || true
+
+# Maintenance mode runtime: SetEnvIf makes production visible during mod_rewrite (SetEnv alone is too late).
+# The "bad" vhost keeps only SetEnv to prove this test catches the original ordering bug.
+maint_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+maint_root="$srv/maintenance"
+mkdir -p "$maint_root/good" "$maint_root/bad"
+printf 'static-good\n' >"$maint_root/good/static.txt"
+printf 'static-bad\n' >"$maint_root/bad/static.txt"
+printf '<?php pragma\n' >"$maint_root/good/dynamic.php"
+printf '<?php pragma\n' >"$maint_root/bad/dynamic.php"
+printf '<html><body>maintenance-fixture</body></html>\n' >"$maint_root/maintenance.html"
+sed "s#/etc/lyquix/maintenance.html#$maint_root/maintenance.html#" \
+  templates/24.04/apache2/maintenance.conf.tpl >"$maint_root/maintenance.conf"
+{
+  for m in "${mods[@]}"; do echo "LoadModule ${m}_module $APACHE_MODS/mod_$m.so"; done
+  cat <<CONF
+ServerRoot "$srv"
+ServerName localhost
+PidFile "$srv/run/apache-maint.pid"
+Mutex file:$srv/run
+ErrorLog "$srv/logs/maint-error.log"
+LogLevel warn
+Listen 127.0.0.1:$maint_port
+TypesConfig /dev/null
+UseCanonicalName Off
+<VirtualHost 127.0.0.1:$maint_port>
+	ServerName good.example
+	DocumentRoot "$maint_root/good"
+	SetEnv WPCONFIG_ENVNAME production
+	SetEnvIf Request_URI "^" WPCONFIG_ENVNAME=production
+	Include "$maint_root/maintenance.conf"
+</VirtualHost>
+<VirtualHost 127.0.0.1:$maint_port>
+	ServerName bad.example
+	DocumentRoot "$maint_root/bad"
+	SetEnv WPCONFIG_ENVNAME production
+	Include "$maint_root/maintenance.conf"
+</VirtualHost>
+CONF
+} >"$maint_root/httpd.conf"
+assert_exit_code 0 "$APACHE_BIN" -t -f "$maint_root/httpd.conf" >/dev/null 2>&1
+if ! "$APACHE_BIN" -f "$maint_root/httpd.conf" -k start >"$maint_root/start.log" 2>&1; then
+  cat "$maint_root/start.log" >&2; fail "apache2 failed to start for maintenance runtime check"
+fi
+for _ in $(seq 1 50); do curl -s -o /dev/null -H 'Host: good.example' "http://127.0.0.1:$maint_port/static.txt" && break; sleep 0.1; done
+assert_eq "503" "$(curl -s -o "$maint_root/body" -w '%{http_code}' --max-time 10 -H 'Host: good.example' "http://127.0.0.1:$maint_port/missing")" "SetEnvIf production maintenance 503"
+assert_contains "$(<"$maint_root/body")" 'maintenance-fixture'
+assert_eq "200" "$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 -H 'Host: good.example' "http://127.0.0.1:$maint_port/static.txt")" "static file stays available in maintenance"
+assert_eq "503" "$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 -H 'Host: good.example' "http://127.0.0.1:$maint_port/dynamic.php")" "dynamic PHP route gets maintenance"
+assert_eq "404" "$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 -H 'Host: bad.example' "http://127.0.0.1:$maint_port/missing")" "SetEnv alone must not satisfy maintenance rewrite"
+"$APACHE_BIN" -f "$maint_root/httpd.conf" -k stop >/dev/null 2>&1 || true
 
 echo "PASS: apache runtime hardening"

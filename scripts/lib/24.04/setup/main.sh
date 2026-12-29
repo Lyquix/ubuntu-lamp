@@ -124,7 +124,7 @@ warn_later() { log_error "$*"; WARNINGS+=("$*"); }
 # for this host release; libraries, PHP helpers and templates are installed as root-owned 0644 data (read-only
 # shared code) under their workflow directories, and the sbin utilities as root-owned 0750 so only root can execute them.
 ENGINE_DRY_RUN=0
-for setup_module in assets packages system apache php mysql modsecurity security cron sites; do
+for setup_module in assets packages system apache php wpcli mysql modsecurity security cron sites; do
   setup_module_src=$(resolve_asset "$LYQUIX_ASSET_ROOT" scripts/lib "setup/${setup_module}.sh" "$LYQUIX_UBUNTU_RELEASE") \
     || die "cannot resolve setup/${setup_module}.sh"
   # shellcheck source=/dev/null
@@ -407,6 +407,9 @@ packages_install_missing "${PACKAGES_PHP[@]}" || die "cannot install PHP package
 # the fresh installer used.
 php_apply_fresh || die "cannot configure PHP"
 
+# Install the pinned WP-CLI phar after PHP and curl are available; it is used by site-sync.sh and operators.
+wpcli_apply_fresh || die "cannot install WP-CLI"
+
 #
 #  ▄▄▄▄▄▄▄ ▄▄▄▄▄▄▄▄▄   ▄▄▄▄    ▄▄▄▄▄▄▄   ▄▄▄▄▄▄▄     ▄▄▄▄▄▄
 # █████▀▀▀ ▀▀▀███▀▀▀ ▄██▀▀██▄ ███▀▀▀▀▀  ███▀▀▀▀▀   ▄███▀▀▀▀
@@ -553,6 +556,14 @@ fi
 SITE_GROUP_WORDPRESS["$domain"]=$CONFIGURE_WORDPRESS
 
 if (( CONFIGURE_WORDPRESS )); then
+	# A new installation defaults to a random table prefix; the operator can accept it, enter a custom prefix,
+	# or deliberately choose the WordPress default wp_.
+	printf $DIVIDER
+	echo "WORDPRESS TABLE PREFIX"
+	table_prefix=""
+	ask_table_prefix "WordPress table prefix: " table_prefix || die "cannot read the WordPress table prefix"
+	SITE_GROUP_TABLE_PREFIX["$domain"]=$table_prefix
+
 	# wp-secrets.php inputs: download and encrypt the WordPress salts through the shared sites helper.
 	printf $DIVIDER
 	echo "Create $SETUP_DIR/$domain/wp-secrets.php file"

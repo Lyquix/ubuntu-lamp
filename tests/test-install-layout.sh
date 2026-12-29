@@ -94,7 +94,8 @@ for asset in \
   scripts/lib/24.04/setup/tailnet.sh scripts/lib/24.04/setup/firewall.sh \
   scripts/lib/24.04/wp/wp-cli-bootstrap.php scripts/lib/24.04/wp/wp-cron-detect.php \
   scripts/lib/24.04/setup/packages.sh scripts/lib/24.04/setup/assets.sh scripts/lib/24.04/setup/system.sh \
-  scripts/lib/24.04/setup/apache.sh scripts/lib/24.04/setup/php.sh scripts/lib/24.04/setup/mysql.sh \
+  scripts/lib/24.04/setup/apache.sh scripts/lib/24.04/setup/php.sh scripts/lib/24.04/setup/wpcli.sh \
+  scripts/lib/24.04/setup/mysql.sh \
   scripts/lib/24.04/setup/modsecurity.sh scripts/lib/24.04/setup/security.sh \
   scripts/lib/24.04/setup/cron.sh scripts/lib/24.04/setup/sites.sh \
   scripts/lib/24.04/update/main.sh scripts/lib/24.04/update/converge.sh \

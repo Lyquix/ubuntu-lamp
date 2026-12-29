@@ -47,7 +47,7 @@ render_template templates/24.04/public_html/htaccess.redirects.tpl "$out/htacces
 render_template templates/24.04/public_html/htaccess.production.tpl "$out/htaccess.production" 0600 PRODUCTION_CANONICAL=www.example.com
 render_template templates/24.04/public_html/htaccess.staging.tpl "$out/htaccess.staging" 0600 STAGING_DOMAIN=stg.example.com
 render_template templates/24.04/public_html/htaccess.development.tpl "$out/htaccess.development" 0600 DEVELOPMENT_DOMAIN=dev.example.com
-render_template templates/24.04/public_html/wp-config.php.tpl "$out/wp-config.php" 0600
+render_template templates/24.04/public_html/wp-config.php.tpl "$out/wp-config.php" 0600 TABLE_PREFIX=wp_custom_
 # Dummy key/IV in the exact hex widths the template expects (32-byte key, 16-byte IV). They are constants, not
 # random, because the golden must be reproducible; the template only embeds them, it does not derive anything.
 render_template templates/24.04/apache2/secrets.conf.tpl "$out/secrets.conf" 0600 \

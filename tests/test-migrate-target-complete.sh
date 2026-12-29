@@ -236,7 +236,8 @@ fixture() { # NAME MYSQL_MODE
     [MYSQL_CNF_HOST]=db.example.net [MYSQL_CNF_PORT]=3307 [MYSQL_CNF_USER]=root [MYSQL_CNF_PASSWORD]=S3cret-admin
     [SITE_GROUPS]="$g"$'\nstatic.org' [SITE_GROUP_COUNT]=2
     [SITE_GROUP_ENVIRONMENTS:$g]="production staging development"
-    [SITE_GROUP_CANONICAL:$g]=www.$g [SITE_GROUP_WORDPRESS:$g]=1 [SITE_GROUP_DEPLOY_ENABLED:$g]=1
+    [SITE_GROUP_CANONICAL:$g]=www.$g [SITE_GROUP_WORDPRESS:$g]=1 [SITE_GROUP_TABLE_PREFIX:$g]=custom_wp_
+    [SITE_GROUP_DEPLOY_ENABLED:$g]=1
     [SITE_GROUP_DEPLOY_DISABLED:$g]=true
     [SITE_GROUP_DEPLOY_REPO:$g]=git@github.com:acme/site.git [SITE_GROUP_HTUSER:$g]=example
     [SITE_GROUP_HTPASS:$g]=S3cret-basic
@@ -385,6 +386,7 @@ assert_file_mode "$root/srv/www/static.org/public_html/.htaccess" 440
 assert_file_mode "$root/etc/lyquix/site-auth/stg.$g.env" 600
 assert_file_mode "$case_dir/setup/$g" 700
 assert_file_mode "$case_dir/setup/$g/wp-secrets.php" 600
+assert_contains "$(<"$root/srv/www/$g/public_html/wp-config.php")" "\$table_prefix = 'custom_wp_';"
 secrets=$(<"$root/srv/www/$g/public_html/wp-secrets.php")
 deploy=$(<"$root/srv/www/$g/public_html/deploy-config.php")
 no_secrets "$secrets$deploy"

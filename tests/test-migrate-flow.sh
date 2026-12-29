@@ -134,7 +134,7 @@ provision() (
   for fn in engine_init assets_apply packages_update_system packages_install_missing _migrate_target_install_certbot \
     sizing_compute migrate_payload_load_arrays migrate_target_prepare_secrets \
     migrate_target_choose_encryption migrate_target_set_identity system_apply_fresh system_apply_unattended_upgrades \
-    write_features_env php_apply_fresh security_apply_image_policy modsecurity_apply_fresh _migrate_target_security \
+    write_features_env php_apply_fresh wpcli_apply_fresh security_apply_image_policy modsecurity_apply_fresh _migrate_target_security \
     cron_apply_certbot_logrotate cron_apply_logrotate; do
     eval "$fn() { :; }"
   done
@@ -207,7 +207,8 @@ site_files() (
   ENC_KEY=$(printf 'a%.0s' {1..64}) ENC_IV=$(printf 'b%.0s' {1..32}) MYSQL_MODE=local
   SITE_GROUPS=(example.com)
   SITE_GROUP_ENVIRONMENTS=([example.com]="production staging development")
-  SITE_GROUP_WORDPRESS=([example.com]=1) SITE_GROUP_DEPLOY_ENABLED=([example.com]=0)
+  SITE_GROUP_WORDPRESS=([example.com]=1) SITE_GROUP_TABLE_PREFIX=([example.com]=custom_wp_)
+  SITE_GROUP_DEPLOY_ENABLED=([example.com]=0)
   SITE_GROUP_HTUSER=([example.com]=example) SITE_GROUP_HTPASS=([example.com]=S3cret-basic)
   for env in production staging development; do
     case $env in production) domain=example.com ;; staging) domain=stg.example.com ;; *) domain=dev.example.com ;; esac

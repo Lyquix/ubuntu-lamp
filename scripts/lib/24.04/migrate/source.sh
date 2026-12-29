@@ -640,6 +640,11 @@ _migrate_source_preflight() { # DRYRUN_FILE
   migrate_report_generate "$dir/report.txt" "$dir/migrate.log" \
     && migrate_report_append_databases "$dir/report.txt" "$dir/migrate.log" "${MIGRATE_SOURCE_UNMIGRATED[@]}" || return 1
   printf '\nUnmanaged configuration report: %s\n' "$dir/report.txt"
+  local short_files=()
+  mapfile -t short_files < <(short_open_tag_scan "${SITES_WEB_ROOT:-/srv/www}")
+  if (( ${#short_files[@]} > 0 )); then
+    printf '\nWARNING: %d PHP file(s) use <? short open tags while short_open_tag is Off on this and the new server. Convert them to <?php before cutover (see the unmanaged report).\n' "${#short_files[@]}"
+  fi
   if grep -qE '^Sites check: production SSL vhost .* is missing IncludeOptional' "$1"; then
     printf '\nWARNING: a custom production SSL vhost does not include the maintenance configuration. It is not covered by maintenance mode and stays writable during the migration (see the unmanaged report).\n'
   fi
