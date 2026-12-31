@@ -52,6 +52,8 @@ render_template templates/24.04/apache2/secrets.conf.tpl "$confdir/secrets.conf"
   ENC_KEY="$(printf 'ab%.0s' {1..32})" ENC_IV="$(printf 'cd%.0s' {1..16})"
 render_template templates/24.04/apache2/security.conf.tpl "$confdir/security.conf" 0600 \
   PQ_TLS_GROUPS=
+sed -i "s#/etc/apache2/custom.d/remoteip-trusted-proxies.conf#$srv/custom.d/remoteip-trusted-proxies.conf#" \
+  "$confdir/security.conf"
 render_template templates/24.04/apache2/directory.conf.tpl "$confdir/directory.conf" 0600 \
   SRV_WWW_DIR="$www/" BAD_BOT_INCLUDE="$srv/custom.d/apache-bad-bot-blocker.conf"
 render_template templates/24.04/apache2/tuning.conf.tpl "$confdir/tuning.conf" 0600 \
@@ -193,25 +195,32 @@ long=$(python3 -c 'print("a"*9000)')
 assert_eq 414 "$(curl -sk -o /dev/null -w '%{http_code}' --max-time 10 "https://127.0.0.1:$port/$long")" "LimitRequestLine"
 assert_eq 400 "$(curl -sk -o /dev/null -w '%{http_code}' --max-time 10 -H "X-Big: $long" "https://127.0.0.1:$port/static.txt")" "LimitRequestFieldSize"
 
-# mod_remoteip is enabled in every case but only honors a forwarded header from a trusted proxy. The test
-# client is 127.0.0.1, which is not in the Cloudflare ranges, so a spoofed X-Forwarded-For must be ignored.
-location=$(curl -sk -o /dev/null -w '%{redirect_url}' --max-time 10 -H 'X-Forwarded-For: 203.0.113.10' \
+# mod_remoteip is enabled in every case, but inert until the optional trusted-proxy file configures a header.
+# The main server has no provider file, so a spoofed header must be ignored.
+location=$(curl -sk -o /dev/null -w '%{redirect_url}' --max-time 10 -H 'CF-Connecting-IP: 203.0.113.10' \
   "https://127.0.0.1:$port/remoteip")
-assert_eq "https://127.0.0.1:$port/remoteip-untrusted" "$location" "untrusted proxy header changed REMOTE_ADDR"
+assert_eq "https://127.0.0.1:$port/remoteip-untrusted" "$location" "unconfigured mod_remoteip changed REMOTE_ADDR"
 
-# With the loopback test client explicitly trusted, the same header is accepted, proving the header is parsed
-# and the module is active rather than merely loaded.
+# With the loopback test client trusted via the optional include, the configured header is accepted, proving the
+# include path and mod_remoteip configuration work without forcing a provider in the managed template.
 "$APACHE_BIN" -f "$srv/httpd.conf" -k stop >/dev/null 2>&1 || true
 for _ in $(seq 1 50); do [[ -f "$srv/run/apache.pid" ]] || break; sleep 0.1; done
+cat >"$srv/custom.d/remoteip-trusted-proxies.conf" <<'CONF'
+RemoteIPHeader CF-Connecting-IP
+RemoteIPTrustedProxy 127.0.0.1
+CONF
 trusted_conf="$srv/httpd-trusted.conf"
-{ cat "$srv/httpd.conf"; printf '\nRemoteIPTrustedProxy 127.0.0.1\n'; } >"$trusted_conf"
+cp "$srv/httpd.conf" "$trusted_conf"
 if ! OPENSSL_CONF="$srv/empty-openssl.cnf" "$APACHE_BIN" -f "$trusted_conf" -k start >"$srv/start-trusted.log" 2>&1; then
   cat "$srv/start-trusted.log" >&2; fail "apache2 failed to start with a trusted test proxy"
 fi
 for _ in $(seq 1 50); do curl -sk -o /dev/null "https://127.0.0.1:$port/" && break; sleep 0.1; done
+location=$(curl -sk -o /dev/null -w '%{redirect_url}' --max-time 10 -H 'CF-Connecting-IP: 203.0.113.10' \
+  "https://127.0.0.1:$port/remoteip")
+assert_eq "https://127.0.0.1:$port/remoteip-trusted" "$location" "trusted CF-Connecting-IP header was not restored"
 location=$(curl -sk -o /dev/null -w '%{redirect_url}' --max-time 10 -H 'X-Forwarded-For: 203.0.113.10' \
   "https://127.0.0.1:$port/remoteip")
-assert_eq "https://127.0.0.1:$port/remoteip-trusted" "$location" "trusted proxy header was not restored"
+assert_eq "https://127.0.0.1:$port/remoteip-untrusted" "$location" "X-Forwarded-For must not be used when RemoteIPHeader is CF-Connecting-IP"
 "$APACHE_BIN" -f "$trusted_conf" -k stop >/dev/null 2>&1 || true
 
 # Maintenance mode runtime: SetEnvIf makes production visible during mod_rewrite (SetEnv alone is too late).

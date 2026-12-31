@@ -380,9 +380,10 @@ consumed by the monitoring plugin, but the commands still source `shared/common.
     elsewhere)
   * PHP: `max_input_vars = 10000`, `memory_limit = 256M`, `short_open_tag Off`, `expose_php Off`, strict session
     cookies
-  * Apache `mod_remoteip` is enabled on every server and trusts Cloudflare's published IPv4/IPv6 ranges; headers from
-    untrusted peers are ignored, and other reverse proxies can be added in
-    `/etc/apache2/custom.d/remoteip-trusted-proxies.conf`
+  * Apache `mod_remoteip` is enabled on every server but configured only when a reverse proxy is in use. Set
+    `RemoteIPHeader` plus `RemoteIPTrustedProxy`/`RemoteIPInternalProxy` in
+    `/etc/apache2/custom.d/remoteip-trusted-proxies.conf`; see `docs/remoteip.md` for setup, own proxies and load
+    balancers, provider headers and IP-range sources
   * WordPress database tables use a generated random prefix by default (`wp_` or a custom prefix can be entered); the
     chosen prefix is preserved by updates, secret updates, migration and sync/launch
   * ImageMagick 6 (24.04) or 7 (26.04): only the WordPress raster formats are allowed (GIF, JPEG, PNG, WebP, AVIF,
@@ -411,9 +412,11 @@ that name; the site directory, database names, and generated files stay on the b
     `Access-Control-Allow-Origin` limited to the request host, the Apache bad-bot blocker include (`IncludeOptional`,
     so a missing file does not stop Apache), and `Last-Modified`/`ETag` removed
   * Secrets (`WPCONFIG_ENCKEY`/`WPCONFIG_ENCIV`) are in `/etc/apache2/conf-available/lyquix.conf`, not in `apache2.conf`
-  * `mod_remoteip` restores the visitor address from `X-Forwarded-For` only when the peer is a trusted proxy.
-    Cloudflare's ranges are built in; add other reverse-proxy CIDRs as `RemoteIPTrustedProxy` lines in
-    `/etc/apache2/custom.d/remoteip-trusted-proxies.conf`
+  * `mod_remoteip` is enabled but has no provider configured by default. Add a provider's `RemoteIPHeader` and
+    origin-facing `RemoteIPTrustedProxy` CIDRs (or `RemoteIPInternalProxy` for local/private proxies and load
+    balancers) in `/etc/apache2/custom.d/remoteip-trusted-proxies.conf`; see `docs/remoteip.md` for setup, own
+    proxies and load balancers, the provider/header table, and official IP-range sources. Trusted proxy ranges are
+    required when setting `RemoteIPHeader`; peers outside them cannot override `REMOTE_ADDR`.
 
 ### Caching is owned by the WordPress plugin
 

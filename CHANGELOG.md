@@ -27,8 +27,8 @@ tracked file.
   formats are allowed; PDF, PostScript, SVG, delegates, script modules
   and unsafe paths are denied with resource limits.
 - Pinned WP-CLI 3.0.1 installation with SHA-256 verification, `rsync` in
-  the package set, `mod_remoteip` with Cloudflare trusted proxy ranges and
-  an optional file for other proxies, random WordPress table prefixes
+  the package set, opt-in `mod_remoteip` trusted-proxy configuration with
+  provider, proxy and load-balancer documentation, random WordPress table prefixes
   preserved across setup/update/migration/sync, and complete rollback of a
   failed update step.
 - Version marker in every tracked file, a `VERSION` file, and this

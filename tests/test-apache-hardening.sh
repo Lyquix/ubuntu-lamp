@@ -84,16 +84,14 @@ for needle in 'StartServers		{{STARTSERVERS}}' 'ServerLimit		{{SERVERLIMIT}}' \
   assert_contains "$apache_tuning" "$needle"
 done
 
-# Remote visitor IPs: mod_remoteip is always enabled, trusts the published Cloudflare ranges, and leaves room
-# for other reverse proxies without trusting arbitrary client headers.
-for range in 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 \
-  108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 \
-  104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 \
-  2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32; do
-  assert_contains "$apache_security" "RemoteIPTrustedProxy $range"
-done
-assert_contains "$apache_security" 'RemoteIPHeader X-Forwarded-For'
+# Remote visitor IPs are strictly opt-in: mod_remoteip is enabled and includes the operator file, but no provider
+# header/ranges are forced in the managed template.
+assert_contains "$apache_security" '<IfModule mod_remoteip.c>'
 assert_contains "$apache_security" 'IncludeOptional /etc/apache2/custom.d/remoteip-trusted-proxies.conf'
+if grep -nE '^[[:space:]]*(RemoteIPHeader|RemoteIPTrustedProxy)[[:space:]]' templates/24.04/apache2/security.conf.tpl; then
+  fail "managed security template must not force a proxy provider/header"
+fi
+assert_not_contains "$apache_security" '173.245.48.0/20'
 
 # Only the modules that implement these policies are enabled: reqtimeout for
 # the request limits, headers for the security headers. expires must stay off
